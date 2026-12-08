@@ -166,26 +166,29 @@ async function handleUserCommand(command: string | number | object) {
 
 .version-pill {
   font-size: 12px;
+  font-weight: 600;
   font-family: var(--font-mono);
-  padding: 3px 10px;
+  padding: 4px 12px;
   border-radius: 999px;
-  background-color: var(--color-accent-soft);
+  background: linear-gradient(135deg, rgba(79, 110, 247, 0.12), rgba(124, 77, 255, 0.14));
   color: var(--color-accent);
+  border: 1px solid rgba(124, 77, 255, 0.18);
 }
 
 .theme-trigger,
 .user-trigger {
-  height: 34px;
-  padding: 0 12px;
-  border-radius: var(--radius-sm);
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
   border: 1px solid var(--color-border);
-  background-color: var(--color-surface-soft);
+  background-color: var(--color-surface);
   color: var(--color-text);
   display: inline-flex;
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .theme-trigger:hover,

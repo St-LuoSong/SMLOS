@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   AlertTriangle,
   Archive,
+  ArrowUpRight,
   BookOpen,
   Bot,
   Brain,
@@ -13,9 +14,10 @@ import {
   Download,
   FileText,
   Info,
+  Lightbulb,
   Lock,
-  MessageSquarePlus,
   Pencil,
+  PenTool,
   Search,
   Send,
   Settings,
@@ -44,14 +46,25 @@ import {
   type KnowledgeBaseItem,
 } from '@/services/knowledge'
 import { fetchProviders, type ProviderItem } from '@/services/providers'
+import { useThemeStore } from '@/stores/theme'
 import { renderSafeMarkdown } from '@/utils/markdown'
+
+interface ScenarioCard {
+  title: string
+  prompt: string
+  tone: 'blue' | 'purple' | 'indigo' | 'teal'
+  icon: unknown
+}
 
 const route = useRoute()
 const router = useRouter()
+const themeStore = useThemeStore()
+const isDark = computed(() => themeStore.resolvedTheme === 'dark')
 
 // 会话列表与筛选
 const sessions = ref<ChatSessionItem[]>([])
 const loadingSessions = ref(false)
+const clearingHistory = ref(false)
 const sessionKeyword = ref('')
 const sessionArchivedTab = ref<'active' | 'archived'>('active')
 const activeSessionId = ref<string | null>(null)
@@ -60,7 +73,7 @@ const activeSessionId = ref<string | null>(null)
 const knowledgeBases = ref<KnowledgeBaseItem[]>([])
 const chatProviders = ref<ProviderItem[]>([])
 
-// 当前激活会话的表单配置（无激活会话时作为草稿配置）
+// 当前激活会话的表单配置
 const selectedKbId = ref<string | null>(null)
 const selectedKbNodeId = ref<string | null>(null)
 const selectedKbNodeTitle = ref<string | null>(null)
@@ -76,7 +89,7 @@ const streaming = ref(false)
 const quotaWarningMessage = ref<string | null>(null)
 const messageListRef = ref<HTMLElement | null>(null)
 
-// 交互状态：展开思考链、展开引用片段、当前高亮引用
+// 交互状态
 const expandedReasoningIds = ref<Record<string, boolean>>({})
 const expandedCitationKeys = ref<Record<string, boolean>>({})
 const highlightedCitationKey = ref<string | null>(null)
@@ -99,34 +112,117 @@ const supportsReasoningEffort = computed(() =>
   Boolean(activeProvider.value?.supportsReasoningEffort),
 )
 
-const selectedKbName = computed(() => {
+const selectedKbObj = computed<KnowledgeBaseItem | null>(() => {
   if (!selectedKbId.value) return null
-  return knowledgeBases.value.find((k) => k.id === selectedKbId.value)?.name || activeSession.value?.kbName || null
+  return knowledgeBases.value.find((k) => k.id === selectedKbId.value) || null
 })
 
-const quickPrompts = computed(() => {
+const selectedKbName = computed(() => {
+  if (!selectedKbId.value) return null
+  return selectedKbObj.value?.name || activeSession.value?.kbName || null
+})
+
+const scenarioCards = computed<ScenarioCard[]>(() => {
   if (selectedKbNodeTitle.value) {
     return [
-      `请用清晰的分点梳理「${selectedKbNodeTitle.value}」的核心概念与考点`,
-      `关于「${selectedKbNodeTitle.value}」，最容易混淆或出错的地方有哪些？`,
-      `结合本节资料，给我出一道典型例题并附带分步解析`,
+      {
+        title: '核心考点梳理',
+        prompt: `请用清晰的分点梳理「${selectedKbNodeTitle.value}」的核心概念与必考知识点，并标注资料页码`,
+        tone: 'blue',
+        icon: BookOpen,
+      },
+      {
+        title: '费曼学习法讲解',
+        prompt: `请用费曼学习法通俗直观地讲解「${selectedKbNodeTitle.value}」的底层原理`,
+        tone: 'purple',
+        icon: Brain,
+      },
+      {
+        title: '易混概念对比',
+        prompt: `关于「${selectedKbNodeTitle.value}」，最容易混淆或出错的考点有哪些？请对比分析`,
+        tone: 'indigo',
+        icon: Lightbulb,
+      },
+      {
+        title: '典型例题推导',
+        prompt: `结合「${selectedKbNodeTitle.value}」的课程资料，为我拆解一道典型计算或分析题的解题思路`,
+        tone: 'teal',
+        icon: PenTool,
+      },
     ]
   }
   if (selectedKbName.value) {
     return [
-      `请总结《${selectedKbName.value}》知识库中的核心知识点脉络`,
-      `帮我解释当前课程资料中最关键的原理，并标注资料来源页码`,
-      `基于当前知识库，帮我整理一份考前重点复习提纲`,
+      {
+        title: '制定复习规划',
+        prompt: `基于《${selectedKbName.value}》知识库，帮我制定一份高效的考前复习计划与核心知识脉络`,
+        tone: 'blue',
+        icon: BookOpen,
+      },
+      {
+        title: '费曼学习法讲解',
+        prompt: `请结合《${selectedKbName.value}》中的关键原理，用费曼学习法由浅入深地讲解核心机制`,
+        tone: 'purple',
+        icon: Brain,
+      },
+      {
+        title: '概念对比与解析',
+        prompt: `请提取《${selectedKbName.value}》中最常对比考查的核心概念，并附带资料出处页码`,
+        tone: 'indigo',
+        icon: Lightbulb,
+      },
+      {
+        title: '错题点拨与推导',
+        prompt: `基于《${selectedKbName.value}》资料，拆解一道高频综合分析题的完整推导步骤`,
+        tone: 'teal',
+        icon: PenTool,
+      },
     ]
   }
   return [
-    '帮我制定一份高效的期末课程复习计划与知识梳理框架',
-    '如何用费曼学习法快速掌握一门理工科核心课程？',
-    '请用清晰直观的例子对比进程与线程的核心区别',
+    {
+      title: '制定复习规划',
+      prompt: '帮我制定一份高效的期末课程复习计划与知识梳理框架',
+      tone: 'blue',
+      icon: BookOpen,
+    },
+    {
+      title: '费曼学习法讲解',
+      prompt: '如何用费曼学习法快速掌握一门理工科核心课程？',
+      tone: 'purple',
+      icon: Brain,
+    },
+    {
+      title: '概念对比与解析',
+      prompt: '请用清晰直观的例子对比进程与线程的核心区别',
+      tone: 'indigo',
+      icon: Lightbulb,
+    },
+    {
+      title: '错题点拨与推导',
+      prompt: '分析一道计算机网络 TCP 拥塞控制的计算题解题思路',
+      tone: 'teal',
+      icon: PenTool,
+    },
   ]
 })
 
-function formatTime(raw: string | null | undefined): string {
+function formatRelativeDay(raw: string | null | undefined): string {
+  if (!raw) return ''
+  const dt = new Date(raw.replace(' ', 'T'))
+  if (Number.isNaN(dt.getTime())) return raw.slice(5, 10)
+  const now = new Date()
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const startTarget = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime()
+  const diffDays = Math.round((startToday - startTarget) / 86400000)
+  if (diffDays <= 0) return '今天'
+  if (diffDays === 1) return '昨天'
+  if (diffDays < 7) return `${diffDays} 天前`
+  if (diffDays < 14) return '上一周'
+  return raw.slice(5, 10)
+}
+
+function formatMessageTime(raw: string | null | undefined): string {
   if (!raw) return ''
   return raw.replace('T', ' ').slice(5, 16)
 }
@@ -150,7 +246,6 @@ async function loadMetaResources() {
       (p) => p.enabled && (p.modelCapability === 'CHAT' || p.modelCapability === 'REASONING'),
     )
     if (!selectedProviderId.value && chatProviders.value.length > 0) {
-      // 优先选择用户私有默认模型，其次平台默认模型
       const preferred =
         chatProviders.value.find((p) => p.scope === 'USER' && p.isDefault) ||
         chatProviders.value.find((p) => p.scope === 'USER') ||
@@ -304,8 +399,19 @@ function handleReasoningEffortChange(val: 'low' | 'medium' | 'high' | null) {
   void syncActiveSessionSettings({ reasoningEffort: val })
 }
 
-function handleStrictModeChange(val: boolean) {
-  void syncActiveSessionSettings({ strictKbMode: val })
+function toggleStrictMode() {
+  if (!selectedKbId.value || streaming.value) return
+  strictKbMode.value = !strictKbMode.value
+  void syncActiveSessionSettings({ strictKbMode: strictKbMode.value })
+}
+
+function cycleReasoningEffort() {
+  if (!supportsReasoningEffort.value || streaming.value) return
+  const order: Array<'low' | 'medium' | 'high' | null> = [null, 'low', 'medium', 'high']
+  const idx = order.indexOf(selectedReasoningEffort.value)
+  const next = order[(idx + 1) % order.length]
+  selectedReasoningEffort.value = next
+  handleReasoningEffortChange(next)
 }
 
 async function handleRenameSession(session: ChatSessionItem) {
@@ -360,6 +466,39 @@ async function handleDeleteSession(session: ChatSessionItem) {
   }
 }
 
+async function handleClearVisibleHistory() {
+  if (sessions.value.length === 0 || streaming.value) return
+  const label = sessionArchivedTab.value === 'archived' ? '已归档' : '活跃'
+  try {
+    await ElMessageBox.confirm(
+      `确认清空当前全部 ${sessions.value.length} 条${label}历史会话吗？删除后不可恢复。`,
+      '清空历史会话',
+      {
+        type: 'warning',
+        confirmButtonText: '确认清空',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+
+  clearingHistory.value = true
+  try {
+    for (const s of [...sessions.value]) {
+      await deleteChatSession(s.id)
+    }
+    sessions.value = []
+    activeSessionId.value = null
+    messages.value = []
+    ElMessage.success(`已清空全部${label}会话`)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '清空历史会话失败'))
+  } finally {
+    clearingHistory.value = false
+  }
+}
+
 function stopStreaming() {
   abortController?.abort()
   abortController = null
@@ -376,7 +515,6 @@ async function handleSend(customQuestion?: string) {
 
   quotaWarningMessage.value = null
 
-  // 若尚未建立会话，自动新建一个当前上下文会话
   let sid = activeSessionId.value
   if (!sid) {
     try {
@@ -509,13 +647,10 @@ async function handleSend(customQuestion?: string) {
     if ((error as Error)?.name === 'AbortError') {
       const target = messages.value.find((m) => m.id === tempAssistantId)
       if (target) {
-        if (!target.content) {
-          target.content = '*(已停止生成)*'
-        }
+        if (!target.content) target.content = '*(已停止生成)*'
         target.streaming = false
       }
     } else if (error instanceof ChatStreamError) {
-      // 移除尚未产生内容的占位助手气泡
       messages.value = messages.value.filter((m) => m.id !== tempAssistantId && m.id !== tempUserId)
       if (error.code === 42901 || error.status === 429) {
         quotaWarningMessage.value = error.message
@@ -525,9 +660,7 @@ async function handleSend(customQuestion?: string) {
       const target = messages.value.find((m) => m.id === tempAssistantId)
       if (target) {
         target.streaming = false
-        if (!target.content) {
-          target.content = '> ⚠️ 网络连接中断，请稍后重试。'
-        }
+        if (!target.content) target.content = '> ⚠️ 网络连接中断，请稍后重试。'
       }
       ElMessage.error(extractApiError(error, '流式问答请求失败'))
     }
@@ -591,6 +724,13 @@ async function handleDownloadCitationFile(cite: ChatCitationItem) {
   }
 }
 
+const effortDisplay = computed(() => {
+  if (!selectedReasoningEffort.value) return '默认'
+  if (selectedReasoningEffort.value === 'low') return '低'
+  if (selectedReasoningEffort.value === 'medium') return '中'
+  return '高'
+})
+
 watch(sessionArchivedTab, () => {
   void loadSessions(false)
 })
@@ -599,7 +739,6 @@ onMounted(async () => {
   await loadMetaResources()
   await loadSessions(false)
 
-  // 处理来自知识库详情页 / 目录节点的直达上下文参数
   const queryKbId = typeof route.query.kbId === 'string' ? route.query.kbId : null
   const queryNodeId = typeof route.query.kbNodeId === 'string' ? route.query.kbNodeId : null
   if (queryKbId) {
@@ -616,43 +755,57 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="assistant-page">
-    <!-- 左侧历史会话栏 -->
+  <div class="assistant-page" :class="{ 'is-dark': isDark }">
+    <!-- 左栏：历史会话卡片（264px, rounded-2xl） -->
     <aside class="session-sidebar">
       <div class="sidebar-top">
-        <el-button type="primary" class="new-chat-btn" :disabled="streaming" @click="handleCreateNewSession()">
-          <MessageSquarePlus :size="16" style="margin-right: 6px" />
-          新建对话
-        </el-button>
+        <button
+          type="button"
+          class="new-chat-gradient-btn"
+          :disabled="streaming"
+          @click="handleCreateNewSession()"
+        >
+          <Sparkles :size="15" />
+          <span>新建对话</span>
+        </button>
 
         <el-input
           v-model="sessionKeyword"
-          placeholder="搜索历史会话或模型..."
+          placeholder="搜索历史对话或模型..."
           size="small"
           clearable
           @keyup.enter="loadSessions(true)"
           @clear="loadSessions(true)"
         >
           <template #prefix>
-            <Search :size="14" />
+            <Search :size="13" />
           </template>
         </el-input>
 
-        <el-segmented
-          v-model="sessionArchivedTab"
-          size="small"
-          :options="[
-            { label: '活跃会话', value: 'active' },
-            { label: '已归档', value: 'archived' },
-          ]"
-          block
-        />
+        <div class="sidebar-capsule-switch">
+          <button
+            type="button"
+            class="sw-btn"
+            :class="{ 'is-active': sessionArchivedTab === 'active' }"
+            @click="sessionArchivedTab = 'active'"
+          >
+            活跃会话
+          </button>
+          <button
+            type="button"
+            class="sw-btn"
+            :class="{ 'is-active': sessionArchivedTab === 'archived' }"
+            @click="sessionArchivedTab = 'archived'"
+          >
+            已归档
+          </button>
+        </div>
       </div>
 
       <div class="session-list" v-loading="loadingSessions">
         <div v-if="sessions.length === 0" class="session-empty">
-          <Sparkles :size="22" />
-          <span>{{ sessionArchivedTab === 'archived' ? '暂无已归档会话' : '暂无历史会话，点击上方新建对话' }}</span>
+          <Sparkles :size="20" />
+          <span>{{ sessionArchivedTab === 'archived' ? '暂无已归档会话' : '暂无历史对话，点击上方新建' }}</span>
         </div>
 
         <div
@@ -662,24 +815,23 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': s.id === activeSessionId }"
           @click="selectSession(s.id)"
         >
+          <span class="session-spark">
+            <Sparkles :size="13" />
+          </span>
           <div class="session-item-main">
             <div class="session-title-row">
               <span class="session-title" :title="s.title">{{ s.title }}</span>
-              <Lock v-if="s.strictKbMode" :size="12" class="strict-ic" title="仅基于知识库（严格模式）" />
+              <Lock v-if="s.strictKbMode" :size="11" class="strict-ic" title="仅基于知识库（严格模式）" />
             </div>
             <div class="session-sub-row">
-              <span v-if="s.kbName" class="kb-mini-tag">
-                <BookOpen :size="11" />
-                {{ s.kbName }}
-              </span>
-              <span v-else class="kb-mini-tag is-general">通用对话</span>
-              <span class="session-time">{{ formatTime(s.updatedAt) }}</span>
+              <span class="session-rel-time">{{ formatRelativeDay(s.updatedAt) }}</span>
+              <span v-if="s.kbName" class="session-kb-tag" :title="s.kbName">{{ s.kbName }}</span>
             </div>
           </div>
 
           <div class="session-actions" @click.stop>
             <button type="button" class="icon-mini-btn" title="重命名" @click="handleRenameSession(s)">
-              <Pencil :size="13" />
+              <Pencil :size="12" />
             </button>
             <button
               type="button"
@@ -687,61 +839,68 @@ onBeforeUnmount(() => {
               :title="s.archived ? '恢复会话' : '归档会话'"
               @click="handleToggleArchive(s)"
             >
-              <Archive :size="13" />
+              <Archive :size="12" />
             </button>
             <button type="button" class="icon-mini-btn is-danger" title="删除会话" @click="handleDeleteSession(s)">
-              <Trash2 :size="13" />
+              <Trash2 :size="12" />
             </button>
           </div>
         </div>
       </div>
+
+      <div class="sidebar-bottom">
+        <button
+          type="button"
+          class="sidebar-foot-btn"
+          :disabled="sessions.length === 0 || clearingHistory || streaming"
+          @click="handleClearVisibleHistory"
+        >
+          <Trash2 :size="13" />
+          <span>{{ clearingHistory ? '清空中...' : '清空当前历史' }}</span>
+        </button>
+      </div>
     </aside>
 
-    <!-- 右侧主问答舞台 -->
+    <!-- 右栏：主问答容器（rounded-2xl） -->
     <main class="chat-stage">
-      <!-- 顶部上下文与模型参数栏 -->
+      <!-- 顶部上下文胶囊工具栏 -->
       <header class="chat-toolbar">
         <div class="toolbar-group">
-          <div class="control-item">
-            <span class="control-label">关联知识库</span>
+          <div class="pill-control">
+            <span class="pill-label">关联知识库</span>
             <el-select
               v-model="selectedKbId"
-              placeholder="通用学习对话（不限知识库）"
+              placeholder="通用学习对话"
               clearable
               size="small"
-              style="width: 210px"
+              class="toolbar-select kb-select"
               :disabled="streaming"
               @change="handleKbChange"
             >
               <el-option
                 v-for="kb in knowledgeBases"
                 :key="kb.id"
-                :label="kb.name"
+                :label="`${kb.name} (${kb.fileCount}份文档)`"
                 :value="kb.id"
-              >
-                <div class="kb-opt-row">
-                  <span>{{ kb.name }}</span>
-                  <span class="kb-opt-meta">{{ kb.fileCount }} 原件</span>
-                </div>
-              </el-option>
+              />
             </el-select>
           </div>
 
           <div v-if="selectedKbNodeTitle" class="focused-node-pill">
-            <BookOpen :size="13" />
-            <span>聚焦节点：{{ selectedKbNodeTitle }}</span>
+            <BookOpen :size="12" />
+            <span>聚焦：{{ selectedKbNodeTitle }}</span>
             <button type="button" class="clear-node-btn" title="取消节点聚焦" @click="handleClearFocusedNode">
               <X :size="12" />
             </button>
           </div>
 
-          <div class="control-item">
-            <span class="control-label">AI 模型</span>
+          <div class="pill-control">
+            <span class="pill-label">AI 模型</span>
             <el-select
               v-model="selectedProviderId"
-              placeholder="选择对话模型"
+              placeholder="选择模型"
               size="small"
-              style="width: 220px"
+              class="toolbar-select model-select"
               :disabled="streaming || chatProviders.length === 0"
               @change="handleProviderChange"
             >
@@ -762,58 +921,50 @@ onBeforeUnmount(() => {
             </el-select>
           </div>
 
-          <!-- REQ-005 仅对支持思考级别的模型展示 reasoning_effort -->
-          <div v-if="supportsReasoningEffort" class="control-item">
-            <span class="control-label">思考级别</span>
-            <el-select
-              v-model="selectedReasoningEffort"
-              placeholder="默认"
-              clearable
-              size="small"
-              style="width: 105px"
-              :disabled="streaming"
-              @change="handleReasoningEffortChange"
-            >
-              <el-option label="低 (Low)" value="low" />
-              <el-option label="中 (Medium)" value="medium" />
-              <el-option label="高 (High)" value="high" />
-            </el-select>
-          </div>
-        </div>
-
-        <div class="toolbar-right">
-          <div v-if="selectedKbId" class="strict-toggle-wrap">
-            <el-tooltip
-              content="开启后仅依据当前知识库资料作答，未检索到相关内容时直接提示缺少资料并拒答，杜绝幻觉混入"
-              placement="bottom"
-            >
-              <span class="strict-label">
-                <Lock :size="13" />
-                仅基于知识库（严格模式）
-              </span>
-            </el-tooltip>
-            <el-switch
-              v-model="strictKbMode"
-              size="small"
-              :disabled="streaming"
-              @change="handleStrictModeChange"
-            />
-          </div>
-
-          <el-button
-            v-if="chatProviders.length === 0"
-            size="small"
-            type="warning"
-            plain
-            @click="router.push('/settings/providers')"
+          <!-- 仅对支持思考级别的模型展示（REQ-005 参数自适应） -->
+          <button
+            v-if="supportsReasoningEffort"
+            type="button"
+            class="toggle-chip"
+            :class="{ 'is-on': Boolean(selectedReasoningEffort) }"
+            :disabled="streaming"
+            title="点击切换思考级别（默认 / 低 / 中 / 高）"
+            @click="cycleReasoningEffort"
           >
-            <Settings :size="13" style="margin-right: 4px" />
-            去配置 AI 模型
-          </el-button>
+            <Brain :size="13" />
+            <span>深度思考 [{{ effortDisplay }}]</span>
+          </button>
+
+          <!-- 关联知识库时提供真实严格模式胶囊切换 -->
+          <el-tooltip
+            v-if="selectedKbId"
+            content="开启后仅依据知识库资料作答，未命中直接拒答；关闭则先检索知识库并在未覆盖时显式区分通用知识补充"
+            placement="bottom"
+          >
+            <button
+              type="button"
+              class="toggle-chip"
+              :class="{ 'is-on': strictKbMode }"
+              :disabled="streaming"
+              @click="toggleStrictMode"
+            >
+              <Lock :size="13" />
+              <span>仅知识库 [{{ strictKbMode ? '开' : '关' }}]</span>
+            </button>
+          </el-tooltip>
         </div>
+
+        <button
+          type="button"
+          class="config-model-btn"
+          @click="router.push('/settings/providers')"
+        >
+          <Settings :size="13" />
+          <span>配置 AI 模型</span>
+        </button>
       </header>
 
-      <!-- 配额超限友好引导条（REQ-006 429/42901） -->
+      <!-- 配额超限友好引导条 -->
       <div v-if="quotaWarningMessage" class="quota-banner">
         <AlertTriangle :size="16" />
         <span class="quota-text">{{ quotaWarningMessage }}</span>
@@ -822,40 +973,51 @@ onBeforeUnmount(() => {
         </el-button>
       </div>
 
-      <!-- 对话消息滚动流 -->
+      <!-- 中央对话内容区 -->
       <div ref="messageListRef" class="message-viewport" v-loading="loadingMessages">
+        <!-- 欢迎态：发光星芒 + 4 张粉彩渐变推荐学习场景卡片 -->
         <div v-if="messages.length === 0" class="chat-welcome">
-          <div class="welcome-badge">
-            <Sparkles :size="24" />
+          <div class="welcome-orb">
+            <Sparkles :size="26" />
           </div>
-          <h3>
-            {{ selectedKbName ? `正在基于《${selectedKbName}》进行 RAG 智能问答` : 'SMLOS AI 学习助手' }}
-          </h3>
-          <p v-if="selectedKbName">
-            采用 Qdrant 混合向量检索 + 精确页码引用。{{
-              strictKbMode
-                ? '当前已开启【严格模式】：知识库未覆盖的内容将直接提示拒答。'
-                : '默认【知识库优先 + 显式区分通用知识补充】：命中展示可点击出处，未覆盖将在独立区块给出通用解释。'
+          <h2 class="welcome-title">SMLOS AI 学习助手</h2>
+          <p class="welcome-subtitle">
+            {{
+              selectedKbName
+                ? `已关联《${selectedKbName}》，基于 Qdrant 混合向量检索为您提供带精确页码引用的深度课程辅导`
+                : '基于您的课程知识库与 AI 大模型，为您提供精准 RAG 问答与深度学习辅导'
             }}
           </p>
-          <p v-else>
-            可在上方选择任意课程知识库开启带页码引用的精准 RAG 问答，或直接发起通用学科辅导对话。
-          </p>
 
-          <div class="quick-prompts">
-            <button
-              v-for="(qp, idx) in quickPrompts"
-              :key="idx"
-              type="button"
-              class="quick-prompt-card"
-              @click="handleSend(qp)"
-            >
-              <Sparkles :size="14" class="qp-ic" />
-              <span>{{ qp }}</span>
-            </button>
+          <div class="scenario-section">
+            <div class="scenario-head">
+              <Lightbulb :size="14" class="sc-bulb" />
+              <span>推荐学习场景 · 点击快速提问</span>
+            </div>
+
+            <div class="scenario-grid">
+              <button
+                v-for="(sc, idx) in scenarioCards"
+                :key="idx"
+                type="button"
+                class="scenario-card"
+                :class="`sc-${sc.tone}`"
+                @click="handleSend(sc.prompt)"
+              >
+                <div class="sc-top">
+                  <span class="sc-icon">
+                    <component :is="sc.icon" :size="16" />
+                  </span>
+                  <ArrowUpRight :size="15" class="sc-arrow" />
+                </div>
+                <div class="sc-title">{{ sc.title }}</div>
+                <div class="sc-desc">“{{ sc.prompt }}”</div>
+              </button>
+            </div>
           </div>
         </div>
 
+        <!-- 多轮历史与流式消息流 -->
         <div v-else class="messages-stack">
           <article
             v-for="msg in messages"
@@ -864,14 +1026,14 @@ onBeforeUnmount(() => {
             :class="msg.role === 'user' ? 'is-user' : 'is-assistant'"
           >
             <div class="msg-avatar">
-              <User v-if="msg.role === 'user'" :size="16" />
-              <Bot v-else :size="16" />
+              <User v-if="msg.role === 'user'" :size="15" />
+              <Bot v-else :size="15" />
             </div>
 
             <div class="msg-body">
               <div class="msg-meta-top">
                 <span class="msg-sender">{{ msg.role === 'user' ? '我' : 'SMLOS 智学助手' }}</span>
-                <span class="msg-time">{{ formatTime(msg.createdAt) }}</span>
+                <span class="msg-time">{{ formatMessageTime(msg.createdAt) }}</span>
                 <el-tag v-if="msg.strictRefused" size="small" type="warning" effect="plain">
                   严格模式已拒答
                 </el-tag>
@@ -883,11 +1045,11 @@ onBeforeUnmount(() => {
                 <span>当前知识库未覆盖此内容 · 以下回答包含明确区分的通用学科知识补充</span>
               </div>
 
-              <!-- 思考链折叠面板（如 Reasoning 模型返回） -->
+              <!-- 思考链折叠面板 -->
               <div v-if="msg.reasoningContent" class="reasoning-box">
                 <button type="button" class="reasoning-toggle" @click="toggleReasoning(msg.id)">
                   <Brain :size="14" />
-                  <span>思考过程</span>
+                  <span>深度思考过程</span>
                   <ChevronUp v-if="expandedReasoningIds[msg.id]" :size="14" />
                   <ChevronDown v-else :size="14" />
                 </button>
@@ -897,17 +1059,10 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- 消息正文 -->
-              <div
-                v-if="msg.role === 'user'"
-                class="user-bubble"
-              >
+              <div v-if="msg.role === 'user'" class="user-bubble">
                 {{ msg.content }}
               </div>
-              <div
-                v-else
-                class="assistant-card"
-                @click="handleMessageContentClick(msg, $event)"
-              >
+              <div v-else class="assistant-card" @click="handleMessageContentClick(msg, $event)">
                 <div
                   v-if="msg.content"
                   class="markdown-prose"
@@ -920,11 +1075,11 @@ onBeforeUnmount(() => {
                   <span>正在检索知识库并生成回答…</span>
                 </div>
 
-                <!-- 可点击来源引用卡片区（REQ-005） -->
+                <!-- 可点击来源引用卡片区 -->
                 <div v-if="msg.citations.length > 0" class="citations-section">
                   <div class="citations-title">
                     <FileText :size="13" />
-                    <span>知识库参考来源（{{ msg.citations.length }} 处命中，点击查看原文片段）</span>
+                    <span>知识库参考来源（{{ msg.citations.length }} 处命中，点击展开原文片段）</span>
                   </div>
                   <div class="citations-list">
                     <div
@@ -971,7 +1126,6 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <!-- Token 消耗信息 -->
                 <div v-if="msg.tokenUsage && msg.tokenUsage.totalTokens > 0" class="token-usage-row">
                   <span>
                     Tokens: {{ msg.tokenUsage.totalTokens }}（输入 {{ msg.tokenUsage.promptTokens }} / 输出 {{ msg.tokenUsage.completionTokens }}）
@@ -983,9 +1137,48 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 底部输入区 -->
-      <footer class="composer-bar">
-        <div class="composer-box">
+      <!-- 底部大圆角悬浮胶囊输入框 -->
+      <footer class="composer-wrap">
+        <div class="composer-card">
+          <!-- 输入框内置上下文状态栏 -->
+          <div class="composer-top-pills">
+            <div class="composer-pills-left">
+              <span class="mini-ctx-pill" :class="{ 'is-bound': Boolean(selectedKbName) }">
+                <BookOpen :size="12" />
+                <span>{{ selectedKbName ? `知识库：${selectedKbName}` : '通用学习模式（未绑定知识库）' }}</span>
+              </span>
+              <span v-if="activeProvider" class="mini-ctx-pill">
+                <Bot :size="12" />
+                <span>{{ activeProvider.name }} · {{ activeProvider.modelName }}</span>
+              </span>
+            </div>
+
+            <div class="composer-pills-right">
+              <button
+                v-if="supportsReasoningEffort"
+                type="button"
+                class="mini-switch-pill"
+                :class="{ 'is-on': Boolean(selectedReasoningEffort) }"
+                :disabled="streaming"
+                @click="cycleReasoningEffort"
+              >
+                <Brain :size="12" />
+                <span>深度思考：{{ effortDisplay }}</span>
+              </button>
+              <button
+                v-if="selectedKbId"
+                type="button"
+                class="mini-switch-pill"
+                :class="{ 'is-on': strictKbMode }"
+                :disabled="streaming"
+                @click="toggleStrictMode"
+              >
+                <Lock :size="12" />
+                <span>{{ strictKbMode ? '严格模式已开' : '允许通用补充' }}</span>
+              </button>
+            </div>
+          </div>
+
           <textarea
             v-model="inputText"
             class="composer-input"
@@ -993,29 +1186,40 @@ onBeforeUnmount(() => {
             :disabled="streaming"
             :placeholder="
               selectedKbName
-                ? `向《${selectedKbName}》提问（Enter 发送，Shift+Enter 换行）...`
-                : '输入课程问题、概念疑问或公式推导需求（Enter 发送，Shift+Enter 换行）...'
+                ? `向《${selectedKbName}》输入课程问题、概念疑问或公式推导需求 (Enter 发送，Shift+Enter 换行) ...`
+                : '输入课程问题、概念疑问或公式推导需求 (Enter 发送，Shift+Enter 换行) ...'
             "
             @keydown="handleKeydown"
           />
-          <div class="composer-actions">
-            <span class="composer-hint">
-              {{ selectedKbName ? (strictKbMode ? '严格知识库模式' : '知识库优先 + 显式兜底') : '通用学习模式' }}
+
+          <div class="composer-bottom">
+            <span class="composer-mode-note">
+              当前模式：{{
+                selectedKbName
+                  ? strictKbMode
+                    ? '仅基于知识库严格 RAG 模式 · 未覆盖将直接拒答'
+                    : '知识库优先 + 显式通用知识增强 RAG 模式 · 支持 Markdown 解析与页码溯源'
+                  : '通用学科辅导模式 · 支持 Markdown 结构化解析'
+              }}
             </span>
-            <el-button v-if="streaming" type="danger" size="default" @click="stopStreaming">
-              <Square :size="14" style="margin-right: 5px" />
-              停止生成
-            </el-button>
-            <el-button
-              v-else
-              type="primary"
-              size="default"
-              :disabled="!inputText.trim() || chatProviders.length === 0"
-              @click="handleSend()"
-            >
-              <Send :size="14" style="margin-right: 5px" />
-              发送
-            </el-button>
+
+            <div class="composer-send-group">
+              <kbd class="enter-kbd">Enter</kbd>
+              <button v-if="streaming" type="button" class="stop-btn" @click="stopStreaming">
+                <Square :size="13" />
+                <span>停止生成</span>
+              </button>
+              <button
+                v-else
+                type="button"
+                class="send-gradient-btn"
+                :disabled="!inputText.trim() || chatProviders.length === 0"
+                @click="handleSend()"
+              >
+                <Send :size="13" />
+                <span>发送</span>
+              </button>
+            </div>
           </div>
         </div>
       </footer>
@@ -1026,19 +1230,20 @@ onBeforeUnmount(() => {
 <style scoped>
 .assistant-page {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 266px minmax(0, 1fr);
   gap: 16px;
   height: calc(100vh - 108px);
-  min-height: 560px;
+  min-height: 580px;
 }
 
+/* 左侧历史会话栏 */
 .session-sidebar {
   display: flex;
   flex-direction: column;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-card);
+  border-radius: 16px;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
   overflow: hidden;
 }
 
@@ -1050,8 +1255,61 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
-.new-chat-btn {
+.new-chat-gradient-btn {
   width: 100%;
+  height: 38px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(79, 110, 247, 0.28);
+  transition: transform var(--transition-fast), filter var(--transition-fast);
+}
+
+.new-chat-gradient-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
+.new-chat-gradient-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sidebar-capsule-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 10px;
+  background-color: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  gap: 3px;
+}
+
+.sw-btn {
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.sw-btn.is-active {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
 }
 
 .session-list {
@@ -1060,29 +1318,28 @@ onBeforeUnmount(() => {
   padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .session-empty {
-  padding: 40px 16px;
+  padding: 40px 14px;
   text-align: center;
   color: var(--color-text-muted);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .session-item {
-  padding: 10px 11px;
-  border-radius: var(--radius-sm);
+  padding: 10px 10px;
+  border-radius: 10px;
   border: 1px solid transparent;
   cursor: pointer;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 8px;
   transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
@@ -1091,8 +1348,14 @@ onBeforeUnmount(() => {
 }
 
 .session-item.is-active {
-  background-color: var(--color-primary-soft);
-  border-color: var(--color-primary);
+  background: linear-gradient(90deg, rgba(79, 110, 247, 0.11) 0%, rgba(124, 77, 255, 0.06) 100%);
+  border-color: rgba(79, 110, 247, 0.3);
+}
+
+.session-spark {
+  margin-top: 2px;
+  color: var(--color-primary);
+  flex-shrink: 0;
 }
 
 .session-item-main {
@@ -1103,7 +1366,7 @@ onBeforeUnmount(() => {
 .session-title-row {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .session-title {
@@ -1116,48 +1379,36 @@ onBeforeUnmount(() => {
 }
 
 .strict-ic {
-  color: var(--color-warning);
+  color: #f59e0b;
   flex-shrink: 0;
 }
 
 .session-sub-row {
-  margin-top: 5px;
+  margin-top: 3px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
+  font-size: 11px;
+  color: var(--color-text-muted);
 }
 
-.kb-mini-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--color-primary);
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  padding: 1px 6px;
+.session-kb-tag {
+  padding: 0 6px;
   border-radius: 999px;
-  max-width: 125px;
+  background-color: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  max-width: 105px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.kb-mini-tag.is-general {
-  color: var(--color-text-secondary);
-}
-
-.session-time {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  flex-shrink: 0;
 }
 
 .session-actions {
   display: none;
   align-items: center;
   gap: 2px;
+  flex-shrink: 0;
 }
 
 .session-item:hover .session-actions,
@@ -1166,8 +1417,8 @@ onBeforeUnmount(() => {
 }
 
 .icon-mini-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border: none;
   background: transparent;
   color: var(--color-text-secondary);
@@ -1184,60 +1435,101 @@ onBeforeUnmount(() => {
 }
 
 .icon-mini-btn.is-danger:hover {
-  color: var(--color-danger);
+  color: #ef4444;
 }
 
-/* 右侧主对话区 */
+.sidebar-bottom {
+  padding: 10px 12px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sidebar-foot-btn {
+  width: 100%;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.sidebar-foot-btn:hover:not(:disabled) {
+  background-color: rgba(239, 68, 68, 0.08);
+  color: #ef4444;
+}
+
+.sidebar-foot-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 右栏主舞台 */
 .chat-stage {
   display: flex;
   flex-direction: column;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-card);
+  border-radius: 16px;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
   overflow: hidden;
   min-width: 0;
 }
 
 .chat-toolbar {
-  padding: 12px 16px;
+  padding: 12px 18px;
   border-bottom: 1px solid var(--color-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  background-color: var(--color-surface-soft);
 }
 
 .toolbar-group {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
-.control-item {
+.pill-control {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
 
-.control-label {
+.pill-label {
   font-size: 12px;
   font-weight: 600;
   color: var(--color-text-secondary);
   white-space: nowrap;
 }
 
+.kb-select {
+  width: 210px;
+}
+
+.model-select {
+  width: 215px;
+}
+
 .focused-node-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: 999px;
-  background-color: var(--color-primary-soft);
-  border: 1px solid var(--color-primary);
+  background-color: rgba(79, 110, 247, 0.1);
+  border: 1px solid rgba(79, 110, 247, 0.3);
   color: var(--color-primary);
   font-size: 12px;
   font-weight: 500;
@@ -1252,39 +1544,40 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.strict-toggle-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.strict-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
+.toggle-chip,
+.config-model-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-soft);
   color: var(--color-text-secondary);
-  cursor: help;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
 }
 
-.kb-opt-row,
+.toggle-chip:hover:not(:disabled),
+.config-model-btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.toggle-chip.is-on {
+  background-color: rgba(79, 110, 247, 0.12);
+  border-color: rgba(79, 110, 247, 0.35);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
 .provider-opt-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  justify-content: space-between;
-}
-
-.kb-opt-meta,
-.provider-opt-model {
-  font-size: 11.5px;
-  color: var(--color-text-muted);
 }
 
 .provider-opt-name {
@@ -1293,19 +1586,23 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
+.provider-opt-model {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
 .quota-banner {
-  padding: 10px 16px;
-  background-color: rgba(233, 162, 59, 0.12);
-  border-bottom: 1px solid var(--color-warning);
+  padding: 10px 18px;
+  background-color: rgba(245, 158, 11, 0.12);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.4);
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 13px;
-  color: var(--color-text);
 }
 
 .quota-banner svg {
-  color: var(--color-warning);
+  color: #d97706;
   flex-shrink: 0;
 }
 
@@ -1313,88 +1610,174 @@ onBeforeUnmount(() => {
   flex: 1;
 }
 
+/* 居中欢迎区与 4 张粉彩推荐学习场景卡片 */
 .message-viewport {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: 24px 28px;
 }
 
 .chat-welcome {
-  max-width: 680px;
-  margin: 48px auto 0;
-  text-align: center;
+  max-width: 820px;
+  margin: 28px auto 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  text-align: center;
 }
 
-.welcome-badge {
-  width: 56px;
-  height: 56px;
+.welcome-orb {
+  width: 58px;
+  height: 58px;
   border-radius: 16px;
-  background: linear-gradient(135deg, var(--color-primary), #6d5dfc);
-  color: #fff;
+  background: linear-gradient(135deg, #4f6ef7 0%, #8b5cf6 100%);
+  color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 10px 24px rgba(59, 111, 246, 0.25);
+  box-shadow: 0 12px 28px rgba(79, 110, 247, 0.34);
+  margin-bottom: 16px;
 }
 
-.chat-welcome h3 {
+.welcome-title {
   margin: 0;
-  font-size: 20px;
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--color-text);
+  letter-spacing: -0.01em;
+}
+
+.welcome-subtitle {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  color: var(--color-text-secondary);
+  max-width: 580px;
+  line-height: 1.6;
+}
+
+.scenario-section {
+  width: 100%;
+  margin-top: 32px;
+  text-align: left;
+}
+
+.scenario-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text);
+  margin-bottom: 12px;
+}
+
+.sc-bulb {
+  color: #f59e0b;
+}
+
+.scenario-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.scenario-card {
+  padding: 14px 15px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast), border-color var(--transition-fast);
+}
+
+.scenario-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 22px rgba(15, 23, 42, 0.08);
+}
+
+.scenario-card.sc-blue {
+  background: linear-gradient(155deg, rgba(59, 130, 246, 0.1) 0%, var(--color-surface) 88%);
+  border-color: rgba(59, 130, 246, 0.22);
+}
+
+.scenario-card.sc-purple {
+  background: linear-gradient(155deg, rgba(168, 85, 247, 0.11) 0%, var(--color-surface) 88%);
+  border-color: rgba(168, 85, 247, 0.22);
+}
+
+.scenario-card.sc-indigo {
+  background: linear-gradient(155deg, rgba(99, 102, 241, 0.11) 0%, var(--color-surface) 88%);
+  border-color: rgba(99, 102, 241, 0.24);
+}
+
+.scenario-card.sc-teal {
+  background: linear-gradient(155deg, rgba(20, 184, 166, 0.11) 0%, var(--color-surface) 88%);
+  border-color: rgba(20, 184, 166, 0.24);
+}
+
+.sc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sc-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-blue .sc-icon {
+  background: linear-gradient(135deg, #3b82f6, #2563eb);
+}
+
+.sc-purple .sc-icon {
+  background: linear-gradient(135deg, #a855f7, #7c3aed);
+}
+
+.sc-indigo .sc-icon {
+  background: linear-gradient(135deg, #6366f1, #4f46e5);
+}
+
+.sc-teal .sc-icon {
+  background: linear-gradient(135deg, #14b8a6, #0d9488);
+}
+
+.sc-arrow {
+  color: var(--color-text-muted);
+  transition: transform var(--transition-fast), color var(--transition-fast);
+}
+
+.scenario-card:hover .sc-arrow {
+  transform: translate(2px, -2px);
+  color: var(--color-primary);
+}
+
+.sc-title {
+  font-size: 14px;
   font-weight: 700;
   color: var(--color-text);
 }
 
-.chat-welcome p {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.6;
+.sc-desc {
+  font-size: 12px;
+  line-height: 1.55;
   color: var(--color-text-secondary);
 }
 
-.quick-prompts {
-  margin-top: 14px;
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 10px;
-}
-
-.quick-prompt-card {
-  padding: 12px 14px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface-soft);
-  color: var(--color-text);
-  font-size: 12.5px;
-  line-height: 1.5;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  transition: border-color var(--transition-fast), transform var(--transition-fast);
-}
-
-.quick-prompt-card:hover {
-  border-color: var(--color-primary);
-  transform: translateY(-1px);
-}
-
-.qp-ic {
-  color: var(--color-primary);
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
+/* 消息流样式 */
 .messages-stack {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  max-width: 920px;
+  max-width: 900px;
   margin: 0 auto;
 }
 
@@ -1416,15 +1799,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background-color: var(--color-surface-soft);
-  border: 1px solid var(--color-border);
+  background: linear-gradient(135deg, rgba(79, 110, 247, 0.14), rgba(124, 77, 255, 0.14));
   color: var(--color-primary);
 }
 
 .msg-row.is-user .msg-avatar {
-  background-color: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #fff;
+  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  color: #ffffff;
 }
 
 .msg-body {
@@ -1456,19 +1837,20 @@ onBeforeUnmount(() => {
 }
 
 .user-bubble {
-  padding: 11px 15px;
-  border-radius: 14px 4px 14px 14px;
-  background-color: var(--color-primary);
-  color: #fff;
+  padding: 11px 16px;
+  border-radius: 16px 4px 16px 16px;
+  background: linear-gradient(135deg, #4f6ef7 0%, #6d5dfc 100%);
+  color: #ffffff;
   font-size: 14px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
+  box-shadow: 0 4px 12px rgba(79, 110, 247, 0.22);
 }
 
 .assistant-card {
-  padding: 14px 18px;
-  border-radius: 4px 14px 14px 14px;
+  padding: 15px 18px;
+  border-radius: 4px 16px 16px 16px;
   background-color: var(--color-surface-soft);
   border: 1px solid var(--color-border);
   width: 100%;
@@ -1479,21 +1861,21 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 7px;
   padding: 7px 12px;
-  border-radius: var(--radius-sm);
-  background-color: rgba(233, 162, 59, 0.13);
-  border: 1px solid var(--color-warning);
+  border-radius: 10px;
+  background-color: rgba(245, 158, 11, 0.13);
+  border: 1px solid rgba(245, 158, 11, 0.42);
   color: var(--color-text);
   font-size: 12.5px;
   font-weight: 500;
 }
 
 .fallback-notice svg {
-  color: var(--color-warning);
+  color: #d97706;
   flex-shrink: 0;
 }
 
 .reasoning-box {
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   border: 1px solid var(--color-border);
   background-color: var(--color-surface);
   overflow: hidden;
@@ -1558,16 +1940,12 @@ onBeforeUnmount(() => {
   padding-left: 20px;
 }
 
-.markdown-prose :deep(li) {
-  margin-bottom: 4px;
-}
-
 .markdown-prose :deep(blockquote) {
   margin: 8px 0 12px;
   padding: 8px 12px;
   border-left: 3px solid var(--color-primary);
   background-color: var(--color-surface);
-  border-radius: 0 6px 6px 0;
+  border-radius: 0 8px 8px 0;
   color: var(--color-text-secondary);
 }
 
@@ -1597,7 +1975,7 @@ onBeforeUnmount(() => {
 .markdown-prose :deep(pre.md-code-block) {
   margin: 0;
   padding: 12px 14px;
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   overflow-x: auto;
@@ -1613,12 +1991,11 @@ onBeforeUnmount(() => {
   margin: 0 2px;
   border-radius: 4px;
   border: 1px solid var(--color-primary);
-  background-color: var(--color-primary-soft);
+  background-color: rgba(79, 110, 247, 0.1);
   color: var(--color-primary);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
-  vertical-align: baseline;
 }
 
 .typing-indicator {
@@ -1646,9 +2023,7 @@ onBeforeUnmount(() => {
 }
 
 @keyframes pulseDot {
-  0%,
-  80%,
-  100% {
+  0%, 80%, 100% {
     opacity: 0.25;
     transform: scale(0.8);
   }
@@ -1681,7 +2056,7 @@ onBeforeUnmount(() => {
 }
 
 .citation-card {
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   border: 1px solid var(--color-border);
   background-color: var(--color-surface);
   overflow: hidden;
@@ -1690,7 +2065,7 @@ onBeforeUnmount(() => {
 
 .citation-card.is-highlighted {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px var(--color-primary-soft);
+  box-shadow: 0 0 0 2px rgba(79, 110, 247, 0.2);
 }
 
 .citation-header {
@@ -1716,8 +2091,8 @@ onBeforeUnmount(() => {
 
 .cite-loc {
   padding: 1px 6px;
-  border-radius: 4px;
-  background-color: var(--color-primary-soft);
+  border-radius: 5px;
+  background-color: rgba(79, 110, 247, 0.1);
   color: var(--color-primary);
   font-size: 11.5px;
 }
@@ -1766,22 +2141,81 @@ onBeforeUnmount(() => {
   text-align: right;
 }
 
-.composer-bar {
-  padding: 12px 16px 14px;
-  border-top: 1px solid var(--color-border);
+/* 底部大圆角悬浮胶囊输入框 */
+.composer-wrap {
+  padding: 12px 20px 18px;
+}
+
+.composer-card {
+  border-radius: 16px;
   background-color: var(--color-surface);
-}
-
-.composer-box {
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background-color: var(--color-surface-soft);
-  padding: 10px 12px;
-  transition: border-color var(--transition-fast);
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
-.composer-box:focus-within {
+.composer-card:focus-within {
+  border-color: rgba(79, 110, 247, 0.55);
+  box-shadow: 0 8px 28px rgba(79, 110, 247, 0.12);
+}
+
+.composer-top-pills {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.composer-pills-left,
+.composer-pills-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mini-ctx-pill,
+.mini-switch-pill {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-soft);
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mini-ctx-pill.is-bound {
+  border-color: rgba(79, 110, 247, 0.28);
+  color: var(--color-primary);
+  background-color: rgba(79, 110, 247, 0.08);
+}
+
+.mini-switch-pill {
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.mini-switch-pill:hover:not(:disabled) {
   border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.mini-switch-pill.is-on {
+  border-color: rgba(79, 110, 247, 0.35);
+  background-color: rgba(79, 110, 247, 0.12);
+  color: var(--color-primary);
+  font-weight: 600;
 }
 
 .composer-input {
@@ -1794,19 +2228,85 @@ onBeforeUnmount(() => {
   font-family: inherit;
   font-size: 14px;
   line-height: 1.55;
+  padding: 2px 0;
 }
 
-.composer-actions {
-  margin-top: 8px;
+.composer-bottom {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
-.composer-hint {
-  font-size: 12px;
+.composer-mode-note {
+  font-size: 11.5px;
   color: var(--color-text-muted);
+}
+
+.composer-send-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.enter-kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background-color: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.send-gradient-btn {
+  height: 34px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(79, 110, 247, 0.3);
+  transition: transform var(--transition-fast), filter var(--transition-fast);
+}
+
+.send-gradient-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.send-gradient-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.stop-btn {
+  height: 34px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #ef4444 0%, #f97316 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+@media (max-width: 1140px) {
+  .scenario-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 960px) {

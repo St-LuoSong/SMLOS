@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   BookOpen,
@@ -16,12 +16,14 @@ import {
   Users,
 } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
+import { fetchAsyncTasks, subscribeTaskStream } from '@/services/tasks'
 
 interface NavItem {
   label: string
   to: string
   icon: unknown
   badge?: string
+  badgeType?: 'count' | 'accent' | 'muted'
 }
 
 interface NavGroup {
@@ -32,8 +34,32 @@ interface NavGroup {
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
+const activeTaskCount = ref(0)
+let unsubscribeTasks: (() => void) | null = null
 
-const navGroups: NavGroup[] = [
+async function refreshActiveTasks() {
+  try {
+    const list = await fetchAsyncTasks({ limit: 50 })
+    activeTaskCount.value = list.filter(
+      (t) => t.status === 'QUEUED' || t.status === 'RUNNING',
+    ).length
+  } catch {
+    // 忽略未登录或网络抖动
+  }
+}
+
+onMounted(() => {
+  void refreshActiveTasks()
+  unsubscribeTasks = subscribeTaskStream(() => {
+    void refreshActiveTasks()
+  })
+})
+
+onBeforeUnmount(() => {
+  unsubscribeTasks?.()
+})
+
+const navGroups = computed<NavGroup[]>(() => [
   {
     title: '工作台',
     items: [{ label: '首页', to: '/', icon: Home }],
@@ -42,23 +68,29 @@ const navGroups: NavGroup[] = [
     title: '知识管理',
     items: [
       { label: '我的知识库', to: '/knowledge', icon: BookOpen },
-      { label: '处理任务', to: '/tasks', icon: ListChecks },
+      {
+        label: '处理任务',
+        to: '/tasks',
+        icon: ListChecks,
+        badge: activeTaskCount.value > 0 ? String(activeTaskCount.value) : undefined,
+        badgeType: 'count',
+      },
     ],
   },
   {
     title: '试题训练',
     items: [
-      { label: '智能组卷', to: '/exams', icon: FileCheck2, badge: 'M2' },
-      { label: '错题本', to: '/mistakes', icon: FolderKanban, badge: 'M2' },
+      { label: '智能组卷', to: '/exams', icon: FileCheck2, badge: 'M2', badgeType: 'muted' },
+      { label: '错题本', to: '/mistakes', icon: FolderKanban, badge: 'M2', badgeType: 'muted' },
     ],
   },
   {
     title: 'AI 学习',
-    items: [{ label: 'AI 助手', to: '/assistant', icon: Bot, badge: 'M1' }],
+    items: [{ label: 'AI 助手', to: '/assistant', icon: Bot, badge: 'RAG', badgeType: 'accent' }],
   },
   {
     title: '协作空间',
-    items: [{ label: '我的工作组', to: '/collaboration', icon: Users, badge: 'M3' }],
+    items: [{ label: '我的工作组', to: '/collaboration', icon: Users, badge: 'M3', badgeType: 'muted' }],
   },
   {
     title: '系统设置',
@@ -67,7 +99,7 @@ const navGroups: NavGroup[] = [
       { label: '个人中心', to: '/settings/profile', icon: UserCog },
     ],
   },
-]
+])
 
 const collapsed = computed(() => appStore.sidebarCollapsed)
 
@@ -111,7 +143,13 @@ function isActive(path: string): boolean {
         >
           <component :is="item.icon" :size="18" class="nav-icon" />
           <span v-if="!collapsed" class="nav-label">{{ item.label }}</span>
-          <span v-if="!collapsed && item.badge" class="nav-badge">{{ item.badge }}</span>
+          <span
+            v-if="!collapsed && item.badge"
+            class="nav-badge"
+            :class="item.badgeType ? `is-${item.badgeType}` : ''"
+          >
+            {{ item.badge }}
+          </span>
         </button>
       </div>
     </nav>
@@ -152,10 +190,11 @@ function isActive(path: string): boolean {
 }
 
 .brand-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, var(--color-primary), var(--color-accent));
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  box-shadow: 0 4px 12px rgba(79, 110, 247, 0.32);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
@@ -210,19 +249,20 @@ function isActive(path: string): boolean {
 }
 
 .nav-item {
+  position: relative;
   width: 100%;
-  height: 38px;
-  padding: 0 10px;
-  margin-bottom: 2px;
+  height: 40px;
+  padding: 0 12px;
+  margin-bottom: 3px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   background: transparent;
   color: var(--color-text-secondary);
   display: flex;
   align-items: center;
   gap: 10px;
   cursor: pointer;
-  transition: background-color var(--transition-fast), color var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .nav-item:hover {
@@ -231,9 +271,20 @@ function isActive(path: string): boolean {
 }
 
 .nav-item.is-active {
-  background-color: var(--color-primary-soft);
+  background: linear-gradient(90deg, rgba(79, 110, 247, 0.13) 0%, rgba(124, 77, 255, 0.08) 100%);
   color: var(--color-primary);
   font-weight: 600;
+}
+
+.nav-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3.5px;
+  border-radius: 0 4px 4px 0;
+  background: linear-gradient(180deg, #4f6ef7 0%, #7c4dff 100%);
 }
 
 .nav-icon {
@@ -250,10 +301,25 @@ function isActive(path: string): boolean {
 
 .nav-badge {
   font-size: 11px;
-  padding: 1px 6px;
+  font-weight: 600;
+  padding: 2px 7px;
   border-radius: 999px;
   background-color: var(--color-surface-soft);
   border: 1px solid var(--color-border);
   color: var(--color-text-muted);
+}
+
+.nav-badge.is-count {
+  background: linear-gradient(135deg, rgba(79, 110, 247, 0.16), rgba(124, 77, 255, 0.16));
+  border-color: rgba(79, 110, 247, 0.28);
+  color: var(--color-primary);
+  min-width: 22px;
+  text-align: center;
+}
+
+.nav-badge.is-accent {
+  background: rgba(79, 110, 247, 0.12);
+  border-color: rgba(79, 110, 247, 0.24);
+  color: var(--color-primary);
 }
 </style>
