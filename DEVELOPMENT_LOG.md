@@ -27,7 +27,7 @@
 ### M2：智能出题、在线答题与 AI 批改闭环（P1）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-010` | 基于知识节点的结构化 AI 出题、一致性校验与预览编辑 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `TODO` | 含评分标准与来源追溯 |
+| `TASK-010` | 基于知识节点的结构化 AI 出题、一致性校验与预览编辑 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `DONE` | 含评分标准、来源追溯、题库沉淀与混合组卷（已全链路实测） |
 | `TASK-011` | 在线答题工作台（分题型作答、自动保存、考前防答案泄露） | `REQ-004` | `core-java` / `frontend` | `TODO` | 支持断点恢复与超时自动交卷 |
 | `TASK-012` | 客观题自动判分与主观题 AI 按评分点批改及人工复核 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `TODO` | 支持容错规则与手动调分 |
 | `TASK-013` | 历史试卷快照、错题本与试题一键联动 AI 辅助解析 | `REQ-004` / `REQ-005` | `core-java` / `frontend` | `TODO` | M2 核心闭环验收点 |
@@ -43,6 +43,17 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-010` 基于知识节点的结构化 AI 出题、一致性校验与预览编辑（`REQ-004`，M2 首项完成）**
+  - **统一 UI 设计规范沉淀（`docs/UI_DESIGN_SYSTEM.md`）**：汇总认证页、知识库、任务处理与 AI 助手已验证的现代 SaaS 视觉规范（蓝紫渐变主色、`16px` 圆角、微光渐变统计卡、粉彩交互卡、双主题 `.is-dark` 规范与零假占位红线），供 M2/M3 全部页面严格复用。
+  - **数据库迁移（Flyway `V3`）**：新增 `V3__exam_and_question_bank.sql`，落地 `kb_question_bank`（知识库级可复用题库）、`exam_paper`（含开放/截止/答题时长分离与 M3 工作组统考预留字段 `exam_scope`/`target_group_id`/`answer_release_policy`）及 `exam_paper_question`（试卷题目明细与校验追踪）。
+  - **`backend/ai-python/`**：
+    - 新增 `app/services/exam_gen.py` 及 `/internal/v1/exam/generate`、`/internal/v1/exam/regenerate-one` 内部接口：融合选中知识节点与 Qdrant 原文片段，支持 7 类题型（单选/多选/判断/填空/简答/计算/综合分析）与 4 级难度（简单/普通/困难/地狱）结构化命题；内置确定性 Schema 与答案一致性校验器（自动反查修复单选文本答案、归一化中文判断题、自动按比例修复主观题得分点总分误差、强制绑定真实来源页码锚点）。
+    - 新增 `tests/test_exam_gen.py`，`pytest -v` 全部 **15/15** 通过。
+  - **`backend/core-java/`**：
+    - 新增 `KbQuestionBank`/`ExamPaper`/`ExamPaperQuestion` 实体与 Mapper、`ExamDtos`、`ExamService`、`ExamController`（`/api/v1/exams/**`、`/api/v1/question-bank/**`）及 `AiPythonClient.postInternalJson`。
+    - 完整落地混合组卷（`AI_ONLY` / `BANK_ONLY` / `HYBRID` 优先抽题库+AI 补齐）、多选题判分策略（默认漏选得一半）、时间窗口校验、考前逐题编辑/删题/单题 AI 重生成、`publish` 审核发布幂等沉淀入 `kb_question_bank`（`ADR-008`）、`EXAM_GEN` 调用日志与跨用户 `403` 隔离；新增 `ExamServiceTest`，`mvn test` 全部 **33/33** 通过。
+  - **`frontend/`**：严格对齐 `docs/UI_DESIGN_SYSTEM.md` 新增 `services/exams.ts`、`ExamCenterView.vue`（`/exams`：4 张微光渐变 KPI 统计卡、一体化胶囊工具栏、我的试卷与沉淀题库双视图、智能组卷抽屉向导支持勾选知识目录树与 7 题型/4 难度配比）与 `ExamPreviewView.vue`（`/exams/:paperId/preview`：左侧校验状态导航卡 + 右侧逐题审核/编辑/AI 重生成/删除/审核发布沉淀入库）；`vue-tsc --noEmit && vite build` 零错误通过。
+  - **端到端实机验证（8/8 断言通过）**：联调 MySQL 8.4（Flyway `V3` 自动迁移）、`core-java`、`ai-python`、`Taskiq Worker`、Qdrant、`smlos-litellm` 与 Mock 上游，验证 AI 现出 3 题一致性自动修复与来源页码绑定 → 考前编辑与单题重生成同步总分 → 审核发布幂等沉淀 3 题至 `kb_question_bank` → `BANK_ONLY`（0 次模型调用）与 `HYBRID` 混合组卷复用 → `EXAM_GEN` Token 落库审计与跨用户 `403` 隔离。
 - **三大核心工作台界面 UI 视觉全面升级（`TASK-007` / `TASK-008` / `TASK-009` 前端优化）**
   - **侧边栏与顶栏（`AppSidebar.vue`、`AppTopbar.vue`）**：落地蓝紫渐变发光 4 角星 Logo、激活胶囊渐变高亮与左侧指示条、实时 SSE 订阅的「处理任务」活跃任务数字徽标及胶囊化顶栏版本/主题/用户控件。
   - **我的知识库（`KnowledgeListView.vue`）**：重构顶部一体化胶囊筛选条（含真实 `Ctrl+K` 快捷键聚焦、学科分类下拉、蓝紫胶囊分段器与渐变主按钮）；空状态落地 16px 圆角虚线拖放区与 3D 矢量玻璃态书本 + 悬浮格式标签（仅展示真实支持的 15 类文档格式，支持直接拖拽文件建库并自动上传）；底部新增 3 张带迷你思维导图/公式切片/层级大纲缩略图的「推荐示例 / 快速开始」卡片，点击「一键导入体验」可真实建库并上传精编中文课程 Markdown 讲义触发阶段 1 解析。

@@ -10,6 +10,8 @@ import KnowledgeListView from '@/views/knowledge/KnowledgeListView.vue'
 import KnowledgeDetailView from '@/views/knowledge/KnowledgeDetailView.vue'
 import TaskCenterView from '@/views/tasks/TaskCenterView.vue'
 import AssistantView from '@/views/assistant/AssistantView.vue'
+import ExamCenterView from '@/views/exams/ExamCenterView.vue'
+import ExamPreviewView from '@/views/exams/ExamPreviewView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
@@ -57,8 +59,14 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'exams',
         name: 'exams',
-        component: ModulePlaceholderView,
-        meta: { title: '智能组卷与历史试卷', group: '试题训练', milestone: 'M2', taskId: 'TASK-010' },
+        component: ExamCenterView,
+        meta: { title: '智能组卷与题库中心', group: '试题训练' },
+      },
+      {
+        path: 'exams/:paperId/preview',
+        name: 'exam-preview',
+        component: ExamPreviewView,
+        meta: { title: '考前预览与审核编辑', group: '试题训练' },
       },
       {
         path: 'mistakes',

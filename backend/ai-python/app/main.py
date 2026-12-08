@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from app.core.config import get_settings
+from app.services.exam_gen import generate_exam_questions, regenerate_single_question
 from app.services.parser import ProviderRuntime
 from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
 from app.services.vector_store import delete_vectors_by_file, delete_vectors_by_kb, search_kb_chunks
@@ -189,6 +190,38 @@ class RagChatStreamRequest(BaseModel):
     embedding_provider: ProviderRuntimePayload | None = None
 
 
+class ExamQuestionSpecPayload(BaseModel):
+    question_type: str
+    difficulty: str = "MEDIUM"
+    score: float = Field(default=5.0, gt=0, le=100)
+    count: int = Field(default=1, ge=1, le=20)
+
+
+class ExamGenerateRequest(BaseModel):
+    kb_id: str
+    kb_name: str = ""
+    node_contexts: list[KbNodeContextPayload] = Field(default_factory=list)
+    question_specs: list[ExamQuestionSpecPayload]
+    custom_instruction: str | None = None
+    reasoning_effort: str | None = None
+    chat_provider: ChatProviderPayload
+    embedding_provider: ProviderRuntimePayload | None = None
+
+
+class ExamRegenerateOneRequest(BaseModel):
+    kb_id: str
+    kb_name: str = ""
+    node_contexts: list[KbNodeContextPayload] = Field(default_factory=list)
+    question_type: str
+    difficulty: str = "MEDIUM"
+    score: float = Field(default=5.0, gt=0, le=100)
+    previous_stem: str | None = None
+    custom_instruction: str | None = None
+    reasoning_effort: str | None = None
+    chat_provider: ChatProviderPayload
+    embedding_provider: ProviderRuntimePayload | None = None
+
+
 @app.post("/internal/v1/tasks/ping", dependencies=[Depends(verify_internal_token)])
 async def dispatch_ping_task(payload: PingTaskRequest) -> dict[str, str]:
     task = await ping_worker.kiq(payload.trace_id)
@@ -283,3 +316,76 @@ async def internal_rag_chat_stream(payload: RagChatStreamRequest) -> StreamingRe
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.post("/internal/v1/exam/generate", dependencies=[Depends(verify_internal_token)])
+async def internal_exam_generate(payload: ExamGenerateRequest) -> dict[str, Any]:
+    chat_runtime = ChatProviderRuntime(
+        litellm_model=payload.chat_provider.litellm_model,
+        api_base=payload.chat_provider.api_base,
+        api_key=payload.chat_provider.api_key,
+        supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+    )
+    emb_runtime = (
+        ProviderRuntime(
+            litellm_model=payload.embedding_provider.litellm_model,
+            api_base=payload.embedding_provider.api_base,
+            api_key=payload.embedding_provider.api_key,
+        )
+        if payload.embedding_provider
+        else None
+    )
+    try:
+        return await generate_exam_questions(
+            kb_id=payload.kb_id,
+            kb_name=payload.kb_name,
+            node_contexts=[n.model_dump() for n in payload.node_contexts],
+            question_specs=[s.model_dump() for s in payload.question_specs],
+            custom_instruction=payload.custom_instruction,
+            reasoning_effort=payload.reasoning_effort,
+            chat_provider=chat_runtime,
+            embedding_provider=emb_runtime,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Exam generation failed: %s", exc)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.post("/internal/v1/exam/regenerate-one", dependencies=[Depends(verify_internal_token)])
+async def internal_exam_regenerate_one(payload: ExamRegenerateOneRequest) -> dict[str, Any]:
+    chat_runtime = ChatProviderRuntime(
+        litellm_model=payload.chat_provider.litellm_model,
+        api_base=payload.chat_provider.api_base,
+        api_key=payload.chat_provider.api_key,
+        supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+    )
+    emb_runtime = (
+        ProviderRuntime(
+            litellm_model=payload.embedding_provider.litellm_model,
+            api_base=payload.embedding_provider.api_base,
+            api_key=payload.embedding_provider.api_key,
+        )
+        if payload.embedding_provider
+        else None
+    )
+    try:
+        return await regenerate_single_question(
+            kb_id=payload.kb_id,
+            kb_name=payload.kb_name,
+            node_contexts=[n.model_dump() for n in payload.node_contexts],
+            question_type=payload.question_type,
+            difficulty=payload.difficulty,
+            score=payload.score,
+            previous_stem=payload.previous_stem,
+            custom_instruction=payload.custom_instruction,
+            reasoning_effort=payload.reasoning_effort,
+            chat_provider=chat_runtime,
+            embedding_provider=emb_runtime,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Single question regeneration failed: %s", exc)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc

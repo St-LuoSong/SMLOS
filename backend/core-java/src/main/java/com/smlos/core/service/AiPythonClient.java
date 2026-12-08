@@ -1,6 +1,8 @@
 package com.smlos.core.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smlos.core.common.BusinessException;
 import com.smlos.core.config.InternalTokenFilter;
 import com.smlos.core.config.SmlosProperties;
 import org.slf4j.Logger;
@@ -154,6 +156,52 @@ public class AiPythonClient {
                 onSseEvent.accept(currentEvent, dataBuf.toString());
             }
         }
+    }
+
+    /**
+     * 调用 ai-python 内部结构化 AI 出题或单题重生成接口（HTTP/1.1，长超时）。
+     */
+    public JsonNode postInternalJson(String path, Map<String, Object> payload, Duration timeout) {
+        try {
+            String jsonBody = objectMapper.writeValueAsString(payload);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl() + path))
+                    .timeout(timeout)
+                    .header(InternalTokenFilter.HEADER_NAME, internalToken())
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> response = streamingHttpClient.send(
+                    request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
+            );
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                return objectMapper.readTree(response.body());
+            }
+            String detail = extractPythonError(response.body(), response.statusCode());
+            if (response.statusCode() == 400) {
+                throw BusinessException.badRequest(40070, detail);
+            }
+            throw BusinessException.internalError("AI 出题服务调用失败：" + detail);
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw BusinessException.internalError("AI 出题服务调用异常：" + ex.getMessage());
+        }
+    }
+
+    private String extractPythonError(String body, int status) {
+        try {
+            JsonNode node = objectMapper.readTree(body);
+            if (node.has("detail")) {
+                return node.get("detail").asText();
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+        return "HTTP " + status + (body != null && !body.isBlank() ? ": " + body.substring(0, Math.min(body.length(), 240)) : "");
     }
 
     private String baseUrl() {

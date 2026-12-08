@@ -44,4 +44,8 @@ public class BusinessException extends RuntimeException {
     public static BusinessException tooManyRequests(int code, String message) {
         return new BusinessException(HttpStatus.TOO_MANY_REQUESTS, code, message);
     }
+
+    public static BusinessException internalError(String message) {
+        return new BusinessException(HttpStatus.BAD_GATEWAY, 50200, message);
+    }
 }
