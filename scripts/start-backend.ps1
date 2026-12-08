@@ -4,7 +4,8 @@ param(
     [switch]$SkipWorker,
     [switch]$Rebuild,
     [switch]$NewWindows,
-    [switch]$WithFrontend
+    [switch]$WithFrontend,
+    [switch]$KeepAlive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -313,3 +314,8 @@ if ($WithFrontend) {
 Write-Host '  Logs Directory : logs\'
 Write-Host '  Stop Command   : .\scripts\stop-backend.ps1'
 Write-Host '============================================================' -ForegroundColor Green
+
+if ($KeepAlive -and $pids.Contains('coreJava') -and $pids['coreJava']) {
+    Write-Host "KeepAlive active: watching core-java PID=$($pids['coreJava'])..." -ForegroundColor DarkGray
+    Wait-Process -Id ([int]$pids['coreJava']) -ErrorAction SilentlyContinue
+}
