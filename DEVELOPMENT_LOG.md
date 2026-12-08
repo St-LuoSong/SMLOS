@@ -43,6 +43,9 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **需求规格深度打磨与边界定稿（`/grill-me`）**
+  - 完成 11 项核心业务与工程边界决策并更新至 `docs/requirements.md`（`REQ-002`~`REQ-006` 状态更新为“已定稿”）。
+  - 在 `docs/architecture.md` 更新 `ADR-005` 并新增 `ADR-006`~`ADR-008`（双作用域 Provider、乐观锁文档协作、题库沉淀与快照解耦）。
 - **`AGENTS.md` 跨会话与多 Agent 协作协议补充**
   - 新增第 0 节“AI 助手协作与跨会话执行协议”，明确开局读上下文、改前查实现、完后更日志、架构记 ADR、不跨界改他模块设计，以及多对话并行按模块隔离防冲突规范。
 - **`TASK-002` 沉淀项目规划总指令至需求、架构与实施计划文档**
@@ -60,4 +63,4 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `ISSUE-001` | 业务需求与技术栈尚未最终确定 | 中 | `docs` | `CLOSED` | 已在 `TASK-002` 中完成技术栈与需求基线固化，转由 `TASK-003` 核实具体开源组件版本 |
 | `ISSUE-002` | GitHub 开源组件选型及许可证尚未联网核实 | 高 | `docs` | `OPEN` | 需在 `TASK-003` 中检索核实并产出 `docs/GITHUB_REUSE_RESEARCH.md`，严禁编造仓库信息 |
-| `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `OPEN` | 在 `TASK-004` / `TASK-008` 中通过分级解析策略（轻量解析 + 按需 OCR/Vision 兜底）解决 |
+| `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `CLOSED` | 已定稿为 CPU 轻量基线 + LiteLLM Vision 兜底 + 可选 GPU Docker Profile（见 `ADR-005`） |
