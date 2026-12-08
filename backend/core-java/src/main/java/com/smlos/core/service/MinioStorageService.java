@@ -1,0 +1,93 @@
+package com.smlos.core.service;
+
+import com.smlos.core.common.BusinessException;
+import com.smlos.core.config.SmlosProperties;
+import io.minio.BucketExistsArgs;
+import io.minio.GetObjectArgs;
+import io.minio.MakeBucketArgs;
+import io.minio.MinioClient;
+import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+
+@Service
+public class MinioStorageService {
+
+    private static final Logger log = LoggerFactory.getLogger(MinioStorageService.class);
+
+    private final MinioClient minioClient;
+    private final SmlosProperties properties;
+
+    public MinioStorageService(MinioClient minioClient, SmlosProperties properties) {
+        this.minioClient = minioClient;
+        this.properties = properties;
+    }
+
+    public String getRawBucket() {
+        if (properties.minio() != null && properties.minio().bucketRaw() != null && !properties.minio().bucketRaw().isBlank()) {
+            return properties.minio().bucketRaw();
+        }
+        return "smlos-raw-files";
+    }
+
+    public void uploadBytes(String bucket, String objectKey, byte[] content, String contentType) {
+        try {
+            ensureBucketExists(bucket);
+            try (InputStream is = new ByteArrayInputStream(content)) {
+                minioClient.putObject(
+                        PutObjectArgs.builder()
+                                .bucket(bucket)
+                                .object(objectKey)
+                                .stream(is, content.length, -1)
+                                .contentType(contentType != null && !contentType.isBlank()
+                                        ? contentType
+                                        : "application/octet-stream")
+                                .build()
+                );
+            }
+        } catch (Exception ex) {
+            log.error("MinIO upload failed for bucket={} key={}", bucket, objectKey, ex);
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, 50201, "原始文件写入对象存储失败，请确认 MinIO 服务正常");
+        }
+    }
+
+    public InputStream downloadStream(String bucket, String objectKey) {
+        try {
+            return minioClient.getObject(
+                    GetObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(objectKey)
+                            .build()
+            );
+        } catch (Exception ex) {
+            log.error("MinIO download failed for bucket={} key={}", bucket, objectKey, ex);
+            throw BusinessException.notFound(40420, "对象存储中未找到该原始文件");
+        }
+    }
+
+    public void removeObjectQuietly(String bucket, String objectKey) {
+        try {
+            minioClient.removeObject(
+                    RemoveObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(objectKey)
+                            .build()
+            );
+        } catch (Exception ex) {
+            log.warn("Failed to remove MinIO object bucket={} key={}: {}", bucket, objectKey, ex.getMessage());
+        }
+    }
+
+    private void ensureBucketExists(String bucket) throws Exception {
+        boolean exists = minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build());
+        if (!exists) {
+            minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
+        }
+    }
+}

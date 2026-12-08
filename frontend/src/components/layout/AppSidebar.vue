@@ -41,7 +41,7 @@ const navGroups: NavGroup[] = [
   {
     title: '知识管理',
     items: [
-      { label: '我的知识库', to: '/knowledge', icon: BookOpen, badge: 'M1' },
+      { label: '我的知识库', to: '/knowledge', icon: BookOpen },
       { label: '处理任务', to: '/tasks', icon: ListChecks, badge: 'M1' },
     ],
   },

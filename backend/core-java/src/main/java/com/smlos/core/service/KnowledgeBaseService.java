@@ -1,0 +1,608 @@
+package com.smlos.core.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smlos.core.common.BusinessException;
+import com.smlos.core.dto.KnowledgeBaseDtos;
+import com.smlos.core.entity.KbNode;
+import com.smlos.core.entity.KbSourceFile;
+import com.smlos.core.entity.KnowledgeBase;
+import com.smlos.core.entity.SysUser;
+import com.smlos.core.mapper.KbNodeMapper;
+import com.smlos.core.mapper.KbSourceFileMapper;
+import com.smlos.core.mapper.KnowledgeBaseMapper;
+import com.smlos.core.mapper.SysUserMapper;
+import com.smlos.core.security.AuthenticatedUser;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+@Service
+public class KnowledgeBaseService {
+
+    public static final Set<String> ALLOWED_EXTENSIONS = Set.of(
+            "pdf", "doc", "docx", "txt", "md", "rtf",
+            "xls", "xlsx", "csv",
+            "ppt", "pptx",
+            "png", "jpg", "jpeg", "webp"
+    );
+
+    public static final long MAX_FILE_SIZE_BYTES = 50L * 1024L * 1024L;
+    private static final DateTimeFormatter YM_FMT = DateTimeFormatter.ofPattern("yyyyMM");
+
+    private final KnowledgeBaseMapper knowledgeBaseMapper;
+    private final KbSourceFileMapper sourceFileMapper;
+    private final KbNodeMapper kbNodeMapper;
+    private final SysUserMapper sysUserMapper;
+    private final MinioStorageService minioStorageService;
+    private final ObjectMapper objectMapper;
+
+    public KnowledgeBaseService(
+            KnowledgeBaseMapper knowledgeBaseMapper,
+            KbSourceFileMapper sourceFileMapper,
+            KbNodeMapper kbNodeMapper,
+            SysUserMapper sysUserMapper,
+            MinioStorageService minioStorageService,
+            ObjectMapper objectMapper
+    ) {
+        this.knowledgeBaseMapper = knowledgeBaseMapper;
+        this.sourceFileMapper = sourceFileMapper;
+        this.kbNodeMapper = kbNodeMapper;
+        this.sysUserMapper = sysUserMapper;
+        this.minioStorageService = minioStorageService;
+        this.objectMapper = objectMapper;
+    }
+
+    public List<KnowledgeBaseDtos.KbResponse> listKnowledgeBases(
+            AuthenticatedUser currentUser,
+            String keyword,
+            String category,
+            String archivedMode,
+            String sortBy
+    ) {
+        LambdaQueryWrapper<KnowledgeBase> query = new LambdaQueryWrapper<KnowledgeBase>()
+                .eq(KnowledgeBase::getOwnerUserId, currentUser.userId());
+
+        if ("active".equalsIgnoreCase(archivedMode)) {
+            query.eq(KnowledgeBase::getIsArchived, 0);
+        } else if ("archived".equalsIgnoreCase(archivedMode)) {
+            query.eq(KnowledgeBase::getIsArchived, 1);
+        }
+
+        if (category != null && !category.isBlank()) {
+            query.eq(KnowledgeBase::getCategory, category.trim());
+        }
+
+        List<KnowledgeBase> list = knowledgeBaseMapper.selectList(query);
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim().toLowerCase(Locale.ROOT);
+            list = list.stream().filter(kb -> matchesKeyword(kb, kw)).toList();
+        }
+
+        List<KnowledgeBase> mutable = new ArrayList<>(list);
+        if ("createdAt".equalsIgnoreCase(sortBy)) {
+            mutable.sort(Comparator.comparing(KnowledgeBase::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())));
+        } else if ("name".equalsIgnoreCase(sortBy)) {
+            mutable.sort(Comparator.comparing(kb -> kb.getName() != null ? kb.getName().toLowerCase(Locale.ROOT) : ""));
+        } else {
+            mutable.sort(Comparator.comparing(KnowledgeBase::getLastModifiedAt, Comparator.nullsLast(Comparator.reverseOrder())));
+        }
+
+        Map<Long, String> userNames = resolveUserDisplayNames(mutable);
+        return mutable.stream()
+                .map(kb -> buildKbResponse(kb, userNames.getOrDefault(kb.getLastModifiedBy(), "未知用户")))
+                .toList();
+    }
+
+    public KnowledgeBaseDtos.KbResponse getKnowledgeBase(AuthenticatedUser currentUser, Long kbId) {
+        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        Map<Long, String> names = resolveUserDisplayNames(List.of(kb));
+        return buildKbResponse(kb, names.getOrDefault(kb.getLastModifiedBy(), currentUser.username()));
+    }
+
+    @Transactional
+    public KnowledgeBaseDtos.KbResponse createKnowledgeBase(
+            AuthenticatedUser currentUser,
+            KnowledgeBaseDtos.CreateKbRequest request
+    ) {
+        LocalDateTime now = LocalDateTime.now();
+        KnowledgeBase kb = new KnowledgeBase();
+        kb.setOwnerUserId(currentUser.userId());
+        kb.setName(request.name().trim());
+        kb.setDescription(normalizeOptional(request.description()));
+        kb.setCategory(normalizeOptional(request.category()));
+        kb.setTagsJson(serializeTags(request.tags()));
+        kb.setIsArchived(0);
+        kb.setSharedGroupCount(0);
+        kb.setLastModifiedBy(currentUser.userId());
+        kb.setLastModifiedAt(now);
+        knowledgeBaseMapper.insert(kb);
+
+        KnowledgeBase saved = knowledgeBaseMapper.selectById(kb.getId());
+        Map<Long, String> names = resolveUserDisplayNames(List.of(saved));
+        return buildKbResponse(saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()));
+    }
+
+    @Transactional
+    public KnowledgeBaseDtos.KbResponse updateKnowledgeBase(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            KnowledgeBaseDtos.UpdateKbRequest request
+    ) {
+        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        kb.setName(request.name().trim());
+        kb.setDescription(normalizeOptional(request.description()));
+        kb.setCategory(normalizeOptional(request.category()));
+        kb.setTagsJson(serializeTags(request.tags()));
+        kb.setLastModifiedBy(currentUser.userId());
+        kb.setLastModifiedAt(LocalDateTime.now());
+        knowledgeBaseMapper.updateById(kb);
+
+        KnowledgeBase saved = knowledgeBaseMapper.selectById(kbId);
+        Map<Long, String> names = resolveUserDisplayNames(List.of(saved));
+        return buildKbResponse(saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()));
+    }
+
+    @Transactional
+    public KnowledgeBaseDtos.KbResponse toggleArchive(AuthenticatedUser currentUser, Long kbId) {
+        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        kb.setIsArchived(Integer.valueOf(1).equals(kb.getIsArchived()) ? 0 : 1);
+        kb.setLastModifiedBy(currentUser.userId());
+        kb.setLastModifiedAt(LocalDateTime.now());
+        knowledgeBaseMapper.updateById(kb);
+
+        KnowledgeBase saved = knowledgeBaseMapper.selectById(kbId);
+        Map<Long, String> names = resolveUserDisplayNames(List.of(saved));
+        return buildKbResponse(saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()));
+    }
+
+    @Transactional
+    public void deleteKnowledgeBase(AuthenticatedUser currentUser, Long kbId) {
+        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        List<KbSourceFile> files = sourceFileMapper.selectList(
+                new LambdaQueryWrapper<KbSourceFile>().eq(KbSourceFile::getKbId, kbId)
+        );
+        for (KbSourceFile file : files) {
+            sourceFileMapper.deleteById(file.getId());
+            minioStorageService.removeObjectQuietly(file.getMinioBucket(), file.getMinioObjectKey());
+        }
+        kbNodeMapper.delete(new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kbId));
+        knowledgeBaseMapper.deleteById(kb.getId());
+    }
+
+    public List<KnowledgeBaseDtos.KbSourceFileResponse> listSourceFiles(AuthenticatedUser currentUser, Long kbId) {
+        requireOwnedKb(currentUser, kbId);
+        List<KbSourceFile> files = sourceFileMapper.selectList(
+                new LambdaQueryWrapper<KbSourceFile>()
+                        .eq(KbSourceFile::getKbId, kbId)
+                        .orderByDesc(KbSourceFile::getCreatedAt)
+        );
+        return files.stream().map(this::toFileResponse).toList();
+    }
+
+    @Transactional
+    public KnowledgeBaseDtos.BatchUploadResponse uploadSourceFiles(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            MultipartFile[] files,
+            boolean autoStage2
+    ) {
+        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        if (files == null || files.length == 0) {
+            throw BusinessException.badRequest(40040, "请选择至少一个文件上传");
+        }
+
+        List<KnowledgeBaseDtos.KbSourceFileResponse> uploaded = new ArrayList<>();
+        List<KnowledgeBaseDtos.UploadFailureItem> skipped = new ArrayList<>();
+        BusinessException singleFileException = null;
+
+        for (MultipartFile file : files) {
+            String originalName = sanitizeFilename(file.getOriginalFilename());
+            try {
+                KbSourceFile saved = processSingleUpload(currentUser, kb, file, originalName, autoStage2);
+                uploaded.add(toFileResponse(saved));
+            } catch (BusinessException ex) {
+                if (files.length == 1) {
+                    singleFileException = ex;
+                }
+                skipped.add(new KnowledgeBaseDtos.UploadFailureItem(originalName, ex.getCode(), ex.getMessage()));
+            }
+        }
+
+        if (singleFileException != null) {
+            throw singleFileException;
+        }
+        if (!uploaded.isEmpty()) {
+            kb.setLastModifiedBy(currentUser.userId());
+            kb.setLastModifiedAt(LocalDateTime.now());
+            knowledgeBaseMapper.updateById(kb);
+        }
+        return new KnowledgeBaseDtos.BatchUploadResponse(uploaded, skipped);
+    }
+
+    public DownloadedSourceFile openSourceFileForDownload(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            Long fileId
+    ) {
+        requireOwnedKb(currentUser, kbId);
+        KbSourceFile file = sourceFileMapper.selectById(fileId);
+        if (file == null || !kbId.equals(file.getKbId())) {
+            throw BusinessException.notFound(40421, "未找到该原始资料文件");
+        }
+        InputStream stream = minioStorageService.downloadStream(file.getMinioBucket(), file.getMinioObjectKey());
+        return new DownloadedSourceFile(
+                file.getOriginalFilename(),
+                file.getMimeType() != null && !file.getMimeType().isBlank()
+                        ? file.getMimeType()
+                        : "application/octet-stream",
+                file.getFileSizeBytes() != null ? file.getFileSizeBytes() : -1L,
+                stream
+        );
+    }
+
+    /**
+     * REQ-003 2.5 删除原文件一致性策略：
+     * 默认保留已被人工修改或关联多份资料的知识节点，并标记 source_file_removed = 1；
+     * 若 deleteUneditedNodes = true，则一并删除仅由此文件生成且未经人工编辑（is_user_edited = 0）的知识节点。
+     */
+    @Transactional
+    public KnowledgeBaseDtos.FileDeleteResult deleteSourceFile(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            Long fileId,
+            boolean deleteUneditedNodes
+    ) {
+        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        KbSourceFile file = sourceFileMapper.selectById(fileId);
+        if (file == null || !kbId.equals(file.getKbId())) {
+            throw BusinessException.notFound(40421, "未找到该原始资料文件");
+        }
+
+        List<KbNode> nodes = kbNodeMapper.selectList(
+                new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kbId)
+        );
+        int deletedNodes = 0;
+        int preservedMarked = 0;
+        String targetFileIdStr = String.valueOf(fileId);
+
+        for (KbNode node : nodes) {
+            Set<String> referencedFileIds = extractAnchorFileIds(node.getSourceAnchorsJson());
+            if (!referencedFileIds.contains(targetFileIdStr)) {
+                continue;
+            }
+            boolean onlyFromThisFile = referencedFileIds.size() == 1;
+            boolean userEdited = Integer.valueOf(1).equals(node.getIsUserEdited());
+
+            if (deleteUneditedNodes && onlyFromThisFile && !userEdited) {
+                kbNodeMapper.deleteById(node.getId());
+                deletedNodes++;
+            } else {
+                node.setSourceFileRemoved(1);
+                node.setLastModifiedBy(currentUser.userId());
+                kbNodeMapper.updateById(node);
+                preservedMarked++;
+            }
+        }
+
+        sourceFileMapper.deleteById(file.getId());
+        minioStorageService.removeObjectQuietly(file.getMinioBucket(), file.getMinioObjectKey());
+
+        kb.setLastModifiedBy(currentUser.userId());
+        kb.setLastModifiedAt(LocalDateTime.now());
+        knowledgeBaseMapper.updateById(kb);
+
+        return new KnowledgeBaseDtos.FileDeleteResult(
+                String.valueOf(fileId),
+                deletedNodes,
+                preservedMarked
+        );
+    }
+
+    public KnowledgeBase requireOwnedKb(AuthenticatedUser currentUser, Long kbId) {
+        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
+        if (kb == null) {
+            throw BusinessException.notFound(40420, "知识库不存在");
+        }
+        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
+            throw BusinessException.forbidden(40310, "无权访问或操作他人的知识库");
+        }
+        return kb;
+    }
+
+    private KbSourceFile processSingleUpload(
+            AuthenticatedUser currentUser,
+            KnowledgeBase kb,
+            MultipartFile file,
+            String originalName,
+            boolean autoStage2
+    ) {
+        if (file.isEmpty()) {
+            throw BusinessException.badRequest(40041, "文件内容为空：" + originalName);
+        }
+        if (file.getSize() > MAX_FILE_SIZE_BYTES) {
+            throw BusinessException.badRequest(40042, "单文件大小不能超过 50MB：" + originalName);
+        }
+
+        String ext = extractExtension(originalName);
+        if (!ALLOWED_EXTENSIONS.contains(ext)) {
+            throw BusinessException.badRequest(40043, "不支持的文件格式（." + ext + "）：" + originalName);
+        }
+
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException ex) {
+            throw BusinessException.badRequest(40044, "读取上传文件流失败：" + originalName);
+        }
+
+        String sha256 = computeSha256(bytes);
+        KbSourceFile duplicate = sourceFileMapper.selectOne(
+                new LambdaQueryWrapper<KbSourceFile>()
+                        .eq(KbSourceFile::getKbId, kb.getId())
+                        .eq(KbSourceFile::getContentSha256, sha256)
+                        .last("LIMIT 1")
+        );
+        if (duplicate != null) {
+            throw BusinessException.conflict(
+                    40910,
+                    "知识库中已存在内容完全相同的原件「" + duplicate.getOriginalFilename() + "」，已跳过重复上传"
+            );
+        }
+
+        String bucket = minioStorageService.getRawBucket();
+        String ym = LocalDateTime.now().format(YM_FMT);
+        String uniquePrefix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String objectKey = "kb/" + kb.getId() + "/" + ym + "/" + uniquePrefix + "_" + originalName;
+        String mimeType = resolveMimeType(file.getContentType(), ext);
+
+        minioStorageService.uploadBytes(bucket, objectKey, bytes, mimeType);
+
+        KbSourceFile entity = new KbSourceFile();
+        entity.setKbId(kb.getId());
+        entity.setUploaderUserId(currentUser.userId());
+        entity.setOriginalFilename(originalName);
+        entity.setFileExt(ext);
+        entity.setMimeType(mimeType);
+        entity.setFileSizeBytes((long) bytes.length);
+        entity.setContentSha256(sha256);
+        entity.setMinioBucket(bucket);
+        entity.setMinioObjectKey(objectKey);
+        entity.setStage1Status("UPLOADED");
+        entity.setStage2Status(autoStage2 ? "PENDING" : "SKIPPED");
+        sourceFileMapper.insert(entity);
+
+        return sourceFileMapper.selectById(entity.getId());
+    }
+
+    private KnowledgeBaseDtos.KbResponse buildKbResponse(KnowledgeBase kb, String modifierName) {
+        List<KbSourceFile> files = sourceFileMapper.selectList(
+                new LambdaQueryWrapper<KbSourceFile>()
+                        .select(KbSourceFile::getId, KbSourceFile::getFileSizeBytes)
+                        .eq(KbSourceFile::getKbId, kb.getId())
+        );
+        long fileCount = files.size();
+        long totalSize = files.stream()
+                .mapToLong(f -> f.getFileSizeBytes() != null ? f.getFileSizeBytes() : 0L)
+                .sum();
+        Long nodeCount = kbNodeMapper.selectCount(
+                new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kb.getId())
+        );
+
+        return new KnowledgeBaseDtos.KbResponse(
+                String.valueOf(kb.getId()),
+                String.valueOf(kb.getOwnerUserId()),
+                kb.getName(),
+                kb.getDescription(),
+                kb.getCategory(),
+                parseTags(kb.getTagsJson()),
+                Integer.valueOf(1).equals(kb.getIsArchived()),
+                kb.getSharedGroupCount() != null ? kb.getSharedGroupCount() : 0,
+                fileCount,
+                nodeCount != null ? nodeCount : 0L,
+                totalSize,
+                String.valueOf(kb.getLastModifiedBy()),
+                modifierName,
+                kb.getLastModifiedAt(),
+                kb.getCreatedAt(),
+                kb.getUpdatedAt()
+        );
+    }
+
+    private KnowledgeBaseDtos.KbSourceFileResponse toFileResponse(KbSourceFile file) {
+        return new KnowledgeBaseDtos.KbSourceFileResponse(
+                String.valueOf(file.getId()),
+                String.valueOf(file.getKbId()),
+                String.valueOf(file.getUploaderUserId()),
+                file.getOriginalFilename(),
+                file.getFileExt(),
+                file.getMimeType(),
+                file.getFileSizeBytes() != null ? file.getFileSizeBytes() : 0L,
+                file.getContentSha256(),
+                file.getPageCount(),
+                file.getStage1Status(),
+                file.getStage2Status(),
+                file.getParseError(),
+                file.getCreatedAt(),
+                file.getUpdatedAt()
+        );
+    }
+
+    private Map<Long, String> resolveUserDisplayNames(List<KnowledgeBase> list) {
+        Set<Long> userIds = new HashSet<>();
+        for (KnowledgeBase kb : list) {
+            if (kb.getLastModifiedBy() != null) {
+                userIds.add(kb.getLastModifiedBy());
+            }
+        }
+        if (userIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<SysUser> users = sysUserMapper.selectByIds(userIds);
+        Map<Long, String> map = new HashMap<>();
+        for (SysUser user : users) {
+            String display = (user.getNickname() != null && !user.getNickname().isBlank())
+                    ? user.getNickname()
+                    : user.getUsername();
+            map.put(user.getId(), display);
+        }
+        return map;
+    }
+
+    private boolean matchesKeyword(KnowledgeBase kb, String kw) {
+        if (kb.getName() != null && kb.getName().toLowerCase(Locale.ROOT).contains(kw)) {
+            return true;
+        }
+        if (kb.getDescription() != null && kb.getDescription().toLowerCase(Locale.ROOT).contains(kw)) {
+            return true;
+        }
+        if (kb.getCategory() != null && kb.getCategory().toLowerCase(Locale.ROOT).contains(kw)) {
+            return true;
+        }
+        for (String tag : parseTags(kb.getTagsJson())) {
+            if (tag.toLowerCase(Locale.ROOT).contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String serializeTags(List<String> tags) {
+        if (tags == null || tags.isEmpty()) {
+            return "[]";
+        }
+        Set<String> deduped = new LinkedHashSet<>();
+        for (String tag : tags) {
+            if (tag != null && !tag.isBlank()) {
+                deduped.add(tag.trim());
+            }
+        }
+        try {
+            return objectMapper.writeValueAsString(deduped);
+        } catch (Exception ex) {
+            return "[]";
+        }
+    }
+
+    private List<String> parseTags(String tagsJson) {
+        if (tagsJson == null || tagsJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(tagsJson, new TypeReference<List<String>>() {});
+        } catch (Exception ignored) {
+            return List.of();
+        }
+    }
+
+    private Set<String> extractAnchorFileIds(String anchorsJson) {
+        if (anchorsJson == null || anchorsJson.isBlank()) {
+            return Collections.emptySet();
+        }
+        Set<String> ids = new HashSet<>();
+        try {
+            JsonNode root = objectMapper.readTree(anchorsJson);
+            if (root.isArray()) {
+                for (JsonNode item : root) {
+                    String fid = item.path("file_id").asText("");
+                    if (fid.isBlank()) {
+                        fid = item.path("fileId").asText("");
+                    }
+                    if (!fid.isBlank()) {
+                        ids.add(fid);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // ignore malformed anchor json
+        }
+        return ids;
+    }
+
+    private String sanitizeFilename(String rawName) {
+        String name = (rawName == null || rawName.isBlank()) ? "unnamed_file" : rawName.trim();
+        name = name.replace("\\", "/");
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        name = name.replace("..", "").trim();
+        if (name.isEmpty()) {
+            return "unnamed_file";
+        }
+        return name.length() > 200 ? name.substring(name.length() - 200) : name;
+    }
+
+    private String extractExtension(String filename) {
+        int dot = filename.lastIndexOf('.');
+        if (dot <= 0 || dot == filename.length() - 1) {
+            return "";
+        }
+        return filename.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private String computeSha256(byte[] bytes) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+    }
+
+    private String resolveMimeType(String clientContentType, String ext) {
+        if (clientContentType != null && !clientContentType.isBlank()
+                && !"application/octet-stream".equalsIgnoreCase(clientContentType)) {
+            return clientContentType;
+        }
+        return switch (ext) {
+            case "pdf" -> "application/pdf";
+            case "md" -> "text/markdown; charset=utf-8";
+            case "txt" -> "text/plain; charset=utf-8";
+            case "csv" -> "text/csv; charset=utf-8";
+            case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            case "png" -> "image/png";
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "webp" -> "image/webp";
+            default -> "application/octet-stream";
+        };
+    }
+
+    private String normalizeOptional(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    public record DownloadedSourceFile(
+            String filename,
+            String mimeType,
+            long contentLength,
+            InputStream stream
+    ) {}
+}

@@ -6,6 +6,8 @@ import LoginView from '@/views/auth/LoginView.vue'
 import RegisterView from '@/views/auth/RegisterView.vue'
 import ProfileView from '@/views/settings/ProfileView.vue'
 import ProviderCenterView from '@/views/settings/ProviderCenterView.vue'
+import KnowledgeListView from '@/views/knowledge/KnowledgeListView.vue'
+import KnowledgeDetailView from '@/views/knowledge/KnowledgeDetailView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
@@ -35,8 +37,14 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'knowledge',
         name: 'knowledge',
-        component: ModulePlaceholderView,
-        meta: { title: '我的知识库', group: '知识管理', milestone: 'M1', taskId: 'TASK-007' },
+        component: KnowledgeListView,
+        meta: { title: '我的知识库', group: '知识管理' },
+      },
+      {
+        path: 'knowledge/:kbId',
+        name: 'knowledge-detail',
+        component: KnowledgeDetailView,
+        meta: { title: '课程知识库详情', group: '知识管理' },
       },
       {
         path: 'tasks',

@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: smlos-core-java
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 200MB
   threads:
     virtual:
       enabled: true

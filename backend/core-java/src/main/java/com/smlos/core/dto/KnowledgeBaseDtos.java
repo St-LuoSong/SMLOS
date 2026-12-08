@@ -1,0 +1,96 @@
+package com.smlos.core.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+public final class KnowledgeBaseDtos {
+
+    private KnowledgeBaseDtos() {
+    }
+
+    public record CreateKbRequest(
+            @NotBlank(message = "知识库名称不能为空")
+            @Size(min = 1, max = 128, message = "知识库名称不能超过 128 字")
+            String name,
+
+            @Size(max = 1000, message = "简介不能超过 1000 字")
+            String description,
+
+            @Size(max = 64, message = "课程分类不能超过 64 字")
+            String category,
+
+            @Size(max = 12, message = "最多添加 12 个标签")
+            List<@NotBlank @Size(max = 32) String> tags
+    ) {}
+
+    public record UpdateKbRequest(
+            @NotBlank(message = "知识库名称不能为空")
+            @Size(min = 1, max = 128, message = "知识库名称不能超过 128 字")
+            String name,
+
+            @Size(max = 1000, message = "简介不能超过 1000 字")
+            String description,
+
+            @Size(max = 64, message = "课程分类不能超过 64 字")
+            String category,
+
+            @Size(max = 12, message = "最多添加 12 个标签")
+            List<@NotBlank @Size(max = 32) String> tags
+    ) {}
+
+    public record KbResponse(
+            String id,
+            String ownerUserId,
+            String name,
+            String description,
+            String category,
+            List<String> tags,
+            boolean archived,
+            int sharedGroupCount,
+            long fileCount,
+            long nodeCount,
+            long totalSizeBytes,
+            String lastModifiedBy,
+            String lastModifiedByName,
+            LocalDateTime lastModifiedAt,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt
+    ) {}
+
+    public record KbSourceFileResponse(
+            String id,
+            String kbId,
+            String uploaderUserId,
+            String originalFilename,
+            String fileExt,
+            String mimeType,
+            long fileSizeBytes,
+            String contentSha256,
+            Integer pageCount,
+            String stage1Status,
+            String stage2Status,
+            String parseError,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt
+    ) {}
+
+    public record UploadFailureItem(
+            String filename,
+            int code,
+            String reason
+    ) {}
+
+    public record BatchUploadResponse(
+            List<KbSourceFileResponse> uploaded,
+            List<UploadFailureItem> skipped
+    ) {}
+
+    public record FileDeleteResult(
+            String fileId,
+            int deletedUneditedNodes,
+            int preservedMarkedNodes
+    ) {}
+}

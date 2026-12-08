@@ -20,7 +20,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-005` | 用户注册登录、JWT 鉴权与个人中心基础功能 | `REQ-002` | `core-java` / `frontend` | `DONE` | 已落地 JWT 双令牌/黑名单、注册准入/邀请码、个人中心与注销阻断约束并完成实机验证 |
 | `TASK-006` | 统一 AI Provider 管理与 LiteLLM 网关对接 | `REQ-006` | `core-java` / `deploy` / `frontend` | `DONE` | 已关闭 `ISSUE-005`（`ADR-011`），落地 AES-256-GCM 加密、双作用域/软限额、LiteLLM 动态穿透测试与前端配置中心 |
-| `TASK-007` | 课程知识库 CRUD 与 MinIO 多格式原件上传 | `REQ-003` | `core-java` / `frontend` | `TODO` | 留存原件与修改审计 |
+| `TASK-007` | 课程知识库 CRUD 与 MinIO 多格式原件上传 | `REQ-003` | `core-java` / `frontend` | `DONE` | 已落地知识库 CRUD/双视图、MinIO 原件留存与授权流式下载、SHA-256 去重与删原件节点保护策略 |
 | `TASK-008` | Python 异步分级文档解析与阶段 1 快速向量入库 | `REQ-003` | `ai-python` / `core-java` | `TODO` | Redis 队列 + Qdrant + SSE 进度 |
 | `TASK-009` | 知识库基础目录浏览与带页码引用的 SSE 流式 RAG 问答 | `REQ-003` / `REQ-005` | `ai-python` / `core-java` / `frontend` | `TODO` | M1 核心闭环验收点 |
 
@@ -43,6 +43,13 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-007` 课程知识库 CRUD 与 MinIO 多格式原件上传（`REQ-003`）**
+  - **`backend/core-java/`**：
+    - 配置 Spring Multipart 上传限额（单文件 50MB / 单次请求 200MB），新增 `MinioConfig` 与 `MinioStorageService` 对接真实 MinIO `smlos-raw-files` 对象存储；新增 `KbSourceFile` / `KbNode`（含 `@Version` 乐观锁与 `@TableLogic`）实体与 MyBatis-Plus Mapper。
+    - 实现 `KnowledgeBaseService` 与 `KnowledgeBaseController`（`/api/v1/knowledge-bases/**`）：支持按课程/科目管理知识库（搜索、分类、归档态、排序、最近修改人展示名与原件体积统计）、强所有权校验（跨用户 `403/40310`）、15 类课程文件格式白名单、SHA-256 指纹去重（`409/40910`）、批量原件上传至 MinIO 永久留存、JWT 授权流式下载代理及删除原件一致性策略（默认保护人工编辑与多资料节点并标记 `source_file_removed=1`，可选清理仅由此文件生成的未编辑节点）。
+    - 新增 `KnowledgeBaseServiceTest`，`mvn test` 全部 **24/24** 通过。
+  - **`frontend/`**：新增 `services/knowledge.ts`、`KnowledgeListView.vue`（搜索/分类/归档/排序 + 卡片/列表双视图切换 + 多标签编辑弹窗）与 `KnowledgeDetailView.vue`（拖拽批量上传、实时进度条、原件留存列表、授权下载及删原件二次确认节点保护弹窗），`vue-tsc --noEmit && vite build` 零错误通过。
+  - **端到端实机验证**：启动 `core-java` 对接运行中的 MySQL 8.4 与 MinIO，实测通过 32 项断言，验证知识库 CRUD/归档/审计、非法 `.exe` 拦截、中文 Markdown + TXT 批量上传至 MinIO、SHA-256 重复拦截、授权下载逐字节一致、跨用户 403/未登录 401 隔离及删原件保护人工编辑节点。
 - **认证页 UI 视觉升级（`TASK-005` 前端优化）**
   - 按视觉方案重构登录与注册页为 50/50 响应式双栏布局（新增 `AuthLayout.vue`、`AuthShowcasePanel.vue`、`InteractiveDotGrid.vue`），左侧落地星河蓝紫矢量知识图谱、悬浮数据曲线卡片与中央 AI 助手毛玻璃视觉卡片。
   - 右侧背景替换为高清 DPR Canvas 科技感点阵网格，实现鼠标滑过时点阵圆点动态平滑增大、蓝紫渐变提亮及双层呼吸环形光效（完美适配日/夜间双主题），并在卡片下方补齐「帮助中心 · 隐私政策 · 使用条款」辅助信息栏与真实说明弹窗。
