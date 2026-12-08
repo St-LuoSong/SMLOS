@@ -131,4 +131,22 @@ public class KnowledgeBaseController {
         AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
         return ApiResponse.ok(knowledgeBaseService.deleteSourceFile(currentUser, kbId, fileId, deleteUneditedNodes));
     }
+
+    @GetMapping("/{kbId}/nodes")
+    public ApiResponse<KnowledgeBaseDtos.KbOutlineResponse> listNodes(
+            @PathVariable Long kbId,
+            @RequestParam(required = false) String keyword
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeBaseService.listKnowledgeBaseNodes(currentUser, kbId, keyword));
+    }
+
+    @GetMapping("/{kbId}/nodes/{nodeId}")
+    public ApiResponse<KnowledgeBaseDtos.KbNodeResponse> getNode(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeBaseService.getKnowledgeBaseNode(currentUser, kbId, nodeId));
+    }
 }

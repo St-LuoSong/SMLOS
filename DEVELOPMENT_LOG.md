@@ -22,7 +22,7 @@
 | `TASK-006` | 统一 AI Provider 管理与 LiteLLM 网关对接 | `REQ-006` | `core-java` / `deploy` / `frontend` | `DONE` | 已关闭 `ISSUE-005`（`ADR-011`），落地 AES-256-GCM 加密、双作用域/软限额、LiteLLM 动态穿透测试与前端配置中心 |
 | `TASK-007` | 课程知识库 CRUD 与 MinIO 多格式原件上传 | `REQ-003` | `core-java` / `frontend` | `DONE` | 已落地知识库 CRUD/双视图、MinIO 原件留存与授权流式下载、SHA-256 去重与删原件节点保护策略 |
 | `TASK-008` | Python 异步分级文档解析与阶段 1 快速向量入库 | `REQ-003` | `ai-python` / `core-java` | `DONE` | 已落地 CPU 分级解析、Taskiq+Valkey 队列、Qdrant Dense+Sparse 混合入库、幂等回调与 SSE 实时进度 |
-| `TASK-009` | 知识库基础目录浏览与带页码引用的 SSE 流式 RAG 问答 | `REQ-003` / `REQ-005` | `ai-python` / `core-java` / `frontend` | `TODO` | M1 核心闭环验收点 |
+| `TASK-009` | 知识库基础目录浏览与带页码引用的 SSE 流式 RAG 问答 | `REQ-003` / `REQ-005` | `ai-python` / `core-java` / `frontend` | `DONE` | M1 核心闭环验收点（已全链路实机通过） |
 
 ### M2：智能出题、在线答题与 AI 批改闭环（P1）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
@@ -43,6 +43,18 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-009` 知识库基础目录浏览与带页码引用的 SSE 流式 RAG 问答（`REQ-003` / `REQ-005`，M1 里程碑验收达成）**
+  - **`backend/ai-python/`**：
+    - 新增 `app/services/rag_chat.py` 与 `/internal/v1/rag/chat/stream`（强制 `X-Internal-Token` 校验，遵循 `ADR-010` 无状态边界）：按 `kb_id` 强过滤执行 Qdrant Dense + Sparse 混合召回与词法/语义相关性置信度过滤；未命中时严格区分两种模式——开启严格模式（`strict_kb_mode=True`）直接流式拒答且不调用上游模型，默认模式则显式声明「当前知识库未覆盖此内容」并引导在独立「通用知识补充」区块作答；严格按模型能力 `supports_reasoning_effort` 动态决定是否透传 `reasoning_effort` 至 LiteLLM `/v1/chat/completions` 流式接口。
+    - 新增 `tests/test_rag_chat.py`，`pytest -v` 全部 **11/11** 通过。
+  - **`backend/core-java/`**：
+    - 扩展 `KnowledgeBaseService` / `KnowledgeBaseController`：新增 `GET /api/v1/knowledge-bases/{kbId}/nodes`（构建多层 `kb_node` 目录树、关键词检索并自动保留祖先路径、解析 `sourceAnchors` 原件页码定位、强制跨用户 `403`）与单节点详情接口。
+    - 新增 `ChatSession` / `ChatMessage` 实体与 MyBatis-Plus Mapper、`ChatDtos`、`ChatService`、`ChatController`（`/api/v1/chat/sessions/**`）及 `AiPythonClient.streamRagChat`（显式 `HTTP/1.1` 防 Uvicorn `h2c` 升级 422）：支持多轮会话 CRUD、归档/重命名、关联知识库/聚焦节点、`SYSTEM` 共享模型 Token 软限额 `429/42901` 拦截、虚拟线程零缓冲 `SseEmitter` 代理、`chat_message` 持久化（含引用/兜底标记/Token 用量）与 `ai_call_log`（`RAG_CHAT`）审计。
+    - 加固 `SecurityConfig` 放行 `DispatcherType.ASYNC` / `DispatcherType.ERROR` 避免 Spring Security 6 拦截 `SseEmitter` 异步收尾分派，并加固 `GlobalExceptionHandler` 显式输出 `application/json` 错误体；新增 `ChatAndOutlineServiceTest`，`mvn test` 全部 **30/30** 通过。
+  - **`frontend/`**：
+    - 新增 XSS 安全的轻量 Markdown 渲染工具 `utils/markdown.ts`（支持 `[1]` 可点击引用角标）、`services/chat.ts`（会话 CRUD + `fetch` `ReadableStream` + `AbortController` 停止生成）。
+    - 升级 `KnowledgeDetailView.vue` 新增「知识目录浏览」双栏面板（目录树搜索、节点摘要与来源页码锚点下载回溯、一键携带知识库/节点上下文跳转 AI 问答）；新增 `AssistantView.vue` 并挂载 `/assistant`（历史会话搜索/重命名/归档/删除、知识库/聚焦节点/模型切换、按模型能力条件展示思考级别、`仅基于知识库（严格模式）`开关、通用补充横幅、点击引用角标高亮展开原文片段与下载原件、软限额超限一键引导切换个人 Key）；`vue-tsc --noEmit && vite build` 零错误通过。
+  - **M1 最终 9 组件全链路实机验收（10/10 断言通过）**：联调 `core-java`、`ai-python`、`Taskiq Worker`、MySQL 8.4、Valkey 8、MinIO、Qdrant、真实 `smlos-litellm`（`:4000`）与本地流式 Mock 上游，完整验证注册登录 → 配置普通/推理模型 → 建库上传中文课程文档 → 阶段 1 解析入库 → 目录树浏览与 403 拦截 → SSE 流式 RAG 命中返回文件名+页码引用及落库/审计 → 普通模型不透传 `reasoning_effort`、推理模型正确透传 `high` → 未覆盖问题严格模式 0 上游调用拒答与默认模式显式通用补充 → 跨用户访问会话/流式问答/建会话均严格返回 403。
 - **`TASK-008` Python 异步分级文档解析与阶段 1 快速向量入库（`REQ-003`）**
   - **`backend/ai-python/`**：
     - 新增 `storage.py`（MinIO 原件下载）、`parser.py`（CPU 基线分级解析：PDF `pdfplumber+pypdfium2` + 扫描页 LiteLLM Vision OCR 兜底、`python-docx`、`python-pptx`、`openpyxl`、Markdown/TXT/CSV/RTF 与图片 Vision OCR，完整保留页码/幻灯片/Sheet/章节定位）、`chunker.py`（语义边界分块与基础目录大纲提取）。

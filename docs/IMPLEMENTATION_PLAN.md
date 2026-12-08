@@ -44,7 +44,7 @@
   - AI Provider 管理中心（`SYSTEM/USER` 双作用域 + Token 软限额）与 LiteLLM 网关真实连通及 Key 加密托管（`REQ-006`）。
   - 课程知识库 CRUD、MinIO 多格式原件上传、Python 异步分级解析（`pypdfium2 + pdfplumber + Docling` 轻量阶段 1 快速管道，Taskiq + Valkey 调度，`/internal/v1/callbacks/**` 回调 Java 落库）与 Qdrant（Dense + FastEmbed BM25）向量入库（`REQ-003`）。
   - 知识库基础目录浏览 + 带文件名与页码引用的 SSE 流式 AI 问答（`REQ-005`）。
-- **阶段验收标准**：真实用户完成“登录 → 配置模型 → 建库 → 上传 PDF/MD/DOCX → 异步解析入库 → SSE 流式提问获得带页码引用的回答”，且跨用户访问严格返回 403。
+- **阶段验收标准**：真实用户完成“登录 → 配置模型 → 建库 → 上传 PDF/MD/DOCX → 异步解析入库 → SSE 流式提问获得带页码引用的回答”，且跨用户访问严格返回 403。（**已达成，M1 全部 5 项任务已完成并通过 9 组件全链路实机验收**）
 
 ### M2：智能出题、在线答题与 AI 批改闭环（P1）
 - **包含任务**：`TASK-010`、`TASK-011`、`TASK-012`、`TASK-013`。

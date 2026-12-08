@@ -60,6 +60,36 @@ export interface FileDeleteResult {
   preservedMarkedNodes: number
 }
 
+export interface SourceAnchorItem {
+  fileId: string
+  filename: string
+  pageNo: number | null
+  locationLabel: string
+}
+
+export interface KbNodeItem {
+  id: string
+  kbId: string
+  parentId: string
+  nodeType: string
+  title: string
+  summary: string | null
+  contentMarkdown: string | null
+  sourceAnchors: SourceAnchorItem[]
+  userEdited: boolean
+  sourceFileRemoved: boolean
+  sortOrder: number
+  version: number
+  updatedAt: string
+  children: KbNodeItem[]
+}
+
+export interface KbOutlineResponse {
+  kbId: string
+  totalNodes: number
+  tree: KbNodeItem[]
+}
+
 export async function fetchKnowledgeBases(params?: {
   keyword?: string
   category?: string
@@ -179,6 +209,27 @@ export async function deleteKbSourceFile(
   const { data } = await http.delete<ApiEnvelope<FileDeleteResult>>(
     `/api/v1/knowledge-bases/${kbId}/files/${fileId}`,
     { params: { deleteUneditedNodes } },
+  )
+  return data.data
+}
+
+export async function fetchKbOutline(
+  kbId: string,
+  keyword?: string,
+): Promise<KbOutlineResponse> {
+  const { data } = await http.get<ApiEnvelope<KbOutlineResponse>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes`,
+    { params: keyword ? { keyword } : undefined },
+  )
+  return data.data
+}
+
+export async function fetchKbNodeDetail(
+  kbId: string,
+  nodeId: string,
+): Promise<KbNodeItem> {
+  const { data } = await http.get<ApiEnvelope<KbNodeItem>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}`,
   )
   return data.data
 }

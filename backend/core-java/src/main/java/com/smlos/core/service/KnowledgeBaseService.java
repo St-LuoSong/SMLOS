@@ -345,6 +345,157 @@ public class KnowledgeBaseService {
         );
     }
 
+    public KnowledgeBaseDtos.KbOutlineResponse listKnowledgeBaseNodes(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            String keyword
+    ) {
+        requireOwnedKb(currentUser, kbId);
+        List<KbNode> allNodes = kbNodeMapper.selectList(
+                new LambdaQueryWrapper<KbNode>()
+                        .eq(KbNode::getKbId, kbId)
+                        .orderByAsc(KbNode::getParentId)
+                        .orderByAsc(KbNode::getSortOrder)
+                        .orderByAsc(KbNode::getId)
+        );
+        if (allNodes.isEmpty()) {
+            return new KnowledgeBaseDtos.KbOutlineResponse(String.valueOf(kbId), 0, List.of());
+        }
+
+        Map<Long, KbNode> byId = new HashMap<>();
+        Map<Long, List<KbNode>> childrenMap = new HashMap<>();
+        for (KbNode node : allNodes) {
+            byId.put(node.getId(), node);
+            long pid = node.getParentId() != null ? node.getParentId() : 0L;
+            childrenMap.computeIfAbsent(pid, k -> new ArrayList<>()).add(node);
+        }
+
+        String kw = keyword != null ? keyword.trim().toLowerCase(Locale.ROOT) : "";
+        Set<Long> visibleIds = null;
+        if (!kw.isEmpty()) {
+            visibleIds = new HashSet<>();
+            for (KbNode node : allNodes) {
+                if (matchesNodeKeyword(node, kw)) {
+                    // 保留命中节点及其所有祖先节点以维护完整目录树路径
+                    Long cur = node.getId();
+                    int guard = 0;
+                    while (cur != null && cur != 0L && guard++ < 32) {
+                        visibleIds.add(cur);
+                        KbNode parent = byId.get(cur);
+                        cur = parent != null ? parent.getParentId() : null;
+                    }
+                }
+            }
+        }
+
+        List<KnowledgeBaseDtos.KbNodeResponse> roots = new ArrayList<>();
+        for (KbNode node : allNodes) {
+            long pid = node.getParentId() != null ? node.getParentId() : 0L;
+            if (pid == 0L || !byId.containsKey(pid)) {
+                if (visibleIds == null || visibleIds.contains(node.getId())) {
+                    roots.add(buildNodeTreeResponse(node, childrenMap, visibleIds, 0));
+                }
+            }
+        }
+        int totalVisible = visibleIds != null ? visibleIds.size() : allNodes.size();
+        return new KnowledgeBaseDtos.KbOutlineResponse(String.valueOf(kbId), totalVisible, roots);
+    }
+
+    public KnowledgeBaseDtos.KbNodeResponse getKnowledgeBaseNode(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            Long nodeId
+    ) {
+        requireOwnedKb(currentUser, kbId);
+        KbNode node = kbNodeMapper.selectOne(
+                new LambdaQueryWrapper<KbNode>()
+                        .eq(KbNode::getId, nodeId)
+                        .eq(KbNode::getKbId, kbId)
+                        .last("LIMIT 1")
+        );
+        if (node == null) {
+            throw BusinessException.notFound(40422, "知识节点不存在");
+        }
+        return toNodeResponse(node, List.of());
+    }
+
+    public List<KnowledgeBaseDtos.SourceAnchorDto> parseSourceAnchors(String anchorsJson) {
+        if (anchorsJson == null || anchorsJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(anchorsJson);
+            if (!root.isArray()) {
+                return List.of();
+            }
+            List<KnowledgeBaseDtos.SourceAnchorDto> list = new ArrayList<>();
+            for (JsonNode item : root) {
+                String fid = item.path("file_id").asText("");
+                String fname = item.path("filename").asText("");
+                Integer pageNo = item.has("page_no") && !item.get("page_no").isNull()
+                        ? item.get("page_no").asInt()
+                        : null;
+                String loc = item.path("location_label").asText("");
+                if (!fid.isBlank() || !fname.isBlank()) {
+                    list.add(new KnowledgeBaseDtos.SourceAnchorDto(fid, fname, pageNo, loc));
+                }
+            }
+            return list;
+        } catch (Exception ignored) {
+            return List.of();
+        }
+    }
+
+    private boolean matchesNodeKeyword(KbNode node, String kw) {
+        if (node.getTitle() != null && node.getTitle().toLowerCase(Locale.ROOT).contains(kw)) {
+            return true;
+        }
+        if (node.getSummary() != null && node.getSummary().toLowerCase(Locale.ROOT).contains(kw)) {
+            return true;
+        }
+        return node.getContentMarkdown() != null && node.getContentMarkdown().toLowerCase(Locale.ROOT).contains(kw);
+    }
+
+    private KnowledgeBaseDtos.KbNodeResponse buildNodeTreeResponse(
+            KbNode node,
+            Map<Long, List<KbNode>> childrenMap,
+            Set<Long> visibleIds,
+            int depth
+    ) {
+        List<KnowledgeBaseDtos.KbNodeResponse> childResponses = new ArrayList<>();
+        if (depth < 16) {
+            List<KbNode> children = childrenMap.getOrDefault(node.getId(), List.of());
+            for (KbNode child : children) {
+                if (visibleIds == null || visibleIds.contains(child.getId())) {
+                    childResponses.add(buildNodeTreeResponse(child, childrenMap, visibleIds, depth + 1));
+                }
+            }
+        }
+        return toNodeResponse(node, childResponses);
+    }
+
+    private KnowledgeBaseDtos.KbNodeResponse toNodeResponse(
+            KbNode node,
+            List<KnowledgeBaseDtos.KbNodeResponse> children
+    ) {
+        return new KnowledgeBaseDtos.KbNodeResponse(
+                String.valueOf(node.getId()),
+                String.valueOf(node.getKbId()),
+                String.valueOf(node.getParentId() != null ? node.getParentId() : 0L),
+                node.getNodeType(),
+                node.getTitle(),
+                node.getSummary(),
+                node.getContentMarkdown(),
+                parseSourceAnchors(node.getSourceAnchorsJson()),
+                Integer.valueOf(1).equals(node.getIsUserEdited()),
+                Integer.valueOf(1).equals(node.getSourceFileRemoved()),
+                node.getSortOrder() != null ? node.getSortOrder() : 0,
+                node.getVersion() != null ? node.getVersion() : 1,
+                node.getUpdatedAt(),
+                children
+        );
+    }
+
     public KnowledgeBase requireOwnedKb(AuthenticatedUser currentUser, Long kbId) {
         KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
         if (kb == null) {

@@ -7,6 +7,7 @@ import com.smlos.core.mapper.UserSessionMapper;
 import com.smlos.core.security.JwtAuthenticationFilter;
 import com.smlos.core.security.JwtTokenService;
 import com.smlos.core.security.TokenBlacklistService;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -95,6 +96,7 @@ public class SecurityConfig {
                         })
                 )
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                         .requestMatchers(
                                 "/api/health",
                                 "/api/v1/system/meta",

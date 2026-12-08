@@ -5,13 +5,17 @@ import { ElMessage } from 'element-plus'
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Clock,
   Download,
   FileSpreadsheet,
   FileText,
+  FolderTree,
   Image as ImageIcon,
+  MessageSquareText,
   Presentation,
   RefreshCw,
+  Search,
   Sparkles,
   Trash2,
   UploadCloud,
@@ -20,9 +24,11 @@ import { extractApiError } from '@/services/http'
 import {
   deleteKbSourceFile,
   downloadKbSourceFile,
+  fetchKbOutline,
   fetchKbSourceFiles,
   fetchKnowledgeBaseDetail,
   uploadKbSourceFiles,
+  type KbNodeItem,
   type KbSourceFileItem,
   type KnowledgeBaseItem,
 } from '@/services/knowledge'
@@ -31,6 +37,7 @@ import {
   triggerFileStage1Parse,
   type AsyncTaskItem,
 } from '@/services/tasks'
+import { renderSafeMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
 const router = useRouter()
@@ -39,6 +46,18 @@ const kbId = computed(() => String(route.params.kbId || ''))
 const loading = ref(false)
 const kb = ref<KnowledgeBaseItem | null>(null)
 const files = ref<KbSourceFileItem[]>([])
+
+// 基础知识目录浏览（TASK-009）
+const activeTab = ref<'outline' | 'files'>('outline')
+const outlineLoading = ref(false)
+const outlineKeyword = ref('')
+const outlineTree = ref<KbNodeItem[]>([])
+const outlineTotal = ref(0)
+const selectedNode = ref<KbNodeItem | null>(null)
+const renderedNodeHtml = computed(() => {
+  const md = selectedNode.value?.contentMarkdown || selectedNode.value?.summary || ''
+  return renderSafeMarkdown(md, false)
+})
 
 // 拖拽批量上传
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -133,16 +152,89 @@ async function loadData() {
   if (!kbId.value) return
   loading.value = true
   try {
-    const [detail, fileList] = await Promise.all([
+    const [detail, fileList, outline] = await Promise.all([
       fetchKnowledgeBaseDetail(kbId.value),
       fetchKbSourceFiles(kbId.value),
+      fetchKbOutline(kbId.value, outlineKeyword.value.trim() || undefined),
     ])
     kb.value = detail
     files.value = fileList
+    outlineTree.value = outline.tree
+    outlineTotal.value = outline.totalNodes
+    syncSelectedNode(outline.tree)
+    // 如果还没有解析出任何目录节点但有待上传区域，首次默认切到原件页方便上传
+    if (outline.totalNodes === 0 && fileList.length === 0) {
+      activeTab.value = 'files'
+    }
   } catch (error) {
     ElMessage.error(extractApiError(error, '加载知识库详情失败'))
   } finally {
     loading.value = false
+  }
+}
+
+async function loadOutlineOnly() {
+  if (!kbId.value) return
+  outlineLoading.value = true
+  try {
+    const outline = await fetchKbOutline(kbId.value, outlineKeyword.value.trim() || undefined)
+    outlineTree.value = outline.tree
+    outlineTotal.value = outline.totalNodes
+    syncSelectedNode(outline.tree)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '加载知识目录失败'))
+  } finally {
+    outlineLoading.value = false
+  }
+}
+
+function findNodeInTree(nodes: KbNodeItem[], targetId: string): KbNodeItem | null {
+  for (const n of nodes) {
+    if (n.id === targetId) return n
+    if (n.children && n.children.length > 0) {
+      const found = findNodeInTree(n.children, targetId)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function syncSelectedNode(tree: KbNodeItem[]) {
+  if (tree.length === 0) {
+    selectedNode.value = null
+    return
+  }
+  if (selectedNode.value) {
+    const stillExists = findNodeInTree(tree, selectedNode.value.id)
+    if (stillExists) {
+      selectedNode.value = stillExists
+      return
+    }
+  }
+  selectedNode.value = tree[0] || null
+}
+
+function handleNodeClick(data: KbNodeItem) {
+  selectedNode.value = data
+}
+
+function askAiAboutKb(nodeId?: string) {
+  const query: Record<string, string> = { kbId: kbId.value }
+  if (nodeId) {
+    query.kbNodeId = nodeId
+  }
+  router.push({ name: 'assistant', query })
+}
+
+async function handleDownloadByFileId(fileId: string, filename: string) {
+  if (!fileId) return
+  downloadingId.value = fileId
+  try {
+    await downloadKbSourceFile(kbId.value, fileId, filename || 'source-file')
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '下载原件失败'))
+  } finally {
+    downloadingId.value = null
   }
 }
 
@@ -291,55 +383,27 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="kb" class="header-stats">
-        <div class="stat-pill">
-          <span class="stat-val">{{ kb.fileCount }}</span>
-          <span class="stat-lbl">留存原件</span>
+      <div v-if="kb" class="header-right-col">
+        <div class="header-actions-row">
+          <el-button type="primary" @click="askAiAboutKb()">
+            <MessageSquareText :size="15" style="margin-right: 6px" />
+            基于本知识库向 AI 提问
+          </el-button>
         </div>
-        <div class="stat-pill">
-          <span class="stat-val">{{ formatSize(kb.totalSizeBytes) }}</span>
-          <span class="stat-lbl">总占用</span>
+        <div class="header-stats">
+          <div class="stat-pill">
+            <span class="stat-val">{{ kb.fileCount }}</span>
+            <span class="stat-lbl">留存原件</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-val">{{ formatSize(kb.totalSizeBytes) }}</span>
+            <span class="stat-lbl">总占用</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-val">{{ kb.nodeCount }}</span>
+            <span class="stat-lbl">知识节点</span>
+          </div>
         </div>
-        <div class="stat-pill">
-          <span class="stat-val">{{ kb.nodeCount }}</span>
-          <span class="stat-lbl">知识节点</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- 多格式拖拽批量上传区 -->
-    <section
-      class="upload-dropzone"
-      :class="{ 'is-dragging': isDragging, 'is-uploading': uploading }"
-      @dragover.prevent="isDragging = true"
-      @dragleave.prevent="isDragging = false"
-      @drop.prevent="handleDrop"
-      @click="triggerFilePicker"
-    >
-      <input
-        ref="fileInputRef"
-        type="file"
-        multiple
-        :accept="acceptAttr"
-        class="hidden-input"
-        @change="handleFileInputChange"
-      />
-      <div class="upload-icon-wrap">
-        <UploadCloud :size="28" />
-      </div>
-      <div class="upload-title">拖拽课程资料到此处，或点击批量选择文件</div>
-      <div class="upload-hint">
-        支持 PDF、Word (DOC/DOCX/RTF)、PPT/PPTX、Excel/CSV、Markdown/TXT、图片 (PNG/JPG/WEBP)，单文件最大 50MB；自动计算 SHA-256 指纹去重并永久留存原件
-      </div>
-
-      <div class="upload-options" @click.stop>
-        <el-checkbox v-model="autoStage2">
-          解析完成后自动规划阶段 2 知识目录深化（超大文档将提示手动确认）
-        </el-checkbox>
-      </div>
-
-      <div v-if="uploading" class="upload-progress-wrap" @click.stop>
-        <el-progress :percentage="uploadPercent" :stroke-width="8" />
       </div>
     </section>
 
@@ -357,20 +421,193 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 原件资料列表 -->
-    <section class="files-panel">
-      <div class="panel-header">
-        <div>
-          <h3>原始资料留存库（{{ files.length }}）</h3>
-          <p class="panel-sub">全部文件经由后端鉴权代理下载，严禁未授权直链访问</p>
-        </div>
-        <el-button size="small" :loading="loading" @click="loadData">
-          <RefreshCw :size="13" style="margin-right: 4px" />
-          刷新
-        </el-button>
-      </div>
+    <!-- 主内容切换：知识目录浏览 / 原始资料与上传 -->
+    <section class="kb-tabs-panel">
+      <el-tabs v-model="activeTab" class="kb-main-tabs">
+        <el-tab-pane name="outline">
+          <template #label>
+            <span class="tab-label-inline">
+              <FolderTree :size="15" />
+              知识目录浏览（{{ outlineTotal }}）
+            </span>
+          </template>
 
-      <el-table :data="files" style="width: 100%" empty-text="当前知识库暂无原件资料，请从上方拖拽或选择文件上传">
+          <div class="outline-workspace" v-loading="outlineLoading">
+            <!-- 左栏：多级目录树与搜索 -->
+            <aside class="outline-sidebar">
+              <div class="outline-search-row">
+                <el-input
+                  v-model="outlineKeyword"
+                  placeholder="搜索章节标题或知识点..."
+                  clearable
+                  size="small"
+                  @keyup.enter="loadOutlineOnly"
+                  @clear="loadOutlineOnly"
+                >
+                  <template #prefix>
+                    <Search :size="14" />
+                  </template>
+                </el-input>
+                <el-button size="small" @click="loadOutlineOnly">筛选</el-button>
+              </div>
+
+              <div v-if="outlineTree.length === 0" class="outline-empty">
+                <BookOpen :size="28" class="empty-ic" />
+                <p>暂无解析生成的知识目录节点</p>
+                <span>请先在「原始资料留存库」上传课件或文档，等待阶段 1 自动解析完成。</span>
+                <el-button size="small" type="primary" plain @click="activeTab = 'files'">
+                  前往上传资料
+                </el-button>
+              </div>
+
+              <el-tree
+                v-else
+                :data="outlineTree"
+                node-key="id"
+                :props="{ label: 'title', children: 'children' }"
+                default-expand-all
+                highlight-current
+                :current-node-key="selectedNode?.id"
+                :expand-on-click-node="false"
+                class="kb-outline-tree"
+                @node-click="handleNodeClick"
+              >
+                <template #default="{ data }">
+                  <div class="tree-node-row">
+                    <span class="node-type-dot" :class="data.nodeType === 'CHAPTER' ? 'is-chapter' : 'is-concept'" />
+                    <span class="tree-node-title" :title="data.title">{{ data.title }}</span>
+                    <el-tag v-if="data.sourceFileRemoved" size="small" type="warning" effect="plain">
+                      原件已移除
+                    </el-tag>
+                  </div>
+                </template>
+              </el-tree>
+            </aside>
+
+            <!-- 右栏：节点详情与来源锚点回溯 -->
+            <div class="outline-detail">
+              <template v-if="selectedNode">
+                <div class="node-detail-header">
+                  <div>
+                    <div class="node-badges-row">
+                      <el-tag size="small" :type="selectedNode.nodeType === 'CHAPTER' ? 'primary' : 'success'" effect="light">
+                        {{ selectedNode.nodeType === 'CHAPTER' ? '文档 / 章节' : '知识要点' }}
+                      </el-tag>
+                      <el-tag v-if="selectedNode.userEdited" size="small" type="info" effect="plain">
+                        人工已编辑保护
+                      </el-tag>
+                      <el-tag v-if="selectedNode.sourceFileRemoved" size="small" type="warning">
+                        关联原件已移除
+                      </el-tag>
+                    </div>
+                    <h3>{{ selectedNode.title }}</h3>
+                  </div>
+
+                  <el-button type="primary" size="small" @click="askAiAboutKb(selectedNode.id)">
+                    <MessageSquareText :size="14" style="margin-right: 5px" />
+                    针对本节向 AI 提问
+                  </el-button>
+                </div>
+
+                <!-- 原文来源锚点回溯 -->
+                <div v-if="selectedNode.sourceAnchors.length > 0" class="node-anchors-box">
+                  <span class="anchors-label">原文来源锚点：</span>
+                  <div class="anchors-list">
+                    <button
+                      v-for="(anchor, idx) in selectedNode.sourceAnchors"
+                      :key="`${anchor.fileId}-${idx}`"
+                      type="button"
+                      class="anchor-chip"
+                      :disabled="selectedNode.sourceFileRemoved || !anchor.fileId"
+                      @click="handleDownloadByFileId(anchor.fileId, anchor.filename)"
+                    >
+                      <FileText :size="13" />
+                      <span>{{ anchor.filename || '未知原件' }}</span>
+                      <span v-if="anchor.locationLabel || anchor.pageNo" class="anchor-loc">
+                        · {{ anchor.locationLabel || `第 ${anchor.pageNo} 页` }}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="node-content-body">
+                  <div
+                    v-if="renderedNodeHtml"
+                    class="markdown-prose"
+                    v-html="renderedNodeHtml"
+                  />
+                  <div v-else class="node-no-content">
+                    该目录节点暂无正文摘要，可直接点击右上角「针对本节向 AI 提问」结合全文索引展开学习。
+                  </div>
+                </div>
+              </template>
+
+              <div v-else class="outline-detail-empty">
+                请从左侧目录树选择一个章节或知识点查看详情与来源页码锚点。
+              </div>
+            </div>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane name="files">
+          <template #label>
+            <span class="tab-label-inline">
+              <UploadCloud :size="15" />
+              原始资料留存库（{{ files.length }}）
+            </span>
+          </template>
+
+          <div class="files-tab-stack">
+            <!-- 多格式拖拽批量上传区 -->
+            <section
+              class="upload-dropzone"
+              :class="{ 'is-dragging': isDragging, 'is-uploading': uploading }"
+              @dragover.prevent="isDragging = true"
+              @dragleave.prevent="isDragging = false"
+              @drop.prevent="handleDrop"
+              @click="triggerFilePicker"
+            >
+              <input
+                ref="fileInputRef"
+                type="file"
+                multiple
+                :accept="acceptAttr"
+                class="hidden-input"
+                @change="handleFileInputChange"
+              />
+              <div class="upload-icon-wrap">
+                <UploadCloud :size="28" />
+              </div>
+              <div class="upload-title">拖拽课程资料到此处，或点击批量选择文件</div>
+              <div class="upload-hint">
+                支持 PDF、Word (DOC/DOCX/RTF)、PPT/PPTX、Excel/CSV、Markdown/TXT、图片 (PNG/JPG/WEBP)，单文件最大 50MB；自动计算 SHA-256 指纹去重并永久留存原件
+              </div>
+
+              <div class="upload-options" @click.stop>
+                <el-checkbox v-model="autoStage2">
+                  解析完成后自动规划阶段 2 知识目录深化（超大文档将提示手动确认）
+                </el-checkbox>
+              </div>
+
+              <div v-if="uploading" class="upload-progress-wrap" @click.stop>
+                <el-progress :percentage="uploadPercent" :stroke-width="8" />
+              </div>
+            </section>
+
+            <!-- 原件资料列表 -->
+            <section class="files-panel">
+              <div class="panel-header">
+                <div>
+                  <h3>原始资料留存库（{{ files.length }}）</h3>
+                  <p class="panel-sub">全部文件经由后端鉴权代理下载，严禁未授权直链访问</p>
+                </div>
+                <el-button size="small" :loading="loading" @click="loadData">
+                  <RefreshCw :size="13" style="margin-right: 4px" />
+                  刷新
+                </el-button>
+              </div>
+
+              <el-table :data="files" style="width: 100%" empty-text="当前知识库暂无原件资料，请从上方拖拽或选择文件上传">
         <el-table-column label="文件名" min-width="250">
           <template #default="{ row }">
             <div class="file-name-cell">
@@ -442,6 +679,10 @@ onBeforeUnmount(() => {
           </template>
         </el-table-column>
       </el-table>
+    </section>
+          </div>
+        </el-tab-pane>
+      </el-tabs>
     </section>
 
     <!-- 删除原文件二次确认弹窗（REQ-003 2.5） -->
@@ -796,5 +1037,260 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   color: var(--color-danger);
   word-break: break-all;
+}
+
+.header-right-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.header-actions-row {
+  display: flex;
+  gap: 10px;
+}
+
+.kb-tabs-panel {
+  padding: 16px 20px 20px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-card);
+}
+
+.tab-label-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.files-tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 6px;
+}
+
+.outline-workspace {
+  display: grid;
+  grid-template-columns: 310px minmax(0, 1fr);
+  gap: 18px;
+  min-height: 440px;
+  padding-top: 6px;
+}
+
+.outline-sidebar {
+  border-right: 1px solid var(--color-border);
+  padding-right: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.outline-search-row {
+  display: flex;
+  gap: 8px;
+}
+
+.kb-outline-tree {
+  background: transparent;
+  overflow-y: auto;
+  max-height: 540px;
+}
+
+.tree-node-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  width: 100%;
+  padding-right: 6px;
+}
+
+.node-type-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.node-type-dot.is-chapter {
+  background-color: var(--color-primary);
+}
+
+.node-type-dot.is-concept {
+  background-color: var(--color-success);
+}
+
+.tree-node-title {
+  font-size: 13px;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.outline-empty {
+  padding: 36px 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-secondary);
+}
+
+.outline-empty .empty-ic {
+  color: var(--color-text-muted);
+}
+
+.outline-empty p {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.outline-empty span {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.outline-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.node-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.node-badges-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.node-detail-header h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.node-anchors-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+}
+
+.anchors-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.anchors-list {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.anchor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  color: var(--color-primary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.anchor-chip:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+}
+
+.anchor-chip:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.anchor-loc {
+  color: var(--color-text-secondary);
+}
+
+.node-content-body {
+  padding: 6px 2px;
+}
+
+.markdown-prose {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--color-text);
+}
+
+.markdown-prose :deep(h1),
+.markdown-prose :deep(h2),
+.markdown-prose :deep(h3),
+.markdown-prose :deep(h4) {
+  margin: 14px 0 8px;
+  color: var(--color-text);
+}
+
+.markdown-prose :deep(p) {
+  margin: 0 0 10px;
+}
+
+.markdown-prose :deep(pre.md-code-block) {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.node-no-content,
+.outline-detail-empty {
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 13.5px;
+}
+
+@media (max-width: 960px) {
+  .outline-workspace {
+    grid-template-columns: 1fr;
+  }
+  .outline-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--color-border);
+    padding-right: 0;
+    padding-bottom: 14px;
+  }
 }
 </style>

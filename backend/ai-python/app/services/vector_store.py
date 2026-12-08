@@ -348,6 +348,7 @@ async def search_kb_chunks(
                         "section_title": payload.get("section_title"),
                         "chunk_index": payload.get("chunk_index"),
                         "text": payload.get("text", ""),
+                        "embedding_mode": payload.get("embedding_mode", "local_hybrid"),
                     }
     finally:
         client.close()

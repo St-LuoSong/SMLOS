@@ -9,6 +9,7 @@ import ProviderCenterView from '@/views/settings/ProviderCenterView.vue'
 import KnowledgeListView from '@/views/knowledge/KnowledgeListView.vue'
 import KnowledgeDetailView from '@/views/knowledge/KnowledgeDetailView.vue'
 import TaskCenterView from '@/views/tasks/TaskCenterView.vue'
+import AssistantView from '@/views/assistant/AssistantView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
@@ -68,8 +69,8 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'assistant',
         name: 'assistant',
-        component: ModulePlaceholderView,
-        meta: { title: 'AI 学习助手', group: 'AI 学习', milestone: 'M1', taskId: 'TASK-009' },
+        component: AssistantView,
+        meta: { title: 'AI 学习助手', group: 'AI 学习' },
       },
       {
         path: 'collaboration',

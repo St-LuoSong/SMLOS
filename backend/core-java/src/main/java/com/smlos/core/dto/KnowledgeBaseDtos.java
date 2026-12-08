@@ -93,4 +93,34 @@ public final class KnowledgeBaseDtos {
             int deletedUneditedNodes,
             int preservedMarkedNodes
     ) {}
+
+    public record SourceAnchorDto(
+            String fileId,
+            String filename,
+            Integer pageNo,
+            String locationLabel
+    ) {}
+
+    public record KbNodeResponse(
+            String id,
+            String kbId,
+            String parentId,
+            String nodeType,
+            String title,
+            String summary,
+            String contentMarkdown,
+            List<SourceAnchorDto> sourceAnchors,
+            boolean userEdited,
+            boolean sourceFileRemoved,
+            int sortOrder,
+            int version,
+            LocalDateTime updatedAt,
+            List<KbNodeResponse> children
+    ) {}
+
+    public record KbOutlineResponse(
+            String kbId,
+            int totalNodes,
+            List<KbNodeResponse> tree
+    ) {}
 }

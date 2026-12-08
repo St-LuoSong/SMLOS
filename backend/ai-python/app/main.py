@@ -6,11 +6,13 @@ from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from app.core.config import get_settings
 from app.services.parser import ProviderRuntime
+from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
 from app.services.vector_store import delete_vectors_by_file, delete_vectors_by_kb, search_kb_chunks
 from app.worker.broker import broker
 from app.worker.tasks import ping_worker, process_stage1_document
@@ -155,6 +157,38 @@ class VectorSearchRequest(BaseModel):
     embedding_provider: ProviderRuntimePayload | None = None
 
 
+class ChatHistoryItem(BaseModel):
+    role: str
+    content: str
+
+
+class ChatProviderPayload(BaseModel):
+    litellm_model: str
+    api_base: str | None = None
+    api_key: str | None = None
+    supports_reasoning_effort: bool = False
+
+
+class KbNodeContextPayload(BaseModel):
+    node_id: str
+    title: str
+    summary: str = ""
+    content_markdown: str = ""
+    source_anchors: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RagChatStreamRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=8000)
+    history: list[ChatHistoryItem] = Field(default_factory=list)
+    kb_id: str | None = None
+    kb_node_context: KbNodeContextPayload | None = None
+    strict_kb_mode: bool = False
+    reasoning_effort: str | None = None
+    top_k: int = Field(default=6, ge=1, le=12)
+    chat_provider: ChatProviderPayload
+    embedding_provider: ProviderRuntimePayload | None = None
+
+
 @app.post("/internal/v1/tasks/ping", dependencies=[Depends(verify_internal_token)])
 async def dispatch_ping_task(payload: PingTaskRequest) -> dict[str, str]:
     task = await ping_worker.kiq(payload.trace_id)
@@ -198,3 +232,54 @@ async def internal_search_vectors(payload: VectorSearchRequest) -> dict[str, Any
         embedding_provider=emb,
     )
     return {"kb_id": payload.kb_id, "hits": hits}
+
+
+@app.post("/internal/v1/rag/chat/stream", dependencies=[Depends(verify_internal_token)])
+async def internal_rag_chat_stream(payload: RagChatStreamRequest) -> StreamingResponse:
+    chat_runtime = ChatProviderRuntime(
+        litellm_model=payload.chat_provider.litellm_model,
+        api_base=payload.chat_provider.api_base,
+        api_key=payload.chat_provider.api_key,
+        supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+    )
+    emb_runtime = (
+        ProviderRuntime(
+            litellm_model=payload.embedding_provider.litellm_model,
+            api_base=payload.embedding_provider.api_base,
+            api_key=payload.embedding_provider.api_key,
+        )
+        if payload.embedding_provider
+        else None
+    )
+    node_ctx = (
+        KbNodeContext(
+            node_id=payload.kb_node_context.node_id,
+            title=payload.kb_node_context.title,
+            summary=payload.kb_node_context.summary,
+            content_markdown=payload.kb_node_context.content_markdown,
+            source_anchors=payload.kb_node_context.source_anchors,
+        )
+        if payload.kb_node_context
+        else None
+    )
+
+    event_stream = stream_rag_chat(
+        query=payload.query,
+        history=[{"role": m.role, "content": m.content} for m in payload.history],
+        kb_id=payload.kb_id,
+        kb_node_context=node_ctx,
+        strict_kb_mode=payload.strict_kb_mode,
+        reasoning_effort=payload.reasoning_effort,
+        top_k=payload.top_k,
+        chat_provider=chat_runtime,
+        embedding_provider=emb_runtime,
+    )
+    return StreamingResponse(
+        event_stream,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

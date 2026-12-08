@@ -1,5 +1,6 @@
 package com.smlos.core.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smlos.core.config.InternalTokenFilter;
 import com.smlos.core.config.SmlosProperties;
 import org.slf4j.Logger;
@@ -9,9 +10,20 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
 @Service
 public class AiPythonClient {
@@ -20,13 +32,20 @@ public class AiPythonClient {
 
     private final SmlosProperties properties;
     private final RestClient restClient;
+    private final HttpClient streamingHttpClient;
+    private final ObjectMapper objectMapper;
 
-    public AiPythonClient(SmlosProperties properties) {
+    public AiPythonClient(SmlosProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
+        this.objectMapper = objectMapper;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(5));
         factory.setReadTimeout(Duration.ofSeconds(15));
         this.restClient = RestClient.builder().requestFactory(factory).build();
+        this.streamingHttpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
     }
 
     public void dispatchStage1Task(Map<String, Object> payload) {
@@ -69,6 +88,71 @@ public class AiPythonClient {
                     .toBodilessEntity();
         } catch (Exception ex) {
             log.warn("Failed to delete Qdrant vectors for kbId={}: {}", kbId, ex.getMessage());
+        }
+    }
+
+    /**
+     * 调用 ai-python 内部流式 RAG 问答接口并逐条解析 SSE 事件回调，保持零缓冲透传。
+     */
+    public void streamRagChat(
+            Map<String, Object> payload,
+            BiConsumer<String, String> onSseEvent,
+            BooleanSupplier isCancelled
+    ) throws IOException, InterruptedException {
+        String jsonBody = objectMapper.writeValueAsString(payload);
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl() + "/internal/v1/rag/chat/stream"))
+                .timeout(Duration.ofSeconds(210))
+                .header(InternalTokenFilter.HEADER_NAME, internalToken())
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream")
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
+                .build();
+
+        HttpResponse<InputStream> response = streamingHttpClient.send(
+                request,
+                HttpResponse.BodyHandlers.ofInputStream()
+        );
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            String errBody;
+            try (InputStream in = response.body()) {
+                errBody = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            throw new IOException("ai-python RAG stream HTTP " + response.statusCode() + ": " + errBody);
+        }
+
+        try (InputStream in = response.body();
+             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String currentEvent = "message";
+            StringBuilder dataBuf = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (isCancelled.getAsBoolean()) {
+                    break;
+                }
+                if (line.isEmpty()) {
+                    if (!dataBuf.isEmpty()) {
+                        onSseEvent.accept(currentEvent, dataBuf.toString());
+                        dataBuf.setLength(0);
+                    }
+                    currentEvent = "message";
+                    continue;
+                }
+                if (line.startsWith(":")) {
+                    continue;
+                }
+                if (line.startsWith("event:")) {
+                    currentEvent = line.substring(6).trim();
+                } else if (line.startsWith("data:")) {
+                    if (!dataBuf.isEmpty()) {
+                        dataBuf.append('\n');
+                    }
+                    dataBuf.append(line.substring(5).trim());
+                }
+            }
+            if (!dataBuf.isEmpty() && !isCancelled.getAsBoolean()) {
+                onSseEvent.accept(currentEvent, dataBuf.toString());
+            }
         }
     }
 
