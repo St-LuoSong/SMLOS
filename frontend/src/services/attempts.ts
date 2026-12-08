@@ -3,7 +3,9 @@ import type {
   DifficultyLevel,
   MultiChoicePolicy,
   QuestionOptionItem,
+  QuestionSourceAnchor,
   QuestionType,
+  RubricPointItem,
 } from './exams'
 
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'GRADING' | 'GRADED'
@@ -181,4 +183,133 @@ export async function deleteHandwritingImage(
   questionId: string,
 ): Promise<void> {
   await http.delete(`/api/v1/exam-attempts/${attemptId}/questions/${questionId}/handwriting`)
+}
+
+// ==================== TASK-012 批改报告与人工复核调分 ====================
+
+export interface RubricGradeItem {
+  point: string
+  maxScore: number
+  earnedScore: number
+  status: 'HIT' | 'PARTIAL' | 'MISS' | string
+  comment: string
+}
+
+export interface GradingDetailItem {
+  graderMode: string
+  confidence: number
+  rubricResults: RubricGradeItem[]
+  hitPoints: string[]
+  missingPoints: string[]
+  deductionReason: string
+  overallFeedback: string
+  handwritingTranscript: string | null
+}
+
+export interface ManualAdjustLogItem {
+  operatorId: string
+  operatorName: string
+  beforeScore: number
+  afterScore: number
+  reason: string
+  adjustedAt: string
+}
+
+export interface ReportQuestionItem {
+  questionId: string
+  orderNo: number
+  questionType: QuestionType
+  difficulty: DifficultyLevel
+  maxScore: number
+  stem: string
+  options: QuestionOptionItem[]
+  userAnswer: unknown
+  answered: boolean
+  flagged: boolean
+  hasHandwritingImage: boolean
+  handwritingImageName: string | null
+  standardAnswer: unknown
+  analysis: string
+  scoringRubric: RubricPointItem[]
+  sourceAnchors: QuestionSourceAnchor[]
+  autoScore: number | null
+  aiScore: number | null
+  finalScore: number
+  isCorrect: number | null
+  needsManualReview: boolean
+  gradingDetail: GradingDetailItem | null
+  manualAdjustLogs: ManualAdjustLogItem[]
+}
+
+export interface AttemptGradingReport {
+  attemptId: string
+  paperId: string
+  kbId: string
+  paperTitle: string
+  examScope: string
+  answerReleasePolicy: string
+  multiChoicePolicy: MultiChoicePolicy
+  status: AttemptStatus
+  gradingStatus: string
+  startedAt: string
+  submittedAt: string | null
+  autoSubmitted: boolean
+  durationMinutes: number
+  questionCount: number
+  answeredCount: number
+  correctCount: number
+  partialCount: number
+  wrongCount: number
+  needsReviewCount: number
+  maxScore: number
+  objectiveMaxScore: number
+  subjectiveMaxScore: number
+  objectiveScore: number
+  subjectiveScore: number
+  totalScore: number
+  accuracyPercent: number
+  canManualAdjust: boolean
+  questions: ReportQuestionItem[]
+}
+
+export async function gradeExamAttempt(
+  attemptId: string,
+  payload?: {
+    providerId?: string | null
+    reasoningEffort?: string | null
+    enableFillBlankAiReview?: boolean
+  },
+): Promise<AttemptGradingReport> {
+  const { data } = await http.post<ApiEnvelope<AttemptGradingReport>>(
+    `/api/v1/exam-attempts/${attemptId}/grade`,
+    payload || {},
+    { timeout: 150000 },
+  )
+  return data.data
+}
+
+export async function fetchAttemptGradingReport(
+  attemptId: string,
+): Promise<AttemptGradingReport> {
+  const { data } = await http.get<ApiEnvelope<AttemptGradingReport>>(
+    `/api/v1/exam-attempts/${attemptId}/report`,
+    { timeout: 150000 },
+  )
+  return data.data
+}
+
+export async function adjustAttemptQuestionScore(
+  attemptId: string,
+  questionId: string,
+  payload: {
+    finalScore: number
+    reason?: string
+    markReviewed?: boolean
+  },
+): Promise<AttemptGradingReport> {
+  const { data } = await http.patch<ApiEnvelope<AttemptGradingReport>>(
+    `/api/v1/exam-attempts/${attemptId}/answers/${questionId}/score`,
+    payload,
+  )
+  return data.data
 }

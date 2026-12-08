@@ -698,23 +698,36 @@ onBeforeUnmount(() => {
             v-for="att in attempts"
             :key="att.attemptId"
             class="attempt-row-card"
-            @click="router.push(`/exams/attempts/${att.attemptId}`)"
+            @click="
+              router.push(
+                att.status === 'IN_PROGRESS'
+                  ? `/exams/attempts/${att.attemptId}`
+                  : `/exams/attempts/${att.attemptId}/report`,
+              )
+            "
           >
             <div class="attempt-row-left">
               <div class="attempt-row-title-line">
                 <h4>{{ att.paperTitle }}</h4>
                 <span
                   class="status-pill"
-                  :class="att.status === 'IN_PROGRESS' ? 'is-amber' : 'is-green'"
+                  :class="att.status === 'IN_PROGRESS' || att.gradingStatus === 'NEEDS_REVIEW' ? 'is-amber' : 'is-green'"
                 >
                   <span class="dot" />
                   {{
                     att.status === 'IN_PROGRESS'
                       ? '作答中（可续答）'
-                      : att.autoSubmitted
-                        ? '超时自动交卷'
-                        : '已交卷'
+                      : att.gradingStatus === 'NEEDS_REVIEW'
+                        ? '已批改（待复核）'
+                        : att.status === 'GRADED'
+                          ? '已完成批改'
+                          : att.autoSubmitted
+                            ? '超时自动交卷'
+                            : '已交卷待批改'
                   }}
+                </span>
+                <span v-if="att.totalScore != null" class="mode-pill">
+                  得分 {{ att.totalScore }} / {{ att.maxScore }}
                 </span>
               </div>
               <div class="attempt-row-meta">
@@ -727,7 +740,7 @@ onBeforeUnmount(() => {
 
             <button type="button" class="start-exam-pill">
               <Play :size="12" />
-              <span>{{ att.status === 'IN_PROGRESS' ? '继续专注作答' : '查看交卷回执' }}</span>
+              <span>{{ att.status === 'IN_PROGRESS' ? '继续专注作答' : '查看批改报告' }}</span>
             </button>
           </article>
         </div>

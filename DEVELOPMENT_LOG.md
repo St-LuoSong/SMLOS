@@ -29,7 +29,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-010` | 基于知识节点的结构化 AI 出题、一致性校验与预览编辑 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `DONE` | 含评分标准、来源追溯、题库沉淀与混合组卷（已全链路实测） |
 | `TASK-011` | 在线答题工作台（分题型作答、自动保存、考前防答案泄露） | `REQ-004` | `core-java` / `frontend` | `DONE` | 已落地专注模式答题、不可变快照、断点恢复、手写演算图、零答案泄露校验与超时自动交卷（实测 9/9 通过） |
-| `TASK-012` | 客观题自动判分与主观题 AI 按评分点批改及人工复核 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `TODO` | 支持容错规则与手动调分 |
+| `TASK-012` | 客观题自动判分与主观题 AI 按评分点批改及人工复核 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `DONE` | 已落地容错自动判分、AI 得分点批改、低置信度复核标记与权限隔离调分（实测 9/9 通过） |
 | `TASK-013` | 历史试卷快照、错题本与试题一键联动 AI 辅助解析 | `REQ-004` / `REQ-005` | `core-java` / `frontend` | `TODO` | M2 核心闭环验收点 |
 
 ### M3：知识深化、文档编辑导出与协同完善（P2）
@@ -43,6 +43,18 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-012` 客观题自动判分、主观题 AI 按评分点批改及人工复核调分（`REQ-004` 2.9）**
+  - **`backend/ai-python/`**：
+    - 新增 `app/services/exam_grade.py` 与 `/internal/v1/exam/grade-subjective`（强制 `X-Internal-Token` 无状态校验，遵循 `ADR-010`）：支持简答/计算/综合题及未精确命中填空题的 AI 结构化得分点逐项给分（含命中点、缺失点、扣分说明与改进建议），支持读取 MinIO 手写演算图片并按需路由 Vision 模型转写；内置得分点求和一致性对齐、低置信度（`< 0.72`）/ 未识别手写图自动置 `needs_manual_review=True`，以及无模型或调用异常时的本地规则降级建议评分。
+    - 新增 `tests/test_exam_grade.py`，`pytest -v` 全部 **18/18** 通过。
+  - **`backend/core-java/`**：
+    - 新增 `ExamGradingDtos`、`ExamGradingService` 并在 `ExamAttemptController` 暴露 `/api/v1/exam-attempts/{attemptId}/grade`、`GET .../report` 与 `PATCH .../answers/{questionId}/score`。
+    - 落地确定性客观题自动判分引擎：单选精确判分、判断中英文归一化、多选双策略（默认 `HALF_ON_PARTIAL` 漏选得一半/错选 0 分，支持 `STRICT_ALL_ONLY`）、填空标准化精确匹配（忽略大小写/空格/全半角标点 + `|` 分隔同义答案表 + 可选 AI 语义复核）；严格拦截考前 `IN_PROGRESS` 访问报告（`403/40343`）；落地 `EXAM_GRADE` Token 审计落库与调分权限隔离（`PERSONAL` 允许作答者本人调分并记录 `manual_adjust_log_json`，`GROUP` 统考仅允许出卷人或管理员改分并拦截考生 `403/40342`）。
+    - 新增 `ExamGradingServiceTest`，`mvn package -DskipITs` 全部 **40/40** 单元测试通过。
+  - **`frontend/`**：
+    - 新增 `ExamReportView.vue`（`/exams/attempts/:attemptId/report`）：严格对齐 `docs/UI_DESIGN_SYSTEM.md`，展示 4 张微光渐变得分统计卡、左侧逐题得分/待复核筛选导航、右侧选项正误高亮对比、我的作答（含手写图与 Vision 转写）vs 标准答案/解析/来源页码锚点、结构化得分点逐项明细卡、重新 AI 批改弹窗与带调分审计日志的人工复核调分弹窗；同步打通 `ExamTakingView.vue` 交卷直达报告与 `ExamCenterView.vue` 答题记录得分直跳入口；顺带修复试卷卡片底部折行挤压布局（`e6b9cbe`）。
+    - `vue-tsc --noEmit && vite build` 零错误通过（`10.22s`）。
+  - **端到端实机验证（9/9 断言通过）**：联调 `core-java`、`ai-python`、真实 `smlos-litellm`（`:4000`）、Mock OpenAI 上游、MySQL 8.4 与 MinIO，完整验证考前报告 `403/40343` 拦截 → 单选/多选漏选得一半/判断/填空同义全角归一化自动判分（`18/22`）+ 主观题经 LiteLLM 按得分点批改（`6/10`、`NEEDS_REVIEW`）→ `ai_call_log` 记录真实 `EXAM_GRADE` 280 Tokens → 个人手动调分更新总分并落库审计日志 → 跨用户 `403` 隔离 → 工作组统考考生调分 `403/40342` 阻断与出卷人 `200` 改分通过。
 - **`TASK-011` 在线答题工作台、断点恢复与考前防答案泄露红线（`REQ-004` 2.8）**
   - **数据库迁移（Flyway `V4`）**：新增 `V4__exam_attempts_schema.sql`，落地 `exam_attempt`（开考不可变完整试卷快照 `paper_snapshot_json`、服务端截止时间 `expires_at`、超时自动交卷标记与 `TASK-012` 批改字段）与 `exam_attempt_answer`（逐题作答内容、疑问标记、可选手写演算图片 MinIO Key 及批改/人工调分预留字段）。
   - **`backend/core-java/`**：

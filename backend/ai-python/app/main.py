@@ -12,6 +12,7 @@ from redis.asyncio import Redis
 
 from app.core.config import get_settings
 from app.services.exam_gen import generate_exam_questions, regenerate_single_question
+from app.services.exam_grade import grade_exam_items
 from app.services.parser import ProviderRuntime
 from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
 from app.services.vector_store import delete_vectors_by_file, delete_vectors_by_kb, search_kb_chunks
@@ -222,6 +223,32 @@ class ExamRegenerateOneRequest(BaseModel):
     embedding_provider: ProviderRuntimePayload | None = None
 
 
+class GradeRubricPointPayload(BaseModel):
+    point: str
+    score: float = 1.0
+    keywords: list[str] = Field(default_factory=list)
+
+
+class GradeQuestionItemPayload(BaseModel):
+    question_id: str
+    question_type: str
+    stem: str
+    max_score: float = Field(ge=0.5, le=100.0)
+    standard_answer: Any = None
+    analysis: str = ""
+    scoring_rubric: list[GradeRubricPointPayload] = Field(default_factory=list)
+    user_answer: Any = None
+    handwriting_image_key: str | None = None
+    minio_bucket: str = "smlos-raw-files"
+
+
+class ExamGradeSubjectiveRequest(BaseModel):
+    items: list[GradeQuestionItemPayload] = Field(min_length=1, max_length=40)
+    reasoning_effort: str | None = None
+    chat_provider: ChatProviderPayload | None = None
+    vision_provider: ProviderRuntimePayload | None = None
+
+
 @app.post("/internal/v1/tasks/ping", dependencies=[Depends(verify_internal_token)])
 async def dispatch_ping_task(payload: PingTaskRequest) -> dict[str, str]:
     task = await ping_worker.kiq(payload.trace_id)
@@ -388,4 +415,37 @@ async def internal_exam_regenerate_one(payload: ExamRegenerateOneRequest) -> dic
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Single question regeneration failed: %s", exc)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.post("/internal/v1/exam/grade-subjective", dependencies=[Depends(verify_internal_token)])
+async def internal_exam_grade_subjective(payload: ExamGradeSubjectiveRequest) -> dict[str, Any]:
+    chat_runtime = (
+        ChatProviderRuntime(
+            litellm_model=payload.chat_provider.litellm_model,
+            api_base=payload.chat_provider.api_base,
+            api_key=payload.chat_provider.api_key,
+            supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+        )
+        if payload.chat_provider
+        else None
+    )
+    vision_runtime = (
+        ProviderRuntime(
+            litellm_model=payload.vision_provider.litellm_model,
+            api_base=payload.vision_provider.api_base,
+            api_key=payload.vision_provider.api_key,
+        )
+        if payload.vision_provider
+        else None
+    )
+    try:
+        return await grade_exam_items(
+            items=[item.model_dump() for item in payload.items],
+            chat_provider=chat_runtime,
+            vision_provider=vision_runtime,
+            reasoning_effort=payload.reasoning_effort,
+        )
+    except Exception as exc:
+        logger.exception("Subjective exam grading failed: %s", exc)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc

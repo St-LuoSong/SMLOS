@@ -498,8 +498,8 @@ async function handleManualSubmit() {
     if (!savedOk) return
     const res = await submitExamAttempt(attempt.value.attemptId, false)
     stopCountdown()
-    ElMessage.success(res.message || '交卷成功')
-    await loadAttempt()
+    ElMessage.success(res.message || '交卷成功，正在为您生成智能批改报告...')
+    await router.push(`/exams/attempts/${attempt.value.attemptId}/report`)
   } catch (error) {
     ElMessage.error(extractApiError(error, '提交试卷失败'))
   } finally {
@@ -961,7 +961,7 @@ onBeforeUnmount(() => {
         </span>
         <h2>{{ attempt.paperTitle }}</h2>
         <p class="submitted-desc">
-          您的本次作答记录与试卷不可变快照已安全保存，系统已标记为待批改状态（将在 TASK-012 接入客观题自动判分与主观题 AI 按得分点批改）。
+          您的本次作答记录与试卷不可变快照已安全保存，点击下方按钮即可查看客观题自动判分、主观题 AI 得分点批改与人工复核报告。
         </p>
 
         <div class="submitted-metrics">
@@ -991,9 +991,9 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="primary-gradient-btn"
-            @click="router.push(`/exams/${attempt.paperId}/preview`)"
+            @click="router.push(`/exams/attempts/${attempt.attemptId}/report`)"
           >
-            <span>查看试卷详情</span>
+            <span>查看智能批改报告与解析</span>
           </button>
         </div>
       </section>

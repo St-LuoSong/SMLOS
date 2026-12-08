@@ -13,6 +13,7 @@ import AssistantView from '@/views/assistant/AssistantView.vue'
 import ExamCenterView from '@/views/exams/ExamCenterView.vue'
 import ExamPreviewView from '@/views/exams/ExamPreviewView.vue'
 import ExamTakingView from '@/views/exams/ExamTakingView.vue'
+import ExamReportView from '@/views/exams/ExamReportView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
@@ -74,6 +75,12 @@ const routes: RouteRecordRaw[] = [
         name: 'exam-preview',
         component: ExamPreviewView,
         meta: { title: '考前预览与审核编辑', group: '试题训练' },
+      },
+      {
+        path: 'exams/attempts/:attemptId/report',
+        name: 'exam-report',
+        component: ExamReportView,
+        meta: { title: '批改报告与复核调分', group: '试题训练' },
       },
       {
         path: 'mistakes',
