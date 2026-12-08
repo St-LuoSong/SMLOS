@@ -34,3 +34,25 @@
   box-shadow: 0 0 0 1px var(--color-border) inset;
   color: var(--color-text);
 }
+
+[data-theme='dark'] .el-input__wrapper.is-focus,
+[data-theme='dark'] .el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px var(--color-primary) inset;
+}
+
+[data-theme='dark'] .el-input__inner {
+  color: var(--color-text);
+}
+
+[data-theme='dark'] .el-input__inner::placeholder {
+  color: var(--color-text-muted);
+}
+
+[data-theme='dark'] .el-checkbox__inner {
+  background-color: var(--color-surface-soft);
+  border-color: var(--color-border);
+}
+
+[data-theme='dark'] .el-checkbox__label {
+  color: var(--color-text-secondary);
+}

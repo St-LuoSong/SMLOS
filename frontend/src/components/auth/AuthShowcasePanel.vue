@@ -2,11 +2,15 @@
 import { BookOpen, FileText, Play, Sparkles } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 
+defineProps<{
+  isDark?: boolean
+}>()
+
 const appStore = useAppStore()
 </script>
 
 <template>
-  <aside class="showcase-panel" aria-label="平台能力视觉展示">
+  <aside class="showcase-panel" :class="{ 'is-dark': isDark }" aria-label="平台能力视觉展示">
     <!-- 背景多层星河极光光晕 -->
     <div class="aurora aurora-top" />
     <div class="aurora aurora-bottom" />
@@ -201,9 +205,15 @@ const appStore = useAppStore()
   justify-content: space-between;
   align-items: center;
   overflow: hidden;
-  background: linear-gradient(155deg, #0b163d 0%, #15285f 48%, #222663 76%, #2f2568 100%);
+  background: linear-gradient(155deg, #0d1d52 0%, #193272 48%, #272d73 76%, #342978 100%);
   color: #f4f7ff;
   user-select: none;
+  transition: background 280ms ease;
+}
+
+.showcase-panel.is-dark {
+  background: linear-gradient(155deg, #050a1e 0%, #0b1638 48%, #121742 78%, #1a1545 100%);
+  border-right: 1px solid rgba(56, 82, 138, 0.42);
 }
 
 .aurora {

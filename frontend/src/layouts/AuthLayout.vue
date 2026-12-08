@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Monitor, Moon, Sparkles, Sun } from 'lucide-vue-next'
 import AuthShowcasePanel from '@/components/auth/AuthShowcasePanel.vue'
 import InteractiveDotGrid from '@/components/auth/InteractiveDotGrid.vue'
@@ -22,6 +22,7 @@ withDefaults(
 const appStore = useAppStore()
 const themeStore = useThemeStore()
 const rightPanelRef = ref<HTMLElement | null>(null)
+const isDark = computed(() => themeStore.resolvedTheme === 'dark')
 
 const themeOptions: { value: ThemeMode; label: string }[] = [
   { value: 'system', label: '跟随系统' },
@@ -73,12 +74,18 @@ function openInfoModal(key: InfoModalKey) {
 </script>
 
 <template>
-  <div class="auth-split-layout">
+  <div class="auth-split-layout" :class="{ 'is-dark': isDark }">
     <!-- 左侧品牌与知识图谱视觉展示区 -->
-    <AuthShowcasePanel />
+    <AuthShowcasePanel :is-dark="isDark" />
 
-    <!-- 右侧动态点阵交互区 + 悬浮认证卡片 + 底部信息栏 -->
+    <!-- 右侧动态点阵交互区 + 蓝白流光浮动 + 悬浮认证卡片 + 底部信息栏 -->
     <main ref="rightPanelRef" class="auth-right-panel">
+      <!-- 底层蓝白流光浮动层 -->
+      <div class="ambient-stream stream-blue" aria-hidden="true" />
+      <div class="ambient-stream stream-white" aria-hidden="true" />
+      <div class="ambient-stream stream-cyan" aria-hidden="true" />
+
+      <!-- 科技感交互点阵画布 -->
       <InteractiveDotGrid :container-el="rightPanelRef" />
 
       <!-- 右上角主题切换胶囊 -->
@@ -104,6 +111,7 @@ function openInfoModal(key: InfoModalKey) {
                 v-for="opt in themeOptions"
                 :key="opt.value"
                 :command="opt.value"
+                :class="{ 'is-active-theme': themeStore.mode === opt.value }"
               >
                 {{ opt.label }}
               </el-dropdown-item>
@@ -163,10 +171,34 @@ function openInfoModal(key: InfoModalKey) {
 
 <style scoped>
 .auth-split-layout {
+  --auth-right-bg: #f6f9ff;
+  --auth-pill-bg: rgba(255, 255, 255, 0.88);
+  --auth-pill-border: #dce4f2;
+  --auth-pill-shadow: 0 2px 10px rgba(32, 42, 59, 0.06);
+  --auth-card-bg: rgba(255, 255, 255, 0.94);
+  --auth-card-border: rgba(220, 229, 246, 0.95);
+  --auth-card-shadow: 0 20px 52px rgba(35, 58, 118, 0.1), 0 2px 10px rgba(35, 58, 118, 0.04);
+  --auth-stream-blue: radial-gradient(circle, rgba(66, 130, 255, 0.22) 0%, rgba(124, 174, 255, 0.08) 48%, transparent 72%);
+  --auth-stream-white: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(212, 232, 255, 0.42) 45%, transparent 72%);
+  --auth-stream-cyan: radial-gradient(circle, rgba(92, 184, 255, 0.18) 0%, rgba(138, 116, 245, 0.08) 52%, transparent 74%);
+
   display: flex;
   width: 100%;
   min-height: 100vh;
   background-color: var(--color-app-bg);
+}
+
+.auth-split-layout.is-dark {
+  --auth-right-bg: #070d1f;
+  --auth-pill-bg: rgba(17, 29, 58, 0.86);
+  --auth-pill-border: rgba(58, 82, 136, 0.72);
+  --auth-pill-shadow: 0 4px 18px rgba(3, 7, 18, 0.45);
+  --auth-card-bg: rgba(15, 25, 50, 0.88);
+  --auth-card-border: rgba(58, 86, 146, 0.56);
+  --auth-card-shadow: 0 24px 64px rgba(2, 6, 18, 0.65), 0 0 0 1px rgba(102, 162, 255, 0.08) inset;
+  --auth-stream-blue: radial-gradient(circle, rgba(62, 136, 255, 0.26) 0%, rgba(42, 92, 210, 0.1) 50%, transparent 72%);
+  --auth-stream-white: radial-gradient(circle, rgba(196, 232, 255, 0.16) 0%, rgba(112, 176, 255, 0.08) 46%, transparent 72%);
+  --auth-stream-cyan: radial-gradient(circle, rgba(56, 196, 238, 0.18) 0%, rgba(132, 102, 255, 0.1) 52%, transparent 74%);
 }
 
 .auth-right-panel {
@@ -179,11 +211,81 @@ function openInfoModal(key: InfoModalKey) {
   justify-content: space-between;
   align-items: center;
   overflow: hidden;
-  background-color: #f8faff;
+  background-color: var(--auth-right-bg);
+  transition: background-color 260ms ease;
 }
 
-:global([data-theme='dark']) .auth-right-panel {
-  background-color: #080e20;
+/* 蓝白流光浮动光团 */
+.ambient-stream {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(56px);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
+
+.stream-blue {
+  width: 440px;
+  height: 440px;
+  top: -110px;
+  right: -80px;
+  background: var(--auth-stream-blue);
+  animation: streamDriftA 16s ease-in-out infinite alternate;
+}
+
+.stream-white {
+  width: 480px;
+  height: 480px;
+  top: 28%;
+  left: -130px;
+  background: var(--auth-stream-white);
+  animation: streamDriftB 20s ease-in-out infinite alternate;
+}
+
+.stream-cyan {
+  width: 420px;
+  height: 420px;
+  bottom: -130px;
+  right: 6%;
+  background: var(--auth-stream-cyan);
+  animation: streamDriftC 18s ease-in-out infinite alternate;
+}
+
+@keyframes streamDriftA {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-110px, 90px, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(-40px, 190px, 0) scale(0.95);
+  }
+}
+
+@keyframes streamDriftB {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(140px, -60px, 0) scale(1.15);
+  }
+  100% {
+    transform: translate3d(90px, 100px, 0) scale(0.96);
+  }
+}
+
+@keyframes streamDriftC {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-95px, -85px, 0) scale(1.1);
+  }
+  100% {
+    transform: translate3d(45px, -135px, 0) scale(0.98);
+  }
 }
 
 .top-utility-bar {
@@ -198,29 +300,24 @@ function openInfoModal(key: InfoModalKey) {
   height: 36px;
   padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid var(--color-border);
-  background-color: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(10px);
+  border: 1px solid var(--auth-pill-border);
+  background-color: var(--auth-pill-bg);
+  backdrop-filter: blur(12px);
   color: var(--color-text);
   display: inline-flex;
   align-items: center;
   gap: 8px;
   font-size: 13px;
   cursor: pointer;
-  box-shadow: 0 2px 10px rgba(32, 42, 59, 0.06);
+  box-shadow: var(--auth-pill-shadow);
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast),
-    background-color var(--transition-fast);
-}
-
-:global([data-theme='dark']) .utility-pill {
-  background-color: rgba(17, 27, 53, 0.84);
-  box-shadow: 0 4px 16px rgba(3, 7, 18, 0.35);
+    background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .utility-pill:hover {
   border-color: var(--color-primary);
   background-color: var(--color-surface);
-  box-shadow: 0 4px 14px rgba(65, 105, 225, 0.14);
+  box-shadow: 0 4px 16px rgba(65, 105, 225, 0.2);
 }
 
 .card-stage {
@@ -238,20 +335,11 @@ function openInfoModal(key: InfoModalKey) {
   width: 100%;
   padding: 36px 34px 30px;
   border-radius: 20px;
-  background-color: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(226, 232, 245, 0.92);
-  box-shadow:
-    0 20px 50px rgba(32, 48, 92, 0.09),
-    0 2px 8px rgba(32, 48, 92, 0.04);
-}
-
-:global([data-theme='dark']) .auth-card {
-  background-color: rgba(17, 27, 53, 0.9);
-  border: 1px solid rgba(48, 68, 114, 0.72);
-  box-shadow:
-    0 24px 60px rgba(3, 7, 18, 0.55),
-    0 2px 10px rgba(3, 7, 18, 0.32);
+  background-color: var(--auth-card-bg);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--auth-card-border);
+  box-shadow: var(--auth-card-shadow);
+  transition: background-color 260ms ease, border-color 260ms ease, box-shadow 260ms ease;
 }
 
 .card-brand-header {
@@ -272,7 +360,7 @@ function openInfoModal(key: InfoModalKey) {
   align-items: center;
   justify-content: center;
   margin-bottom: 14px;
-  box-shadow: 0 12px 26px rgba(91, 96, 240, 0.34);
+  box-shadow: 0 12px 26px rgba(91, 96, 240, 0.36);
 }
 
 .card-brand-title {
