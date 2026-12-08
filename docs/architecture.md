@@ -52,6 +52,12 @@ flowchart TB
 - 未交卷前，后端下发给前端的试卷 DTO 必须剔除 `standard_answer`、`analysis` 与 `scoring_rubric`。
 - 交卷后持久化题目快照、作答快照与批改依据，保证后续知识库更新不影响历史试卷与错题复盘。
 
+### 4.4 双后端解耦与防耦合止损规范（Java 主力 + Python 工具后台）
+为防止双后端出现表结构双份维护、状态不一致与跨语言调试灾难，严格执行以下三条解耦铁律：
+1. **MySQL 单一写入原则（Single Writer）**：仅 `backend/core-java` 负责读写 MySQL 业务库与维护表结构；`backend/ai-python` 定位为**无状态计算与文档工具引擎**，仅直接交互 MinIO（读原件/写导出文件）、Qdrant（读写向量分块）与 LiteLLM，计算产物通过 REST 响应或幂等回调接口交由 Java 统一落库与记录审计，**禁止 Python 直连写业务库**。
+2. **密钥与配额不跨端耦合**：API Key 加解密与用户/角色 Token 软限额计算全部收口在 `core-java`；调用 `ai-python` 推理/Vision 解析时，仅在单次内部请求中传入脱敏后的调用凭据或 LiteLLM 虚拟 Key，`ai-python` 不读取用户密钥表与配额表。
+3. **瘦契约与短链路 SSE**：Java ↔ Python 内部接口以 FastAPI 自动生成的 OpenAPI Schema 为单一事实来源，使用版本化内部 DTO（`/internal/v1/...`）；长时间 SSE 流式响应（如 AI Chat）支持由网关/Java 在完成鉴权与限额校验后直通透传并禁用响应缓冲，确保用户停止生成与断连信号可即时传达到模型侧。
+
 ## 5. 架构决策记录（ADR）
 
 | 决策ID | 日期 | 决策主题 | 决策内容 | 原因与影响 | 状态 |
@@ -65,3 +71,4 @@ flowchart TB
 | `ADR-007` | 2026-12-08 | 文档协作采用乐观锁而非 CRDT | 工作组多人编辑采用“编辑态提示 + 文档版本号乐观锁”，冲突时引导合并或另存新版本 | 避免引入 Yjs/WebSocket 分布式状态同步带来的高研发与运维复杂度，同时防止静默覆盖 | 已采纳 |
 | `ADR-008` | 2026-12-08 | 题库沉淀与考试快照解耦 | 审核通过的题目沉淀入知识库级可复用题库；每次考试独立保存不可变题目与作答快照，并预留工作组统考发布模型 | 同时满足混合组卷复用效率、历史成绩不可篡改及 M3 工作组统考平滑扩展 | 已采纳 |
 | `ADR-009` | 2026-12-08 | 开源组件协议合规与选型固化（`TASK-003`） | ① 用 `pypdfium2 + pdfplumber + Docling`（Apache-2.0/MIT/BSD）替代 AGPL-3.0 的 `PyMuPDF`；② 用 `Taskiq`（MIT）替代纯维护模式的 `ARQ`；③ 导出链路锁定 `Pandoc` CLI（LaTeX→Word OMML）+ `Typst`（Apache-2.0 PDF）+ `python-pptx`；④ Qdrant 搭配 `FastEmbed` 实现本地 BM25 混合检索；⑤ 容器队列推荐 BSD-3 的 `Valkey 8`（完全兼容 Redis 协议） | 彻底规避 B/S Web SaaS 场景下的 AGPL/多租户商业协议风险，保持全栈轻量、现代且适合 CPU 开发机基线 | 已采纳 |
+| `ADR-010` | 2026-12-08 | 双后端解耦与 Single Writer 约束 | 明确 Java 为 MySQL 唯一写入方与业务/密钥/配额单一控制面；Python 保持无状态工具引擎定位（仅交互 MinIO/Qdrant/LiteLLM），通过 `/internal/v1/*` OpenAPI 契约与幂等回调回传结果 | 保留 Java 主业务工程优势与 Python AI/文档生态，同时消除双端写库冲突、密钥跨端耦合与跨语言模型漂移风险 | 已采纳 |

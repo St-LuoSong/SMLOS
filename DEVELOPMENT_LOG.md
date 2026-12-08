@@ -13,7 +13,7 @@
 | `TASK-001` | 初始化项目目录结构、核心文档与 Git 仓库 | `REQ-001` | `root` / `docs` | `DONE` | 提交 `d0254ae` |
 | `TASK-002` | 沉淀项目规划总指令至需求、架构与实施计划文档 | `REQ-001`~`006` | `root` / `docs` | `DONE` | 完成 M0–M3 规划与架构收敛 |
 | `TASK-003` | GitHub 开源项目调研与技术复用决策评估 | `REQ-001`~`006` | `docs` | `DONE` | 已产出 `docs/GITHUB_REUSE_RESEARCH.md` 并同步 `ADR-009` |
-| `TASK-004` | 搭建 Docker 基础设施、初始化 SQL 与三端工程骨架 | `REQ-001` | `deploy` / `frontend` / `backend` | `TODO` | 依赖 `TASK-003` |
+| `TASK-004` | 搭建 Docker 基础设施、初始化 SQL 与三端工程骨架 | `REQ-001` | `deploy` / `frontend` / `backend` | `IN_PROGRESS` | 正在审查本地环境并搭建 `deploy/`、`backend/` 与 `frontend/` 工程基线 |
 
 ### M1：核心知识库与 RAG 问答闭环（P0 MVP）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
@@ -43,6 +43,8 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **固化双后端解耦止损约束（`ADR-010`）**
+  - 在 `docs/architecture.md` 新增第 4.4 节与 `ADR-010`，并同步更新 `AGENTS.md` 第 6.3 条：确立 Java 对 MySQL 的单一写入原则（Single Writer）、Python 无状态工具后台定位、密钥/配额不跨端解密及 `/internal/v1/*` 瘦契约边界。
 - **`TASK-003` GitHub 开源项目调研与技术复用决策评估**
   - 联网核实前端工作台/编辑器、Java 后端、分级文档解析与 OCR、多格式导出、RAG 引擎与异步队列、AI 网关、在线测验及基础设施共 7 个技术域的开源仓库、协议与活跃度，产出 `docs/GITHUB_REUSE_RESEARCH.md`。
   - 在 `docs/architecture.md` 新增 `ADR-009`，同步更新 `AGENTS.md` 与 `PROJECT_CONTEXT.md`：替换 AGPL-3.0 的 `PyMuPDF`（改用 `pypdfium2 + pdfplumber + Docling`），以 `Taskiq` 替代维护模式的 `ARQ`，固化 `Pandoc + Typst + python-pptx` 导出方案、`Qdrant + FastEmbed` 混合检索与 `Valkey` 合规建议，并关闭 `ISSUE-002`。
