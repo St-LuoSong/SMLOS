@@ -595,32 +595,39 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="paper-card-foot">
+          <div class="paper-time-row">
             <span class="paper-time">
               <Clock :size="12" />
-              {{ p.deadlineAt ? `截止：${formatTime(p.deadlineAt)}` : `更新：${formatTime(p.updatedAt)}` }}
+              <span>{{ p.deadlineAt ? `截止：${formatTime(p.deadlineAt)}` : `更新：${formatTime(p.updatedAt)}` }}</span>
             </span>
-            <div class="paper-foot-actions">
-              <button
-                v-if="p.status === 'PUBLISHED'"
-                type="button"
-                class="start-exam-pill"
-                :disabled="startingPaperId === p.id"
-                @click.stop="handleStartOrResumeExam(p)"
-              >
-                <Play :size="12" />
-                <span>
-                  {{
-                    startingPaperId === p.id
-                      ? '进入中...'
-                      : findActiveAttemptForPaper(p.id)
-                        ? '继续答题'
-                        : '开始答题'
-                  }}
-                </span>
-              </button>
-              <span class="preview-cta">预览审核 →</span>
-            </div>
+          </div>
+
+          <div class="paper-card-foot">
+            <button
+              type="button"
+              class="card-preview-btn"
+              @click.stop="router.push(`/exams/${p.id}/preview`)"
+            >
+              <span>{{ p.status === 'PUBLISHED' ? '预览审核' : '考前预览与审核 →' }}</span>
+            </button>
+            <button
+              v-if="p.status === 'PUBLISHED'"
+              type="button"
+              class="card-start-btn"
+              :disabled="startingPaperId === p.id"
+              @click.stop="handleStartOrResumeExam(p)"
+            >
+              <Play :size="13" />
+              <span>
+                {{
+                  startingPaperId === p.id
+                    ? '进入中...'
+                    : findActiveAttemptForPaper(p.id)
+                      ? '继续答题'
+                      : '开始答题'
+                }}
+              </span>
+            </button>
           </div>
         </article>
       </section>
@@ -1378,46 +1385,98 @@ onBeforeUnmount(() => {
   color: var(--color-text-muted);
 }
 
-.paper-card-foot {
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--color-border);
+.paper-time-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
+  margin-top: 2px;
 }
 
 .paper-time {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  font-size: 12px;
   color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.preview-cta {
-  font-weight: 600;
-  color: var(--color-primary);
+.paper-time svg {
+  flex-shrink: 0;
 }
 
-.paper-foot-actions {
-  display: inline-flex;
+.paper-card-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
   align-items: center;
   gap: 10px;
 }
 
+.card-preview-btn,
+.card-start-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--transition-fast), border-color var(--transition-fast), filter var(--transition-fast), background-color var(--transition-fast);
+}
+
+.card-preview-btn {
+  flex: 1;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-soft);
+  color: var(--color-text-secondary);
+}
+
+.card-preview-btn:hover {
+  border-color: rgba(79, 110, 247, 0.45);
+  color: var(--color-primary);
+  background-color: rgba(79, 110, 247, 0.06);
+}
+
+.card-start-btn {
+  flex: 1.15;
+  border: none;
+  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(79, 110, 247, 0.28);
+}
+
+.card-start-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
+.card-start-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .start-exam-pill {
-  height: 28px;
-  padding: 0 11px;
+  height: 30px;
+  padding: 0 13px;
   border: none;
   border-radius: 999px;
   background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
   color: #ffffff;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   box-shadow: 0 3px 10px rgba(79, 110, 247, 0.25);
 }
