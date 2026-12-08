@@ -3,6 +3,7 @@
 > [!NOTE]
 > 状态标识说明：`TODO`（待开始）｜ `IN_PROGRESS`（进行中）｜ `DONE`（已完成）｜ `BLOCKED`（已阻塞）
 > 所有任务均需关联 `REQ-NNN`（需求）及 Git Commit，确保全链路可查询、可跟踪。
+> **并行协作提示**：多对话同时推进不同模块时，请在开始前确认任务未处于 `IN_PROGRESS` 状态，且每个会话只认领单一所属模块（`frontend` / `core-java` / `ai-python` / `deploy` / `docs`），仅做局部行更新以降低合并冲突。
 
 ## 1. 当前任务看板
 
@@ -42,6 +43,8 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`AGENTS.md` 跨会话与多 Agent 协作协议补充**
+  - 新增第 0 节“AI 助手协作与跨会话执行协议”，明确开局读上下文、改前查实现、完后更日志、架构记 ADR、不跨界改他模块设计，以及多对话并行按模块隔离防冲突规范。
 - **`TASK-002` 沉淀项目规划总指令至需求、架构与实施计划文档**
   - 在 `AGENTS.md` 中对齐 `frontend/`、`backend/core-java/`、`backend/ai-python/`、`deploy/` 目录结构、锁定技术栈方向及工程执行红线。
   - 在 `PROJECT_CONTEXT.md` 中完善项目背景、学习闭环定位与核心文档索引。
