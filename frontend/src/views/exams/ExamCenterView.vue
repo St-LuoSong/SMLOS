@@ -11,6 +11,7 @@ import {
   FileCheck2,
   FileText,
   Layers,
+  Play,
   Plus,
   Search,
   Sparkles,
@@ -41,6 +42,11 @@ import {
   type KnowledgeBaseItem,
 } from '@/services/knowledge'
 import { fetchProviders, type ProviderItem } from '@/services/providers'
+import {
+  listExamAttempts,
+  startOrResumeAttempt,
+  type AttemptSummaryItem,
+} from '@/services/attempts'
 import { useThemeStore } from '@/stores/theme'
 
 interface SpecRow {
@@ -55,11 +61,14 @@ const themeStore = useThemeStore()
 const isDark = computed(() => themeStore.resolvedTheme === 'dark')
 
 // 页面页签与筛选
-const activeTab = ref<'papers' | 'bank'>('papers')
+const activeTab = ref<'papers' | 'bank' | 'attempts'>('papers')
 const loadingPapers = ref(false)
 const loadingBank = ref(false)
+const loadingAttempts = ref(false)
+const startingPaperId = ref<string | null>(null)
 const papers = ref<PaperSummaryItem[]>([])
 const bankQuestions = ref<BankQuestionItem[]>([])
+const attempts = ref<AttemptSummaryItem[]>([])
 const knowledgeBases = ref<KnowledgeBaseItem[]>([])
 const chatProviders = ref<ProviderItem[]>([])
 
@@ -210,6 +219,41 @@ async function loadBank() {
     ElMessage.error(extractApiError(error, '加载题库失败'))
   } finally {
     loadingBank.value = false
+  }
+}
+
+async function loadAttempts() {
+  loadingAttempts.value = true
+  try {
+    attempts.value = await listExamAttempts()
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '加载答题记录失败'))
+  } finally {
+    loadingAttempts.value = false
+  }
+}
+
+function findActiveAttemptForPaper(paperId: string): AttemptSummaryItem | undefined {
+  return attempts.value.find((a) => a.paperId === paperId && a.status === 'IN_PROGRESS')
+}
+
+async function handleStartOrResumeExam(paper: PaperSummaryItem) {
+  if (paper.status !== 'PUBLISHED') {
+    ElMessage.warning('请先进入考前预览页审核并发布试卷后再开始作答')
+    await router.push(`/exams/${paper.id}/preview`)
+    return
+  }
+  startingPaperId.value = paper.id
+  try {
+    const taking = await startOrResumeAttempt(paper.id)
+    if (taking.resumed) {
+      ElMessage.info('已为您恢复未完成的在线作答会话')
+    }
+    await router.push(`/exams/attempts/${taking.attemptId}`)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '启动在线答题失败'))
+  } finally {
+    startingPaperId.value = null
   }
 }
 
@@ -370,7 +414,7 @@ watch(
 
 onMounted(async () => {
   await loadMeta()
-  await Promise.all([loadPapers(), loadBank()])
+  await Promise.all([loadPapers(), loadBank(), loadAttempts()])
   window.addEventListener('keydown', handleGlobalKeydown)
 })
 
@@ -439,6 +483,14 @@ onBeforeUnmount(() => {
             @click="activeTab = 'bank'"
           >
             知识库沉淀题库 ({{ bankQuestions.length }})
+          </button>
+          <button
+            type="button"
+            class="capsule-tab"
+            :class="{ 'is-active': activeTab === 'attempts' }"
+            @click="activeTab = 'attempts'"
+          >
+            答题记录 ({{ attempts.length }})
           </button>
         </div>
 
@@ -548,14 +600,34 @@ onBeforeUnmount(() => {
               <Clock :size="12" />
               {{ p.deadlineAt ? `截止：${formatTime(p.deadlineAt)}` : `更新：${formatTime(p.updatedAt)}` }}
             </span>
-            <span class="preview-cta">考前预览与审核 →</span>
+            <div class="paper-foot-actions">
+              <button
+                v-if="p.status === 'PUBLISHED'"
+                type="button"
+                class="start-exam-pill"
+                :disabled="startingPaperId === p.id"
+                @click.stop="handleStartOrResumeExam(p)"
+              >
+                <Play :size="12" />
+                <span>
+                  {{
+                    startingPaperId === p.id
+                      ? '进入中...'
+                      : findActiveAttemptForPaper(p.id)
+                        ? '继续答题'
+                        : '开始答题'
+                  }}
+                </span>
+              </button>
+              <span class="preview-cta">预览审核 →</span>
+            </div>
           </div>
         </article>
       </section>
     </template>
 
     <!-- Tab 2: 知识库级沉淀题库 -->
-    <template v-else>
+    <template v-else-if="activeTab === 'bank'">
       <section v-loading="loadingBank" class="bank-panel">
         <div v-if="bankQuestions.length === 0" class="bank-empty">
           <Database :size="28" class="empty-ic" />
@@ -600,6 +672,56 @@ onBeforeUnmount(() => {
                 </span>
               </div>
             </div>
+          </article>
+        </div>
+      </section>
+    </template>
+
+    <!-- Tab 3: 在线答题记录 -->
+    <template v-else>
+      <section v-loading="loadingAttempts" class="bank-panel">
+        <div v-if="attempts.length === 0" class="bank-empty">
+          <Clock :size="28" class="empty-ic" />
+          <h4>暂无在线答题记录</h4>
+          <p>对已审核发布的试卷点击「开始答题」，即可进入隐藏侧边栏的专注模式答题工作台，支持自动保存与断线恢复。</p>
+        </div>
+
+        <div v-else class="attempt-list">
+          <article
+            v-for="att in attempts"
+            :key="att.attemptId"
+            class="attempt-row-card"
+            @click="router.push(`/exams/attempts/${att.attemptId}`)"
+          >
+            <div class="attempt-row-left">
+              <div class="attempt-row-title-line">
+                <h4>{{ att.paperTitle }}</h4>
+                <span
+                  class="status-pill"
+                  :class="att.status === 'IN_PROGRESS' ? 'is-amber' : 'is-green'"
+                >
+                  <span class="dot" />
+                  {{
+                    att.status === 'IN_PROGRESS'
+                      ? '作答中（可续答）'
+                      : att.autoSubmitted
+                        ? '超时自动交卷'
+                        : '已交卷'
+                  }}
+                </span>
+              </div>
+              <div class="attempt-row-meta">
+                <span>已答 {{ att.answeredCount }} / {{ att.questionCount }} 题</span>
+                <span>满分 {{ att.maxScore }} 分</span>
+                <span>开考：{{ formatTime(att.startedAt) }}</span>
+                <span v-if="att.submittedAt">交卷：{{ formatTime(att.submittedAt) }}</span>
+              </div>
+            </div>
+
+            <button type="button" class="start-exam-pill">
+              <Play :size="12" />
+              <span>{{ att.status === 'IN_PROGRESS' ? '继续专注作答' : '查看交卷回执' }}</span>
+            </button>
           </article>
         </div>
       </section>
@@ -1276,6 +1398,80 @@ onBeforeUnmount(() => {
 .preview-cta {
   font-weight: 600;
   color: var(--color-primary);
+}
+
+.paper-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.start-exam-pill {
+  height: 28px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(79, 110, 247, 0.25);
+}
+
+.start-exam-pill:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.attempt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.attempt-row-card {
+  padding: 14px 18px;
+  border-radius: 14px;
+  background-color: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  transition: border-color var(--transition-fast);
+}
+
+.attempt-row-card:hover {
+  border-color: rgba(79, 110, 247, 0.45);
+}
+
+.attempt-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.attempt-row-title-line h4 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.attempt-row-meta {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--color-text-muted);
 }
 
 /* 沉淀题库 */

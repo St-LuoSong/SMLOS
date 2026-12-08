@@ -12,6 +12,7 @@ import TaskCenterView from '@/views/tasks/TaskCenterView.vue'
 import AssistantView from '@/views/assistant/AssistantView.vue'
 import ExamCenterView from '@/views/exams/ExamCenterView.vue'
 import ExamPreviewView from '@/views/exams/ExamPreviewView.vue'
+import ExamTakingView from '@/views/exams/ExamTakingView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
@@ -27,6 +28,12 @@ const routes: RouteRecordRaw[] = [
     name: 'register',
     component: RegisterView,
     meta: { title: '注册', public: true },
+  },
+  {
+    path: '/exams/attempts/:attemptId',
+    name: 'exam-taking',
+    component: ExamTakingView,
+    meta: { title: '在线专注答题工作台', group: '试题训练' },
   },
   {
     path: '/',

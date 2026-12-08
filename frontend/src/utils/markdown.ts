@@ -12,11 +12,21 @@ function escapeHtml(raw: string): string {
 }
 
 function renderInline(escaped: string, enableCitations: boolean): string {
-  // 暂存行内代码避免内部符号被二次替换
+  // 暂存行内代码与 LaTeX 公式片段，避免内部符号被斜体/粗体误替换
   const codeSlots: string[] = []
   let out = escaped.replace(/`([^`\n]+)`/g, (_m, code: string) => {
     const idx = codeSlots.length
     codeSlots.push(`<code class="md-inline-code">${code}</code>`)
+    return `\u0000CODE${idx}\u0000`
+  })
+  out = out.replace(/\$\$([^$\n]+)\$\$/g, (_m, expr: string) => {
+    const idx = codeSlots.length
+    codeSlots.push(`<span class="md-math-block">${expr.trim()}</span>`)
+    return `\u0000CODE${idx}\u0000`
+  })
+  out = out.replace(/(?<!\$)\$([^$\n]+)\$(?!\$)/g, (_m, expr: string) => {
+    const idx = codeSlots.length
+    codeSlots.push(`<span class="md-math-inline">${expr.trim()}</span>`)
     return `\u0000CODE${idx}\u0000`
   })
 

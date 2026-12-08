@@ -10,6 +10,7 @@ import {
   Clock,
   Edit3,
   FileText,
+  Play,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -35,6 +36,7 @@ import {
   type QuestionOptionItem,
   type RubricPointItem,
 } from '@/services/exams'
+import { startOrResumeAttempt } from '@/services/attempts'
 import { useThemeStore } from '@/stores/theme'
 import { renderSafeMarkdown } from '@/utils/markdown'
 
@@ -47,6 +49,7 @@ const paperId = computed(() => String(route.params.paperId || ''))
 const loading = ref(false)
 const detail = ref<PaperPreviewDetail | null>(null)
 const publishing = ref(false)
+const startingAttempt = ref(false)
 const activeQuestionId = ref<string | null>(null)
 
 // 编辑试卷元信息弹窗
@@ -316,6 +319,22 @@ async function handlePublishPaper() {
   }
 }
 
+async function handleStartExam() {
+  if (!detail.value) return
+  startingAttempt.value = true
+  try {
+    const taking = await startOrResumeAttempt(detail.value.paper.id)
+    if (taking.resumed) {
+      ElMessage.info('已为您恢复上次未完成的答题进度')
+    }
+    await router.push(`/exams/attempts/${taking.attemptId}`)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '启动在线答题失败'))
+  } finally {
+    startingAttempt.value = false
+  }
+}
+
 onMounted(() => {
   void loadPreview()
 })
@@ -364,8 +383,18 @@ onMounted(() => {
             <Edit3 :size="13" style="margin-right: 4px" /> 调整时间与设置
           </el-button>
           <button
+            v-if="detail.paper.status === 'PUBLISHED'"
             type="button"
             class="primary-gradient-btn"
+            :disabled="startingAttempt"
+            @click="handleStartExam"
+          >
+            <Play :size="15" />
+            <span>{{ startingAttempt ? '正在进入答题台...' : '进入专注模式答题' }}</span>
+          </button>
+          <button
+            type="button"
+            :class="detail.paper.status === 'PUBLISHED' ? 'secondary-sync-btn' : 'primary-gradient-btn'"
             :disabled="publishing"
             @click="handlePublishPaper"
           >
@@ -1166,6 +1195,26 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.secondary-sync-btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(79, 110, 247, 0.35);
+  background-color: rgba(79, 110, 247, 0.08);
+  color: var(--color-primary);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.secondary-sync-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .edit-options-list,

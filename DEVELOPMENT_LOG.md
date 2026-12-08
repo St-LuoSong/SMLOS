@@ -28,7 +28,7 @@
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-010` | 基于知识节点的结构化 AI 出题、一致性校验与预览编辑 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `DONE` | 含评分标准、来源追溯、题库沉淀与混合组卷（已全链路实测） |
-| `TASK-011` | 在线答题工作台（分题型作答、自动保存、考前防答案泄露） | `REQ-004` | `core-java` / `frontend` | `TODO` | 支持断点恢复与超时自动交卷 |
+| `TASK-011` | 在线答题工作台（分题型作答、自动保存、考前防答案泄露） | `REQ-004` | `core-java` / `frontend` | `DONE` | 已落地专注模式答题、不可变快照、断点恢复、手写演算图、零答案泄露校验与超时自动交卷（实测 9/9 通过） |
 | `TASK-012` | 客观题自动判分与主观题 AI 按评分点批改及人工复核 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `TODO` | 支持容错规则与手动调分 |
 | `TASK-013` | 历史试卷快照、错题本与试题一键联动 AI 辅助解析 | `REQ-004` / `REQ-005` | `core-java` / `frontend` | `TODO` | M2 核心闭环验收点 |
 
@@ -43,6 +43,16 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-011` 在线答题工作台、断点恢复与考前防答案泄露红线（`REQ-004` 2.8）**
+  - **数据库迁移（Flyway `V4`）**：新增 `V4__exam_attempts_schema.sql`，落地 `exam_attempt`（开考不可变完整试卷快照 `paper_snapshot_json`、服务端截止时间 `expires_at`、超时自动交卷标记与 `TASK-012` 批改字段）与 `exam_attempt_answer`（逐题作答内容、疑问标记、可选手写演算图片 MinIO Key 及批改/人工调分预留字段）。
+  - **`backend/core-java/`**：
+    - 新增 `ExamAttempt`/`ExamAttemptAnswer` 实体与 Mapper、`ExamAttemptDtos`、`ExamAttemptService` 与 `ExamAttemptController`（`/api/v1/exams/{paperId}/attempts/start`、`/api/v1/exam-attempts/**`）。
+    - **考前防答案泄露红线落地**：`TakingQuestionDto` 在类型定义层面彻底剔除 `standardAnswer`、`analysis`、`scoringRubric`、`sourceAnchors` 与 `consistencyNotes`，确保考前与答题中绝不向前端泄露任何答案与评分标准；同时固化不可变开考快照（`ADR-008`）、未过期会话自动断点恢复、防抖/批量自动保存、服务端时钟超时自动交卷、交卷后 `409/40940` 写锁、可选手写演算图片（PNG/JPG/WEBP ≤ 10MB）MinIO 留存与授权流式预览，以及跨用户 `403` 隔离。
+    - 新增 `ExamAttemptServiceTest`（断言序列化 JSON 零泄露、超时自动交卷与跨用户 403），`mvn package -DskipITs` 全部 **36/36** 单元测试通过。
+  - **`frontend/`**：
+    - 新增 `services/attempts.ts` 与脱离 `AppShell` 独立渲染的专注模式答题工作台 `ExamTakingView.vue`（`/exams/attempts/:attemptId`，自动隐藏主侧边栏）：顶栏集成服务端校准倒计时（<5min 预警、<1min 脉冲、归零自动交卷）、实时自动保存状态与双主题快捷切换；左侧按 7 类题型分组的答题卡（清晰区分已答/未答/标记疑问）；右侧上下分栏（Markdown+公式题干 + 单选/多选/判断/动态填空/简答计算综合 LaTeX 快捷公式插入与排版预览 + 可选手写演算图片上传预览）；并在 `ExamCenterView.vue`（新增「开始/继续答题」按钮与「答题记录」标签页）与 `ExamPreviewView.vue` 打通入口。
+    - `vue-tsc --noEmit && vite build` 零错误通过（`9.89s`）；顺带完成组卷向导抽屉布局溢出修复（`16e6581`）。
+  - **端到端实机验证（9/9 断言通过）**：联调 MySQL 8.4（Flyway `V4` 自动迁移）、Valkey 8、MinIO 与打包后的 `core-java`，验证未发布草稿 `400/40040` 拦截 → 开考原始 HTTP JSON 零答案/解析/得分点泄露 → 4 题型自动保存与疑问标记 → 手写演算 PNG 上传 MinIO 并逐字节一致回显 → 修改原试卷标题后断点恢复验证不可变快照隔离与零泄露 → 跨用户全接口 `403` 隔离 → 幂等手动交卷与交卷后 `409/40940` 拦截 → 服务端过期时间到达后自动交卷。
 - **`TASK-010` 基于知识节点的结构化 AI 出题、一致性校验与预览编辑（`REQ-004`，M2 首项完成）**
   - **统一 UI 设计规范沉淀（`docs/UI_DESIGN_SYSTEM.md`）**：汇总认证页、知识库、任务处理与 AI 助手已验证的现代 SaaS 视觉规范（蓝紫渐变主色、`16px` 圆角、微光渐变统计卡、粉彩交互卡、双主题 `.is-dark` 规范与零假占位红线），供 M2/M3 全部页面严格复用。
   - **数据库迁移（Flyway `V3`）**：新增 `V3__exam_and_question_bank.sql`，落地 `kb_question_bank`（知识库级可复用题库）、`exam_paper`（含开放/截止/答题时长分离与 M3 工作组统考预留字段 `exam_scope`/`target_group_id`/`answer_release_policy`）及 `exam_paper_question`（试卷题目明细与校验追踪）。
