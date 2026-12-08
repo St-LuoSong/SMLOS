@@ -15,6 +15,7 @@ import com.smlos.core.mapper.KbSourceFileMapper;
 import com.smlos.core.mapper.KnowledgeBaseMapper;
 import com.smlos.core.mapper.SysUserMapper;
 import com.smlos.core.security.AuthenticatedUser;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -56,6 +57,8 @@ public class KnowledgeBaseService {
     private final KbNodeMapper kbNodeMapper;
     private final SysUserMapper sysUserMapper;
     private final MinioStorageService minioStorageService;
+    private final ObjectProvider<AsyncTaskService> asyncTaskServiceProvider;
+    private final ObjectProvider<AiPythonClient> aiPythonClientProvider;
     private final ObjectMapper objectMapper;
 
     public KnowledgeBaseService(
@@ -64,6 +67,8 @@ public class KnowledgeBaseService {
             KbNodeMapper kbNodeMapper,
             SysUserMapper sysUserMapper,
             MinioStorageService minioStorageService,
+            ObjectProvider<AsyncTaskService> asyncTaskServiceProvider,
+            ObjectProvider<AiPythonClient> aiPythonClientProvider,
             ObjectMapper objectMapper
     ) {
         this.knowledgeBaseMapper = knowledgeBaseMapper;
@@ -71,6 +76,8 @@ public class KnowledgeBaseService {
         this.kbNodeMapper = kbNodeMapper;
         this.sysUserMapper = sysUserMapper;
         this.minioStorageService = minioStorageService;
+        this.asyncTaskServiceProvider = asyncTaskServiceProvider;
+        this.aiPythonClientProvider = aiPythonClientProvider;
         this.objectMapper = objectMapper;
     }
 
@@ -189,6 +196,10 @@ public class KnowledgeBaseService {
         }
         kbNodeMapper.delete(new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kbId));
         knowledgeBaseMapper.deleteById(kb.getId());
+        AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
+        if (pyClient != null) {
+            pyClient.deleteVectorsByKbQuietly(kbId);
+        }
     }
 
     public List<KnowledgeBaseDtos.KbSourceFileResponse> listSourceFiles(AuthenticatedUser currentUser, Long kbId) {
@@ -213,7 +224,7 @@ public class KnowledgeBaseService {
             throw BusinessException.badRequest(40040, "请选择至少一个文件上传");
         }
 
-        List<KnowledgeBaseDtos.KbSourceFileResponse> uploaded = new ArrayList<>();
+        List<KbSourceFile> uploadedEntities = new ArrayList<>();
         List<KnowledgeBaseDtos.UploadFailureItem> skipped = new ArrayList<>();
         BusinessException singleFileException = null;
 
@@ -221,7 +232,7 @@ public class KnowledgeBaseService {
             String originalName = sanitizeFilename(file.getOriginalFilename());
             try {
                 KbSourceFile saved = processSingleUpload(currentUser, kb, file, originalName, autoStage2);
-                uploaded.add(toFileResponse(saved));
+                uploadedEntities.add(saved);
             } catch (BusinessException ex) {
                 if (files.length == 1) {
                     singleFileException = ex;
@@ -233,11 +244,21 @@ public class KnowledgeBaseService {
         if (singleFileException != null) {
             throw singleFileException;
         }
-        if (!uploaded.isEmpty()) {
+        if (!uploadedEntities.isEmpty()) {
             kb.setLastModifiedBy(currentUser.userId());
             kb.setLastModifiedAt(LocalDateTime.now());
             knowledgeBaseMapper.updateById(kb);
+
+            AsyncTaskService taskService = asyncTaskServiceProvider.getIfAvailable();
+            if (taskService != null) {
+                for (KbSourceFile savedFile : uploadedEntities) {
+                    taskService.enqueueStage1Parse(currentUser, kb, savedFile);
+                }
+            }
         }
+        List<KnowledgeBaseDtos.KbSourceFileResponse> uploaded = uploadedEntities.stream()
+                .map(this::toFileResponse)
+                .toList();
         return new KnowledgeBaseDtos.BatchUploadResponse(uploaded, skipped);
     }
 
@@ -308,6 +329,10 @@ public class KnowledgeBaseService {
 
         sourceFileMapper.deleteById(file.getId());
         minioStorageService.removeObjectQuietly(file.getMinioBucket(), file.getMinioObjectKey());
+        AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
+        if (pyClient != null) {
+            pyClient.deleteVectorsByFileQuietly(kbId, fileId);
+        }
 
         kb.setLastModifiedBy(currentUser.userId());
         kb.setLastModifiedAt(LocalDateTime.now());

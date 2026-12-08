@@ -6,12 +6,14 @@ from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from app.core.config import get_settings
+from app.services.parser import ProviderRuntime
+from app.services.vector_store import delete_vectors_by_file, delete_vectors_by_kb, search_kb_chunks
 from app.worker.broker import broker
-from app.worker.tasks import ping_worker
+from app.worker.tasks import ping_worker, process_stage1_document
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -48,7 +50,7 @@ async def lifespan(_app: FastAPI):
 # ADR-010: ai-python 为无状态内部工具引擎，不直接放行前端浏览器 CORS，仅接受 core-java 内部调用
 app = FastAPI(
     title="SMLOS AI & Document Intelligence Service",
-    version=settings.app_version,
+    version="0.1.0-M1",
     lifespan=lifespan,
 )
 
@@ -88,7 +90,7 @@ async def health() -> dict[str, Any]:
     core_up = valkey["status"] == "UP" and qdrant["status"] == "UP" and minio["status"] == "UP"
     return {
         "service": settings.app_name,
-        "version": settings.app_version,
+        "version": "0.1.0-M1",
         "status": "UP" if core_up else "DEGRADED",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "dependencies": {
@@ -108,11 +110,12 @@ async def internal_capabilities() -> dict[str, Any]:
         "parsers": {
             "pdf_fast": ["pypdfium2", "pdfplumber"],
             "office": ["python-docx", "python-pptx", "openpyxl"],
+            "text": ["md", "txt", "csv", "rtf"],
             "scanned_fallback": "litellm-vision",
             "gpu_profile_enabled": settings.gpu_ocr_enabled,
         },
         "task_queue": "taskiq-redis",
-        "vector_store": "qdrant",
+        "vector_store": "qdrant-hybrid-dense-sparse",
     }
 
 
@@ -120,7 +123,78 @@ class PingTaskRequest(BaseModel):
     trace_id: str
 
 
+class ProviderRuntimePayload(BaseModel):
+    litellm_model: str
+    api_base: str | None = None
+    api_key: str | None = None
+
+
+class Stage1DispatchRequest(BaseModel):
+    task_uuid: str
+    idempotency_key: str
+    kb_id: str
+    file_id: str
+    original_filename: str
+    file_ext: str
+    content_sha256: str = ""
+    minio_bucket: str
+    minio_object_key: str
+    embedding_provider: ProviderRuntimePayload | None = None
+    vision_provider: ProviderRuntimePayload | None = None
+
+
+class DeleteFileVectorsRequest(BaseModel):
+    kb_id: str
+    file_id: str | None = None
+
+
+class VectorSearchRequest(BaseModel):
+    kb_id: str
+    query: str
+    top_k: int = Field(default=6, ge=1, le=20)
+    embedding_provider: ProviderRuntimePayload | None = None
+
+
 @app.post("/internal/v1/tasks/ping", dependencies=[Depends(verify_internal_token)])
 async def dispatch_ping_task(payload: PingTaskRequest) -> dict[str, str]:
     task = await ping_worker.kiq(payload.trace_id)
     return {"task_id": task.task_id, "status": "QUEUED"}
+
+
+@app.post("/internal/v1/tasks/stage1", dependencies=[Depends(verify_internal_token)])
+async def dispatch_stage1_task(payload: Stage1DispatchRequest) -> dict[str, str]:
+    task = await process_stage1_document.kiq(payload.model_dump())
+    return {
+        "broker_task_id": task.task_id,
+        "task_uuid": payload.task_uuid,
+        "status": "QUEUED",
+    }
+
+
+@app.post("/internal/v1/vectors/delete", dependencies=[Depends(verify_internal_token)])
+async def internal_delete_vectors(payload: DeleteFileVectorsRequest) -> dict[str, Any]:
+    if payload.file_id:
+        affected = delete_vectors_by_file(payload.kb_id, payload.file_id)
+    else:
+        affected = delete_vectors_by_kb(payload.kb_id)
+    return {"deleted": True, "affected_collections": affected}
+
+
+@app.post("/internal/v1/vectors/search", dependencies=[Depends(verify_internal_token)])
+async def internal_search_vectors(payload: VectorSearchRequest) -> dict[str, Any]:
+    emb = (
+        ProviderRuntime(
+            litellm_model=payload.embedding_provider.litellm_model,
+            api_base=payload.embedding_provider.api_base,
+            api_key=payload.embedding_provider.api_key,
+        )
+        if payload.embedding_provider
+        else None
+    )
+    hits = await search_kb_chunks(
+        kb_id=payload.kb_id,
+        query=payload.query,
+        top_k=payload.top_k,
+        embedding_provider=emb,
+    )
+    return {"kb_id": payload.kb_id, "hits": hits}

@@ -14,7 +14,8 @@
 | **M1** | `TASK-005` | 已完成 | 用户注册/登录（开放与邀请码双模式）、JWT 双令牌轮换 + Valkey 黑名单、多端会话管理、个人中心与双主题同步、共享知识库注销保护 |
 | **M1** | `TASK-006` | 已完成 | 统一 AI Provider 管理中心（`SYSTEM` 共享 + `USER` 私有 BYOK）、AES-256-GCM 密钥加密托管、日/月 Token 软限额、LiteLLM 无状态通配符动态路由与调用日志审计 |
 | **M1** | `TASK-007` | 已完成 | 课程知识库 CRUD（搜索/分类/归档/排序/卡片列表双视图/修改审计）、MinIO 多格式原件拖拽批量上传、SHA-256 指纹去重、JWT 授权流式下载与删原件节点保护策略 |
-| **M1** | `TASK-008` ~ `TASK-009` | 待开始 | Python 异步分级解析（Taskiq + Qdrant）与带页码引用的 SSE 流式 RAG 问答 |
+| **M1** | `TASK-008` | 已完成 | Python CPU 分级文档解析（PDF/Office/MD/Vision 兜底）、Taskiq + Valkey 异步队列、Qdrant 混合向量入库、幂等回调与前端 SSE 实时进度中心 |
+| **M1** | `TASK-009` | 待开始 | 知识库基础目录浏览与带页码引用的 SSE 流式 RAG 问答（M1 验收闭环） |
 | **M2** | `TASK-010` ~ `TASK-013` | 待开始 | 结构化 AI 出题、在线答题工作台（考前防泄露）、客观题自动判分 + 主观题 AI 按点批改、历史快照与错题本 |
 | **M3** | `TASK-014` ~ `TASK-017` | 待开始 | 阶段 2 知识深化、Tiptap + MathLive 在线编辑、多格式导出（DOCX/PDF/PPTX/MD）与工作组 RBAC 协作 |
 

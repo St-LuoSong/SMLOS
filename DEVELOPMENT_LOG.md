@@ -21,7 +21,7 @@
 | `TASK-005` | 用户注册登录、JWT 鉴权与个人中心基础功能 | `REQ-002` | `core-java` / `frontend` | `DONE` | 已落地 JWT 双令牌/黑名单、注册准入/邀请码、个人中心与注销阻断约束并完成实机验证 |
 | `TASK-006` | 统一 AI Provider 管理与 LiteLLM 网关对接 | `REQ-006` | `core-java` / `deploy` / `frontend` | `DONE` | 已关闭 `ISSUE-005`（`ADR-011`），落地 AES-256-GCM 加密、双作用域/软限额、LiteLLM 动态穿透测试与前端配置中心 |
 | `TASK-007` | 课程知识库 CRUD 与 MinIO 多格式原件上传 | `REQ-003` | `core-java` / `frontend` | `DONE` | 已落地知识库 CRUD/双视图、MinIO 原件留存与授权流式下载、SHA-256 去重与删原件节点保护策略 |
-| `TASK-008` | Python 异步分级文档解析与阶段 1 快速向量入库 | `REQ-003` | `ai-python` / `core-java` | `TODO` | Redis 队列 + Qdrant + SSE 进度 |
+| `TASK-008` | Python 异步分级文档解析与阶段 1 快速向量入库 | `REQ-003` | `ai-python` / `core-java` | `DONE` | 已落地 CPU 分级解析、Taskiq+Valkey 队列、Qdrant Dense+Sparse 混合入库、幂等回调与 SSE 实时进度 |
 | `TASK-009` | 知识库基础目录浏览与带页码引用的 SSE 流式 RAG 问答 | `REQ-003` / `REQ-005` | `ai-python` / `core-java` / `frontend` | `TODO` | M1 核心闭环验收点 |
 
 ### M2：智能出题、在线答题与 AI 批改闭环（P1）
@@ -43,6 +43,16 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-008` Python 异步分级文档解析与阶段 1 快速向量入库（`REQ-003`）**
+  - **`backend/ai-python/`**：
+    - 新增 `storage.py`（MinIO 原件下载）、`parser.py`（CPU 基线分级解析：PDF `pdfplumber+pypdfium2` + 扫描页 LiteLLM Vision OCR 兜底、`python-docx`、`python-pptx`、`openpyxl`、Markdown/TXT/CSV/RTF 与图片 Vision OCR，完整保留页码/幻灯片/Sheet/章节定位）、`chunker.py`（语义边界分块与基础目录大纲提取）。
+    - 新增 `vector_store.py`（Qdrant 按向量维度自动隔离集合的 Dense + 中英文 IDF Sparse 混合索引，支持 LiteLLM Embedding 与零配置本地混合降级，提供按 `file_id`/`kb_id` 清理旧向量及 RRF 混合召回）、`callback.py`（带 `X-Internal-Token` 幂等回调 `core-java` 与 Valkey 取消键检查）。
+    - 实现 `process_stage1_document` Taskiq 任务与 `/internal/v1/tasks/stage1`、`/internal/v1/vectors/delete`、`/internal/v1/vectors/search` 内部接口；新增 `test_stage1_pipeline.py`，`pytest` 全部 **7/7** 通过。
+  - **`backend/core-java/`**：
+    - 新增 `AsyncTask` 实体/Mapper、`TaskSseHub`（按 `userId` 隔离的 `SseEmitter` 实时推送中心）、`AiPythonClient`、`AsyncTaskService`（上传后事务 `afterCommit` 自动投递阶段 1、幂等回调更新 `async_task`/`kb_source_file`、超大文档超过阈值标记阶段 2 `AWAITING_CONFIRM`、自动生成并保护人工修改的 `kb_node` 基础目录树、取消写 Valkey 标记与重试）及 `AsyncTaskController`（`/api/v1/tasks/**` 与 `/api/v1/tasks/stream` SSE）。
+    - `KnowledgeBaseService` 上传自动入队解析，删除原件/知识库联动清理 Qdrant 向量；新增 `AsyncTaskServiceTest`，`mvn test` 全部 **27/27** 通过。
+  - **`frontend/`**：新增 `services/tasks.ts`（基于 `fetch` + `ReadableStream` 的带 JWT SSE 订阅器）、`TaskCenterView.vue`（`/tasks` 实时监控看板、进度条、取消与重试）并在 `KnowledgeDetailView.vue` 集成实时解析进度横幅与一键重新解析；`vue-tsc --noEmit && vite build` 零错误通过。
+  - **8 组件全链路实机验证**：同时启动 `core-java`、`ai-python`、`Taskiq Worker` 对接 MySQL / Valkey / MinIO / Qdrant，实测验证上传中文 MD + DOCX 自动异步解析入库、SSE 实时推送 `COMPLETED` 事件、MySQL 自动生成基础 `kb_node` 目录树、Qdrant 按 `kb_id` 强过滤 RRF 混合召回命中带页码引用的精准片段及删原件同步清理 Qdrant 向量。
 - **`TASK-007` 课程知识库 CRUD 与 MinIO 多格式原件上传（`REQ-003`）**
   - **`backend/core-java/`**：
     - 配置 Spring Multipart 上传限额（单文件 50MB / 单次请求 200MB），新增 `MinioConfig` 与 `MinioStorageService` 对接真实 MinIO `smlos-raw-files` 对象存储；新增 `KbSourceFile` / `KbNode`（含 `@Version` 乐观锁与 `@TableLogic`）实体与 MyBatis-Plus Mapper。

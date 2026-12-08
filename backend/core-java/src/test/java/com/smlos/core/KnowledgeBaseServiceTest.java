@@ -11,6 +11,8 @@ import com.smlos.core.mapper.KbSourceFileMapper;
 import com.smlos.core.mapper.KnowledgeBaseMapper;
 import com.smlos.core.mapper.SysUserMapper;
 import com.smlos.core.security.AuthenticatedUser;
+import com.smlos.core.service.AiPythonClient;
+import com.smlos.core.service.AsyncTaskService;
 import com.smlos.core.service.KnowledgeBaseService;
 import com.smlos.core.service.MinioStorageService;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
@@ -49,6 +52,10 @@ class KnowledgeBaseServiceTest {
     private SysUserMapper sysUserMapper;
     @Mock
     private MinioStorageService minioStorageService;
+    @Mock
+    private ObjectProvider<AsyncTaskService> asyncTaskServiceProvider;
+    @Mock
+    private ObjectProvider<AiPythonClient> aiPythonClientProvider;
 
     private KnowledgeBaseService knowledgeBaseService;
 
@@ -60,6 +67,8 @@ class KnowledgeBaseServiceTest {
                 kbNodeMapper,
                 sysUserMapper,
                 minioStorageService,
+                asyncTaskServiceProvider,
+                aiPythonClientProvider,
                 new ObjectMapper()
         );
     }

@@ -8,6 +8,7 @@ import ProfileView from '@/views/settings/ProfileView.vue'
 import ProviderCenterView from '@/views/settings/ProviderCenterView.vue'
 import KnowledgeListView from '@/views/knowledge/KnowledgeListView.vue'
 import KnowledgeDetailView from '@/views/knowledge/KnowledgeDetailView.vue'
+import TaskCenterView from '@/views/tasks/TaskCenterView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
@@ -49,8 +50,8 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'tasks',
         name: 'tasks',
-        component: ModulePlaceholderView,
-        meta: { title: '解析与异步任务', group: '知识管理', milestone: 'M1', taskId: 'TASK-008' },
+        component: TaskCenterView,
+        meta: { title: '解析与异步任务', group: '知识管理' },
       },
       {
         path: 'exams',

@@ -1,0 +1,528 @@
+package com.smlos.core.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smlos.core.common.BusinessException;
+import com.smlos.core.dto.TaskDtos;
+import com.smlos.core.entity.AsyncTask;
+import com.smlos.core.entity.KbNode;
+import com.smlos.core.entity.KbSourceFile;
+import com.smlos.core.entity.KnowledgeBase;
+import com.smlos.core.mapper.AsyncTaskMapper;
+import com.smlos.core.mapper.KbNodeMapper;
+import com.smlos.core.mapper.KbSourceFileMapper;
+import com.smlos.core.mapper.KnowledgeBaseMapper;
+import com.smlos.core.security.AuthenticatedUser;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+@Service
+public class AsyncTaskService {
+
+    private static final Logger log = LoggerFactory.getLogger(AsyncTaskService.class);
+    private static final String CANCEL_KEY_PREFIX = "smlos:task:cancel:";
+
+    private final AsyncTaskMapper asyncTaskMapper;
+    private final KnowledgeBaseMapper knowledgeBaseMapper;
+    private final KbSourceFileMapper sourceFileMapper;
+    private final KbNodeMapper kbNodeMapper;
+    private final AiProviderService aiProviderService;
+    private final SystemSettingService systemSettingService;
+    private final AiPythonClient aiPythonClient;
+    private final TaskSseHub taskSseHub;
+    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final ObjectMapper objectMapper;
+
+    public AsyncTaskService(
+            AsyncTaskMapper asyncTaskMapper,
+            KnowledgeBaseMapper knowledgeBaseMapper,
+            KbSourceFileMapper sourceFileMapper,
+            KbNodeMapper kbNodeMapper,
+            AiProviderService aiProviderService,
+            SystemSettingService systemSettingService,
+            AiPythonClient aiPythonClient,
+            TaskSseHub taskSseHub,
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            ObjectMapper objectMapper
+    ) {
+        this.asyncTaskMapper = asyncTaskMapper;
+        this.knowledgeBaseMapper = knowledgeBaseMapper;
+        this.sourceFileMapper = sourceFileMapper;
+        this.kbNodeMapper = kbNodeMapper;
+        this.aiProviderService = aiProviderService;
+        this.systemSettingService = systemSettingService;
+        this.aiPythonClient = aiPythonClient;
+        this.taskSseHub = taskSseHub;
+        this.redisTemplateProvider = redisTemplateProvider;
+        this.objectMapper = objectMapper;
+    }
+
+    public TaskDtos.TaskResponse enqueueStage1Parse(
+            AuthenticatedUser currentUser,
+            KnowledgeBase kb,
+            KbSourceFile file
+    ) {
+        String taskUuid = UUID.randomUUID().toString();
+        String shortRand = taskUuid.substring(0, 8);
+        String idempotencyKey = "stage1:" + file.getId() + ":" + shortRand;
+
+        Map<String, Object> payloadMap = new LinkedHashMap<>();
+        payloadMap.put("fileId", String.valueOf(file.getId()));
+        payloadMap.put("filename", file.getOriginalFilename());
+        payloadMap.put("fileExt", file.getFileExt());
+
+        AsyncTask task = new AsyncTask();
+        task.setTaskUuid(taskUuid);
+        task.setIdempotencyKey(idempotencyKey);
+        task.setUserId(currentUser.userId());
+        task.setKbId(kb.getId());
+        task.setTaskType("DOC_STAGE1");
+        task.setStatus("QUEUED");
+        task.setStageLabel("排队中");
+        task.setProgressPercent(5);
+        task.setPayloadJson(writeJson(payloadMap));
+        asyncTaskMapper.insert(task);
+
+        file.setStage1Status("QUEUED");
+        file.setParseError(null);
+        sourceFileMapper.updateById(file);
+
+        AsyncTask savedTask = asyncTaskMapper.selectById(task.getId());
+        TaskDtos.TaskResponse initialResponse = toTaskResponse(savedTask, Map.of(kb.getId(), kb.getName()));
+        taskSseHub.publishTaskUpdate(currentUser.userId(), initialResponse);
+
+        // 构造发往 ai-python 的无状态任务载荷（单次安全透传可选 Embedding / Vision 凭据）
+        Map<String, Object> dispatchBody = new LinkedHashMap<>();
+        dispatchBody.put("task_uuid", taskUuid);
+        dispatchBody.put("idempotency_key", idempotencyKey);
+        dispatchBody.put("kb_id", String.valueOf(kb.getId()));
+        dispatchBody.put("file_id", String.valueOf(file.getId()));
+        dispatchBody.put("original_filename", file.getOriginalFilename());
+        dispatchBody.put("file_ext", file.getFileExt());
+        dispatchBody.put("content_sha256", file.getContentSha256());
+        dispatchBody.put("minio_bucket", file.getMinioBucket());
+        dispatchBody.put("minio_object_key", file.getMinioObjectKey());
+
+        Map<String, Object> embRuntime = tryResolveProviderRuntime(currentUser, "EMBEDDING", "EMBEDDING");
+        if (embRuntime != null) {
+            dispatchBody.put("embedding_provider", embRuntime);
+        }
+        Map<String, Object> visionRuntime = tryResolveProviderRuntime(currentUser, "VISION", "VISION_OCR");
+        if (visionRuntime != null) {
+            dispatchBody.put("vision_provider", visionRuntime);
+        }
+
+        Runnable dispatchAction = () -> {
+            try {
+                aiPythonClient.dispatchStage1Task(dispatchBody);
+            } catch (Exception ex) {
+                String err = "投递解析队列失败（请确认 ai-python 与 Worker 已启动）：" + ex.getMessage();
+                log.warn("Failed to dispatch stage1 task {}: {}", taskUuid, ex.getMessage());
+                savedTask.setStatus("FAILED");
+                savedTask.setStageLabel("投递失败");
+                savedTask.setProgressPercent(0);
+                savedTask.setErrorMessage(truncate(err, 950));
+                asyncTaskMapper.updateById(savedTask);
+
+                file.setStage1Status("FAILED");
+                file.setParseError(truncate(err, 950));
+                sourceFileMapper.updateById(file);
+
+                TaskDtos.TaskResponse failedResp = toTaskResponse(savedTask, Map.of(kb.getId(), kb.getName()));
+                taskSseHub.publishTaskUpdate(currentUser.userId(), failedResp);
+            }
+        };
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatchAction.run();
+                }
+            });
+        } else {
+            dispatchAction.run();
+        }
+
+        return initialResponse;
+    }
+
+    public TaskDtos.TaskResponse triggerFileParse(AuthenticatedUser currentUser, Long kbId, Long fileId) {
+        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
+        if (kb == null) {
+            throw BusinessException.notFound(40420, "知识库不存在");
+        }
+        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
+            throw BusinessException.forbidden(40310, "无权操作他人的知识库");
+        }
+        KbSourceFile file = sourceFileMapper.selectById(fileId);
+        if (file == null || !kbId.equals(file.getKbId())) {
+            throw BusinessException.notFound(40421, "原始资料文件不存在");
+        }
+        return enqueueStage1Parse(currentUser, kb, file);
+    }
+
+    @Transactional
+    public Map<String, Object> handleTaskCallback(String taskUuid, TaskDtos.TaskCallbackRequest request) {
+        AsyncTask task = asyncTaskMapper.selectOne(
+                new LambdaQueryWrapper<AsyncTask>().eq(AsyncTask::getTaskUuid, taskUuid)
+        );
+        if (task == null) {
+            throw BusinessException.notFound(40430, "任务不存在: " + taskUuid);
+        }
+
+        // 幂等保护：已取消任务不再被旧的 RUNNING/COMPLETED 回调覆盖
+        if ("CANCELLED".equals(task.getStatus()) && !"CANCELLED".equalsIgnoreCase(request.status())) {
+            return Map.of("status", "ignored_cancelled", "taskUuid", taskUuid);
+        }
+
+        String nextStatus = request.status() != null ? request.status().toUpperCase() : task.getStatus();
+        task.setStatus(nextStatus);
+        if (request.stageLabel() != null) {
+            task.setStageLabel(truncate(request.stageLabel(), 64));
+        }
+        if (request.progressPercent() != null) {
+            int pct = Math.max(0, Math.min(100, request.progressPercent()));
+            task.setProgressPercent(pct);
+        }
+        if (request.result() != null) {
+            task.setResultJson(writeJson(request.result()));
+        }
+        if (request.errorMessage() != null) {
+            task.setErrorMessage(truncate(request.errorMessage(), 950));
+        } else if ("COMPLETED".equals(nextStatus) || "RUNNING".equals(nextStatus)) {
+            task.setErrorMessage(null);
+        }
+        asyncTaskMapper.updateById(task);
+
+        Long fileId = parseLongOrNull(request.fileId());
+        if (fileId == null) {
+            fileId = extractFileIdFromPayload(task.getPayloadJson());
+        }
+
+        if (fileId != null) {
+            KbSourceFile file = sourceFileMapper.selectById(fileId);
+            if (file != null) {
+                if (request.fileStage1Status() != null) {
+                    file.setStage1Status(request.fileStage1Status().toUpperCase());
+                } else {
+                    file.setStage1Status(nextStatus);
+                }
+                if (request.pageCount() != null && request.pageCount() > 0) {
+                    file.setPageCount(request.pageCount());
+                }
+                if ("FAILED".equals(nextStatus)) {
+                    file.setParseError(truncate(request.errorMessage(), 950));
+                } else if ("COMPLETED".equals(nextStatus)) {
+                    file.setParseError(null);
+                    // REQ-003 2.4 智能分层：超大文档（超过系统阈值页数）标记为 AWAITING_CONFIRM 等待手动确认
+                    int largeThreshold = systemSettingService.getLargeDocPageThreshold();
+                    if (!"SKIPPED".equalsIgnoreCase(file.getStage2Status())
+                            && file.getPageCount() != null
+                            && file.getPageCount() > largeThreshold) {
+                        file.setStage2Status("AWAITING_CONFIRM");
+                    }
+                }
+                sourceFileMapper.updateById(file);
+
+                if ("COMPLETED".equals(nextStatus) && request.outlineNodes() != null && !request.outlineNodes().isEmpty()) {
+                    syncBasicOutlineNodes(task.getUserId(), file, request.outlineNodes());
+                }
+            }
+        }
+
+        AsyncTask refreshed = asyncTaskMapper.selectById(task.getId());
+        Map<Long, String> kbNames = resolveKbNames(List.of(refreshed));
+        TaskDtos.TaskResponse response = toTaskResponse(refreshed, kbNames);
+        taskSseHub.publishTaskUpdate(task.getUserId(), response);
+
+        return Map.of("status", "accepted", "taskUuid", taskUuid, "taskStatus", nextStatus);
+    }
+
+    public List<TaskDtos.TaskResponse> listUserTasks(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            String statusFilter,
+            int limit
+    ) {
+        int safeLimit = Math.max(1, Math.min(limit, 100));
+        LambdaQueryWrapper<AsyncTask> query = new LambdaQueryWrapper<AsyncTask>()
+                .eq(AsyncTask::getUserId, currentUser.userId())
+                .orderByDesc(AsyncTask::getCreatedAt)
+                .last("LIMIT " + safeLimit);
+        if (kbId != null) {
+            query.eq(AsyncTask::getKbId, kbId);
+        }
+        if (statusFilter != null && !statusFilter.isBlank()) {
+            query.eq(AsyncTask::getStatus, statusFilter.trim().toUpperCase());
+        }
+        List<AsyncTask> tasks = asyncTaskMapper.selectList(query);
+        Map<Long, String> kbNames = resolveKbNames(tasks);
+        return tasks.stream().map(t -> toTaskResponse(t, kbNames)).toList();
+    }
+
+    public TaskDtos.TaskResponse retryTask(AuthenticatedUser currentUser, String taskUuid) {
+        AsyncTask task = requireOwnedTask(currentUser, taskUuid);
+        Long fileId = extractFileIdFromPayload(task.getPayloadJson());
+        if (fileId == null || task.getKbId() == null) {
+            throw BusinessException.badRequest(40050, "该任务缺少关联原件信息，无法重试");
+        }
+        return triggerFileParse(currentUser, task.getKbId(), fileId);
+    }
+
+    @Transactional
+    public TaskDtos.TaskResponse cancelTask(AuthenticatedUser currentUser, String taskUuid) {
+        AsyncTask task = requireOwnedTask(currentUser, taskUuid);
+        if ("COMPLETED".equals(task.getStatus()) || "FAILED".equals(task.getStatus()) || "CANCELLED".equals(task.getStatus())) {
+            throw BusinessException.badRequest(40051, "任务已处于终态（" + task.getStatus() + "），无需取消");
+        }
+
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis != null) {
+            try {
+                redis.opsForValue().set(CANCEL_KEY_PREFIX + taskUuid, "1", Duration.ofHours(1));
+            } catch (Exception ex) {
+                log.warn("Failed to set cancel flag in Valkey for {}: {}", taskUuid, ex.getMessage());
+            }
+        }
+
+        task.setStatus("CANCELLED");
+        task.setStageLabel("已取消");
+        asyncTaskMapper.updateById(task);
+
+        Long fileId = extractFileIdFromPayload(task.getPayloadJson());
+        if (fileId != null) {
+            KbSourceFile file = sourceFileMapper.selectById(fileId);
+            if (file != null) {
+                file.setStage1Status("CANCELLED");
+                sourceFileMapper.updateById(file);
+            }
+        }
+
+        AsyncTask refreshed = asyncTaskMapper.selectById(task.getId());
+        TaskDtos.TaskResponse resp = toTaskResponse(refreshed, resolveKbNames(List.of(refreshed)));
+        taskSseHub.publishTaskUpdate(currentUser.userId(), resp);
+        return resp;
+    }
+
+    private void syncBasicOutlineNodes(
+            Long userId,
+            KbSourceFile file,
+            List<TaskDtos.OutlineNodePayload> outlineNodes
+    ) {
+        // 先删除该原件此前自动生成且未被人工修改（is_user_edited = 0）的旧基础目录节点，保护人工编辑成果
+        String fileIdStr = String.valueOf(file.getId());
+        List<KbNode> existingNodes = kbNodeMapper.selectList(
+                new LambdaQueryWrapper<KbNode>()
+                        .eq(KbNode::getKbId, file.getKbId())
+                        .eq(KbNode::getIsUserEdited, 0)
+        );
+        for (KbNode node : existingNodes) {
+            if (referencesOnlyFile(node.getSourceAnchorsJson(), fileIdStr)) {
+                kbNodeMapper.deleteById(node.getId());
+            }
+        }
+
+        // 创建文档级根目录节点
+        KbNode rootNode = new KbNode();
+        rootNode.setKbId(file.getKbId());
+        rootNode.setParentId(0L);
+        rootNode.setNodeType("CHAPTER");
+        rootNode.setTitle(truncate(file.getOriginalFilename(), 240));
+        rootNode.setSummary("阶段 1 自动提取的基础文档目录（共 " + outlineNodes.size() + " 个节点）");
+        rootNode.setSourceAnchorsJson(buildAnchorJson(file.getId(), file.getOriginalFilename(), 1, "文档首页"));
+        rootNode.setIsUserEdited(0);
+        rootNode.setSourceFileRemoved(0);
+        rootNode.setSortOrder(0);
+        rootNode.setVersion(1);
+        rootNode.setLastModifiedBy(userId);
+        kbNodeMapper.insert(rootNode);
+
+        int sort = 1;
+        for (TaskDtos.OutlineNodePayload item : outlineNodes) {
+            KbNode child = new KbNode();
+            child.setKbId(file.getKbId());
+            child.setParentId(rootNode.getId());
+            child.setNodeType("CONCEPT");
+            child.setTitle(truncate(item.title() != null ? item.title() : "知识点 " + sort, 240));
+            child.setSummary(item.summary());
+            child.setContentMarkdown(item.summary());
+            child.setSourceAnchorsJson(buildAnchorJson(
+                    file.getId(),
+                    file.getOriginalFilename(),
+                    item.pageNo() != null ? item.pageNo() : 1,
+                    item.locationLabel() != null ? item.locationLabel() : "第 1 页"
+            ));
+            child.setIsUserEdited(0);
+            child.setSourceFileRemoved(0);
+            child.setSortOrder(sort++);
+            child.setVersion(1);
+            child.setLastModifiedBy(userId);
+            kbNodeMapper.insert(child);
+        }
+    }
+
+    private boolean referencesOnlyFile(String anchorsJson, String targetFileId) {
+        if (anchorsJson == null || anchorsJson.isBlank()) {
+            return false;
+        }
+        try {
+            JsonNode arr = objectMapper.readTree(anchorsJson);
+            if (!arr.isArray() || arr.isEmpty()) {
+                return false;
+            }
+            Set<String> ids = new HashSet<>();
+            for (JsonNode n : arr) {
+                String fid = n.path("file_id").asText("");
+                if (!fid.isBlank()) {
+                    ids.add(fid);
+                }
+            }
+            return ids.size() == 1 && ids.contains(targetFileId);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private String buildAnchorJson(Long fileId, String filename, int pageNo, String locationLabel) {
+        Map<String, Object> anchor = new LinkedHashMap<>();
+        anchor.put("file_id", String.valueOf(fileId));
+        anchor.put("filename", filename);
+        anchor.put("page_no", pageNo);
+        anchor.put("location_label", locationLabel);
+        return writeJson(List.of(anchor));
+    }
+
+    private Map<String, Object> tryResolveProviderRuntime(
+            AuthenticatedUser currentUser,
+            String capability,
+            String scene
+    ) {
+        try {
+            AiProviderService.ResolvedProviderRuntime runtime =
+                    aiProviderService.resolveRuntimeProvider(currentUser, capability, null, scene);
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("litellm_model", runtime.litellmModel());
+            map.put("api_base", runtime.config().getBaseUrl());
+            map.put("api_key", runtime.decryptedApiKey());
+            return map;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private AsyncTask requireOwnedTask(AuthenticatedUser currentUser, String taskUuid) {
+        AsyncTask task = asyncTaskMapper.selectOne(
+                new LambdaQueryWrapper<AsyncTask>().eq(AsyncTask::getTaskUuid, taskUuid)
+        );
+        if (task == null) {
+            throw BusinessException.notFound(40430, "异步任务不存在");
+        }
+        if (!currentUser.userId().equals(task.getUserId())) {
+            throw BusinessException.forbidden(40311, "无权操作他人的异步任务");
+        }
+        return task;
+    }
+
+    private Map<Long, String> resolveKbNames(List<AsyncTask> tasks) {
+        Set<Long> kbIds = new HashSet<>();
+        for (AsyncTask t : tasks) {
+            if (t.getKbId() != null) {
+                kbIds.add(t.getKbId());
+            }
+        }
+        if (kbIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<KnowledgeBase> kbs = knowledgeBaseMapper.selectByIds(kbIds);
+        Map<Long, String> map = new HashMap<>();
+        for (KnowledgeBase kb : kbs) {
+            map.put(kb.getId(), kb.getName());
+        }
+        return map;
+    }
+
+    private TaskDtos.TaskResponse toTaskResponse(AsyncTask task, Map<Long, String> kbNames) {
+        Map<String, Object> payload = readMap(task.getPayloadJson());
+        Map<String, Object> result = readMap(task.getResultJson());
+        String fileId = payload.get("fileId") != null ? String.valueOf(payload.get("fileId")) : null;
+        String filename = payload.get("filename") != null ? String.valueOf(payload.get("filename")) : null;
+        return new TaskDtos.TaskResponse(
+                String.valueOf(task.getId()),
+                task.getTaskUuid(),
+                task.getKbId() != null ? String.valueOf(task.getKbId()) : null,
+                task.getKbId() != null ? kbNames.getOrDefault(task.getKbId(), "课程知识库") : null,
+                fileId,
+                filename,
+                task.getTaskType(),
+                task.getStatus(),
+                task.getStageLabel(),
+                task.getProgressPercent() != null ? task.getProgressPercent() : 0,
+                result.isEmpty() ? null : result,
+                task.getErrorMessage(),
+                task.getCreatedAt(),
+                task.getUpdatedAt()
+        );
+    }
+
+    private Long extractFileIdFromPayload(String payloadJson) {
+        Map<String, Object> map = readMap(payloadJson);
+        return parseLongOrNull(map.get("fileId") != null ? String.valueOf(map.get("fileId")) : null);
+    }
+
+    private Long parseLongOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> readMap(String json) {
+        if (json == null || json.isBlank()) {
+            return Collections.emptyMap();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
+        } catch (Exception ignored) {
+            return Collections.emptyMap();
+        }
+    }
+
+    private String writeJson(Object obj) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception ex) {
+            return "{}";
+        }
+    }
+
+    private String truncate(String raw, int maxLen) {
+        if (raw == null) {
+            return null;
+        }
+        return raw.length() > maxLen ? raw.substring(0, maxLen) : raw;
+    }
+}

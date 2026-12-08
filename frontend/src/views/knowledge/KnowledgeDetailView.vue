@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   Presentation,
   RefreshCw,
+  Sparkles,
   Trash2,
   UploadCloud,
 } from 'lucide-vue-next'
@@ -25,6 +26,11 @@ import {
   type KbSourceFileItem,
   type KnowledgeBaseItem,
 } from '@/services/knowledge'
+import {
+  subscribeTaskStream,
+  triggerFileStage1Parse,
+  type AsyncTaskItem,
+} from '@/services/tasks'
 
 const route = useRoute()
 const router = useRouter()
@@ -41,6 +47,15 @@ const uploading = ref(false)
 const uploadPercent = ref(0)
 const autoStage2 = ref(true)
 const downloadingId = ref<string | null>(null)
+const reparsingId = ref<string | null>(null)
+const activeTasks = ref<Record<string, AsyncTaskItem>>({})
+let unsubscribeTasks: (() => void) | null = null
+
+const activeTaskList = computed(() =>
+  Object.values(activeTasks.value).filter(
+    (t) => t.status === 'QUEUED' || t.status === 'RUNNING',
+  ),
+)
 
 // 删除二次确认弹窗（REQ-003 2.5 一致性策略）
 const deleteDialogVisible = ref(false)
@@ -219,8 +234,33 @@ async function confirmDeleteFile() {
   }
 }
 
+async function handleTriggerReparse(file: KbSourceFileItem) {
+  reparsingId.value = file.id
+  try {
+    const task = await triggerFileStage1Parse(kbId.value, file.id)
+    activeTasks.value[task.taskUuid] = task
+    ElMessage.success(`已重新投递「${file.originalFilename}」解析入库任务`)
+    await loadData()
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '触发解析任务失败'))
+  } finally {
+    reparsingId.value = null
+  }
+}
+
 onMounted(() => {
   void loadData()
+  unsubscribeTasks = subscribeTaskStream((task) => {
+    if (task.kbId !== kbId.value) return
+    activeTasks.value[task.taskUuid] = task
+    if (task.status === 'COMPLETED' || task.status === 'FAILED' || task.status === 'CANCELLED') {
+      void loadData()
+    }
+  })
+})
+
+onBeforeUnmount(() => {
+  unsubscribeTasks?.()
 })
 </script>
 
@@ -303,6 +343,20 @@ onMounted(() => {
       </div>
     </section>
 
+    <!-- 实时解析进度条（SSE 推送） -->
+    <section v-if="activeTaskList.length > 0" class="live-tasks-banner">
+      <div v-for="task in activeTaskList" :key="task.taskUuid" class="live-task-row">
+        <div class="live-task-meta">
+          <Sparkles :size="15" class="live-ic" />
+          <span class="live-name">{{ task.filename || task.taskUuid }}</span>
+          <span class="live-stage">{{ task.stageLabel || '正在解析入库...' }}</span>
+        </div>
+        <div class="live-progress">
+          <el-progress :percentage="task.progressPercent" :stroke-width="6" />
+        </div>
+      </div>
+    </section>
+
     <!-- 原件资料列表 -->
     <section class="files-panel">
       <div class="panel-header">
@@ -340,11 +394,15 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="阶段 1（索引状态）" width="175">
+        <el-table-column label="阶段 1（索引状态）" width="190">
           <template #default="{ row }">
-            <el-tag :type="stage1Label(row.stage1Status).type" size="small">
-              {{ stage1Label(row.stage1Status).text }}
-            </el-tag>
+            <div class="stage1-cell">
+              <el-tag :type="stage1Label(row.stage1Status).type" size="small">
+                {{ stage1Label(row.stage1Status).text }}
+              </el-tag>
+              <span v-if="row.pageCount" class="page-chip">{{ row.pageCount }} 页</span>
+            </div>
+            <div v-if="row.parseError" class="parse-err-hint">{{ row.parseError }}</div>
           </template>
         </el-table-column>
 
@@ -358,8 +416,17 @@ onMounted(() => {
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
 
-        <el-table-column label="操作" width="150" align="right">
+        <el-table-column label="操作" width="225" align="right">
           <template #default="{ row }">
+            <el-button
+              link
+              type="success"
+              :loading="reparsingId === row.id"
+              @click="handleTriggerReparse(row)"
+            >
+              <Sparkles :size="13" style="margin-right: 3px" />
+              解析
+            </el-button>
             <el-button
               link
               type="primary"
@@ -668,5 +735,66 @@ onMounted(() => {
 
 .delete-opt-check {
   white-space: normal;
+}
+
+.live-tasks-banner {
+  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.live-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.live-task-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.live-ic {
+  color: var(--color-primary);
+}
+
+.live-name {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.live-stage {
+  color: var(--color-text-secondary);
+}
+
+.live-progress {
+  width: 240px;
+}
+
+.stage1-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.page-chip {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+}
+
+.parse-err-hint {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--color-danger);
+  word-break: break-all;
 }
 </style>
