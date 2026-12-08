@@ -43,6 +43,10 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **完善执行前项目文档与内部契约规范（M0 → M1 衔接）**
+  - 在 `docs/architecture.md` 补充第 4.5 节（双向 `X-Internal-Token` 鉴权、Taskiq 触发与 `/internal/v1/callbacks/**` 幂等回调协议、LiteLLM 动态路由口径），并对齐 Valkey 8 / Single Writer 架构图。
+  - 在 `docs/IMPLEMENTATION_PLAN.md` 同步 M0 进展、新增「M1 启动前必查清单」并对齐 `ADR-009` / `ADR-010` 组件名。
+  - 在 `PROJECT_CONTEXT.md` 对齐 Python 无状态工具定位、Valkey 8 与 `docs/UI-Design/` 参考目录索引，并在 `DEVELOPMENT_LOG.md` 登记 `ISSUE-004`、`ISSUE-005` 待办追踪项。
 - **固化双后端解耦止损约束（`ADR-010`）**
   - 在 `docs/architecture.md` 新增第 4.4 节与 `ADR-010`，并同步更新 `AGENTS.md` 第 6.3 条：确立 Java 对 MySQL 的单一写入原则（Single Writer）、Python 无状态工具后台定位、密钥/配额不跨端解密及 `/internal/v1/*` 瘦契约边界。
 - **`TASK-003` GitHub 开源项目调研与技术复用决策评估**
@@ -69,3 +73,5 @@
 | `ISSUE-001` | 业务需求与技术栈尚未最终确定 | 中 | `docs` | `CLOSED` | 已在 `TASK-002` 中完成技术栈与需求基线固化，转由 `TASK-003` 核实具体开源组件版本 |
 | `ISSUE-002` | GitHub 开源组件选型及许可证尚未联网核实 | 高 | `docs` | `CLOSED` | 已在 `TASK-003` 中逐项联网核实并产出 `docs/GITHUB_REUSE_RESEARCH.md` 与 `ADR-009`，关键协议风险已规避 |
 | `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `CLOSED` | 已定稿为 CPU 轻量基线 + LiteLLM Vision 兜底 + 可选 GPU Docker Profile（见 `ADR-005`） |
+| `ISSUE-004` | `ai-python` `/internal/v1/*` 与 `core-java` `/internal/v1/callbacks/**` 尚未落地 `X-Internal-Token` 鉴权，且 Python 暂放行前端 CORS | 高 | `core-java` / `ai-python` | `OPEN` | 须在 M1 启动（`TASK-005` / `TASK-008`）前补齐双向内部鉴权并收紧 Python 直接 CORS 放行 |
+| `ISSUE-005` | LiteLLM Proxy 如何动态托管 MySQL 中 `SYSTEM/USER` 双作用域模型与个人私有 Key 尚未实测确认 | 高 | `core-java` / `deploy` | `OPEN` | 须在 `TASK-006` 编码前通过真实 `litellm` 容器实测验证动态模型路由方案 |

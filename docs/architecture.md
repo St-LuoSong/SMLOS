@@ -15,13 +15,13 @@
 flowchart TB
     User["用户浏览器 (Vue 3 + TS + Element Plus)"] --> Nginx["Nginx 反向代理 / 静态资源"]
     Nginx --> JavaCore["Java 主业务后端 (Spring Boot 3.x / JDK 21)"]
-    JavaCore <--> MySQL["MySQL 8.x (业务关系数据 / 历史快照)"]
-    JavaCore <--> Redis["Redis (缓存 / 会话 / 异步队列 Broker)"]
+    JavaCore <--> MySQL["MySQL 8.x (业务关系数据 / 历史快照，仅 Java 写入)"]
+    JavaCore <--> Redis["Valkey 8 / Redis (缓存 / 会话 / Taskiq Broker)"]
     JavaCore <--> MinIO["MinIO (原始文件 / 导出产物)"]
-    JavaCore <-->|"内部 REST / SSE 转发"| PyAI["Python 智能处理服务 (FastAPI)"]
+    JavaCore <-->|"内部 REST (/internal/v1/* + X-Internal-Token) / SSE"| PyAI["Python 无状态工具服务 (FastAPI + Taskiq)"]
     PyAI <--> Redis
     PyAI <--> MinIO
-    PyAI <--> Qdrant["Qdrant (向量与元数据检索)"]
+    PyAI <--> Qdrant["Qdrant (Dense + Sparse 混合向量检索)"]
     JavaCore --> LiteLLM["LiteLLM Proxy (统一 AI 模型网关)"]
     PyAI --> LiteLLM
     LiteLLM --> Providers["外部 / 本地 LLM Providers (Chat / Embedding / Reranker / Vision)"]
@@ -57,6 +57,16 @@ flowchart TB
 1. **MySQL 单一写入原则（Single Writer）**：仅 `backend/core-java` 负责读写 MySQL 业务库与维护表结构；`backend/ai-python` 定位为**无状态计算与文档工具引擎**，仅直接交互 MinIO（读原件/写导出文件）、Qdrant（读写向量分块）与 LiteLLM，计算产物通过 REST 响应或幂等回调接口交由 Java 统一落库与记录审计，**禁止 Python 直连写业务库**。
 2. **密钥与配额不跨端耦合**：API Key 加解密与用户/角色 Token 软限额计算全部收口在 `core-java`；调用 `ai-python` 推理/Vision 解析时，仅在单次内部请求中传入脱敏后的调用凭据或 LiteLLM 虚拟 Key，`ai-python` 不读取用户密钥表与配额表。
 3. **瘦契约与短链路 SSE**：Java ↔ Python 内部接口以 FastAPI 自动生成的 OpenAPI Schema 为单一事实来源，使用版本化内部 DTO（`/internal/v1/...`）；长时间 SSE 流式响应（如 AI Chat）支持由网关/Java 在完成鉴权与限额校验后直通透传并禁用响应缓冲，确保用户停止生成与断连信号可即时传达到模型侧。
+
+### 4.5 内部通信契约与安全边界（M1 起强制落地）
+1. **双向内部鉴权与 CORS 收紧**：
+   - `ai-python` 的 `/internal/v1/*` 接口必须强制校验请求头 `X-Internal-Token`（与 `core-java` 共享配置 `SMLOS_INTERNAL_TOKEN`），仅 `/health` 保持开放探活；进入 M1 业务联调后移除 `ai-python` 对前端浏览器 Origin 的直接 CORS 放行，防止绕过 Java 鉴权与配额校验。
+   - `core-java` 的 `SecurityConfig` 须为 `/internal/v1/callbacks/**` 独立配置 `X-Internal-Token` 校验链（不走用户 JWT），用于接收 Python Worker 的异步状态回调。
+2. **Taskiq 异步任务闭环协议**：
+   - `core-java` 创建 `async_task`（含 `idempotency_key`）后，调用 `POST http://ai-python/internal/v1/tasks/dispatch`；FastAPI 校验 Token 后通过 `.kiq()` 将任务投递至 Valkey。
+   - Python Worker 在解析/索引/出题/导出各阶段，通过 `POST http://core-java/internal/v1/callbacks/tasks/{taskUuid}` 携带幂等键与阶段进度回调 Java 更新 MySQL，并可同步向 Valkey Pub/Sub 发布进度事件供 Java 向前端推 SSE。
+3. **LiteLLM 动态多作用域模型接入**：
+   - `deploy/litellm/config.yaml` 仅承担网关基础启动配置与健康检查；`SYSTEM` / `USER` 双作用域模型、Base URL 与加密 API Key 由 `core-java` MySQL 托管，并在 `TASK-006` 中完成基于 LiteLLM 动态路由（注册或请求级安全透传）的真实连通性验证。
 
 ## 5. 架构决策记录（ADR）
 

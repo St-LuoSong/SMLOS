@@ -36,8 +36,8 @@
 - **总体架构**：采用 **前端 SPA + Java 主业务后端 + Python 智能处理服务 + LiteLLM 统一网关** 的模块化混合架构，避免过早微服务化。
   - `frontend/`：Vue 3 + TypeScript + Element Plus + Tiptap + MathLive + ECharts，承担知识管理、在线编辑、答题工作台与流式 AI 交互界面。
   - `backend/core-java/`：Spring Boot 3.x（JDK 21），负责认证鉴权、权限校验、核心业务数据持久化、历史快照与任务调度编排。
-  - `backend/ai-python/`：FastAPI（Python 3.12），负责分级文档解析、两阶段异步索引管道、Qdrant RAG 检索、AI 出题与批改推理。
-  - `deploy/`：Docker Compose 编排 MySQL、Redis、Qdrant、MinIO、LiteLLM Proxy 与 Nginx。
+  - `backend/ai-python/`：FastAPI（Python 3.12）+ Taskiq，定位为无状态工具后台（遵循 `ADR-010` Single Writer 原则，不直连写 MySQL），负责分级文档解析、两阶段异步索引管道、Qdrant 混合 RAG 检索、AI 出题与批改推理及导出渲染。
+  - `deploy/`：Docker Compose 编排 MySQL 8.4、Valkey 8（兼容 Redis 协议）、Qdrant、MinIO、LiteLLM Proxy 与 Nginx。
 - **三层知识数据结构**：原始资料层（MinIO 原件 + 解析结果）→ 结构化知识层（目录树、知识点、摘要、图表公式及位置元信息）→ 检索索引层（Chunk + 向量索引），确保所有 AI 输出可追溯至原始文件与页码/位置。
 
 ## 5. 关键文档索引
@@ -51,3 +51,4 @@
 | 架构设计 | [docs/architecture.md](docs/architecture.md) | 模块边界、数据流与架构决策（`ADR-NNN`） |
 | 开源调研 | [docs/GITHUB_REUSE_RESEARCH.md](docs/GITHUB_REUSE_RESEARCH.md) | GitHub 开源组件评估与技术复用决策（已完成核实与选型固化） |
 | 实施计划 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | M0–M3 里程碑拆解、任务依赖与验收标准 |
+| UI 参考设计 | `docs/UI-Design/` | 浅色/深色主题设计提示词与参考图（当前为参考资料，非最终强制标准） |
