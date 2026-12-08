@@ -8,6 +8,7 @@ import java.util.List;
 public record SmlosProperties(
         Brand brand,
         Cors cors,
+        Auth auth,
         AiPython aiPython,
         Litellm litellm,
         Minio minio
@@ -15,6 +16,21 @@ public record SmlosProperties(
     public record Brand(String name) {}
 
     public record Cors(List<String> allowedOrigins) {}
+
+    public record Auth(
+            String jwtSecret,
+            long accessTokenExpirationMinutes,
+            long refreshTokenExpirationDays,
+            BootstrapAdmin bootstrapAdmin
+    ) {
+        public record BootstrapAdmin(
+                boolean enabled,
+                String username,
+                String password,
+                String nickname,
+                String email
+        ) {}
+    }
 
     public record AiPython(String baseUrl, String internalToken) {}
 

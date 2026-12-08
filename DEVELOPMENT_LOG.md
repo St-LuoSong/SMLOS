@@ -18,7 +18,7 @@
 ### M1：核心知识库与 RAG 问答闭环（P0 MVP）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-005` | 用户注册登录、JWT 鉴权与个人中心基础功能 | `REQ-002` | `core-java` / `frontend` | `TODO` | 后端权限基线 |
+| `TASK-005` | 用户注册登录、JWT 鉴权与个人中心基础功能 | `REQ-002` | `core-java` / `frontend` | `DONE` | 已落地 JWT 双令牌/黑名单、注册准入/邀请码、个人中心与注销阻断约束并完成实机验证 |
 | `TASK-006` | 统一 AI Provider 管理与 LiteLLM 网关对接 | `REQ-006` | `core-java` / `deploy` / `frontend` | `TODO` | API Key 加密与连接测试 |
 | `TASK-007` | 课程知识库 CRUD 与 MinIO 多格式原件上传 | `REQ-003` | `core-java` / `frontend` | `TODO` | 留存原件与修改审计 |
 | `TASK-008` | Python 异步分级文档解析与阶段 1 快速向量入库 | `REQ-003` | `ai-python` / `core-java` | `TODO` | Redis 队列 + Qdrant + SSE 进度 |
@@ -43,6 +43,18 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-005` 用户注册登录、JWT 鉴权与个人中心基础功能（`REQ-002`）**
+  - **数据库迁移（Flyway `V2`）**：新增 `V2__user_sessions_and_preferences.sql`，扩展 `sys_user.preferences_json`（隐私/通知偏好）、`knowledge_base.shared_group_count`（工作组共享注销阻断计数）并创建 `user_session` 设备会话表。
+  - **`backend/core-java/`**：
+    - 全面采用 MyBatis-Plus Mapper（`SysUserMapper`、`SysSettingMapper`、`SysInviteCodeMapper`、`UserSessionMapper`、`KnowledgeBaseMapper`），并同步重构 `HealthController.systemMeta()` 使用 `SysSettingMapper`。
+    - 落地 `JwtTokenService`（`jjwt 0.12.6` Access/Refresh 双令牌轮换）、`TokenBlacklistService`（Valkey TTL 黑名单）、`JwtAuthenticationFilter`、`SecurityConfig`（统一 JSON 401/403 响应及 `/api/v1/admin/**` `ADMIN` 角色守卫）与 `AdminBootstrapRunner`（默认管理员引导 `admin` / `Admin@2026`，支持环境变量覆盖）。
+    - 实现 `/api/v1/auth/**`（开放/邀请码双模式注册 + 邀请码原子扣减防并发超用、登录、Refresh 轮换、退出拉黑）、`/api/v1/user/**`（个人资料、双主题/隐私通知偏好、改密自动下线其他设备、在线设备会话查看与单端撤销、账号注销强校验：名下存在共享知识库时返回 `409/40901` 拦截）与 `/api/v1/admin/**`（品牌名/注册模式/大文档阈值配置与邀请码管理）。
+    - 新增 `AuthAndSecurityWebTest` 与 `UserProfileAndAuthServiceTest`，`mvn test` 全部 **14/14** 通过。
+  - **`frontend/`**：
+    - 实现 `services/http.ts`（Bearer 自动注入 + 单飞 `401` 无感 Refresh 续期 + 失效事件广播）、`services/auth.ts`、`stores/auth.ts` 及 `stores/theme.ts`（登录自动拉取并同步服务端主题偏好）。
+    - 新增 `/login`（`LoginView.vue`）、`/register`（`RegisterView.vue`，自动感知 `OPEN`/`INVITE_ONLY` 并展示必填邀请码）、路由认证守卫、顶栏用户头像/角色菜单与完整个人中心 `ProfileView.vue`（个人资料、双主题与通知隐私偏好、密码/活跃设备/注销保护及管理员专属系统管理与邀请码页签）。
+    - `vue-tsc --noEmit && vite build` 零错误通过。
+  - **端到端实机验证**：启动打包后的 `core-java` 对接运行中的 MySQL 8.4（`13306`）与 Valkey 8（`6379`），实测通过 Flyway `V2` 自动迁移、默认管理员引导、普通用户注册与越权 403 拦截、资料与深色主题落库、多端会话改密踢下线、Refresh 轮换与 Logout Valkey 黑名单、`INVITE_ONLY` 单次邀请码耗尽拦截以及共享知识库注销 `409/40901` 阻断与解绑后成功注销共 38 项断言。
 - **`TASK-004` 搭建 Docker 基础设施、初始化 SQL 与三端工程骨架（M0 验收通过）**
   - **`deploy/`**：落地 `docker-compose.yml`（MySQL 8.4 默认映射 `13306` 避开宿主机 `3306` 冲突、Valkey 8、Qdrant、`pgsty/minio` + `pgsty/mc` 替代已从 Docker Hub 下架的官方 MinIO 镜像、LiteLLM Proxy MIT 核心、可选 Nginx `--profile gateway`）、`.env.example`、`mysql/init/01-init.sql`、`litellm/config.yaml` 与 `nginx/nginx.conf`，实测全部 5 个基础容器 `healthy` 且自动创建 3 个 S3 Bucket。
   - **`backend/core-java/`**：初始化 Spring Boot 3.4.4 + JDK 21 + MyBatis-Plus 3.5.10.1 + Flyway + Spring Security + jjwt + minio-java 骨架，落地 `V1__init_core_schema.sql`（11 张核心表 + 默认配置种子）、`/api/health`（含 MySQL/Valkey/MinIO/aiPython/LiteLLM 探活）、`/api/v1/system/meta` 及 `/internal/v1/callbacks/**` 独立 `X-Internal-Token` 过滤链；`mvn test`（4/4 通过）及实机启动 Flyway `V1` 迁移成功。

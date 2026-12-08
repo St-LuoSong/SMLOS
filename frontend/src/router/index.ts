@@ -2,8 +2,25 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/layouts/AppShell.vue'
 import DashboardView from '@/views/dashboard/DashboardView.vue'
 import ModulePlaceholderView from '@/views/common/ModulePlaceholderView.vue'
+import LoginView from '@/views/auth/LoginView.vue'
+import RegisterView from '@/views/auth/RegisterView.vue'
+import ProfileView from '@/views/settings/ProfileView.vue'
+import { useAuthStore } from '@/stores/auth'
+import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
 const routes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    name: 'login',
+    component: LoginView,
+    meta: { title: '登录', public: true },
+  },
+  {
+    path: '/register',
+    name: 'register',
+    component: RegisterView,
+    meta: { title: '注册', public: true },
+  },
   {
     path: '/',
     component: AppShell,
@@ -59,8 +76,8 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'settings/profile',
         name: 'profile',
-        component: ModulePlaceholderView,
-        meta: { title: '个人中心与外观偏好', group: '系统设置', milestone: 'M1', taskId: 'TASK-005' },
+        component: ProfileView,
+        meta: { title: '个人中心与外观偏好', group: '系统设置' },
       },
     ],
   },
@@ -70,3 +87,36 @@ export const router = createRouter({
   history: createWebHistory(),
   routes,
 })
+
+router.beforeEach(async (to) => {
+  const authStore = useAuthStore()
+  if (!authStore.initialized) {
+    await authStore.hydrate()
+  }
+
+  const isPublic = Boolean(to.meta.public)
+  if (!isPublic && !authStore.isAuthenticated) {
+    return {
+      name: 'login',
+      query: to.fullPath && to.fullPath !== '/' ? { redirect: to.fullPath } : undefined,
+    }
+  }
+  if (isPublic && authStore.isAuthenticated) {
+    return { name: 'dashboard' }
+  }
+  return true
+})
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_EXPIRED_EVENT, () => {
+    const authStore = useAuthStore()
+    authStore.clearSession()
+    const current = router.currentRoute.value
+    if (!current.meta.public) {
+      void router.replace({
+        name: 'login',
+        query: current.fullPath && current.fullPath !== '/' ? { redirect: current.fullPath } : undefined,
+      })
+    }
+  })
+}

@@ -1,8 +1,18 @@
 package com.smlos.core.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smlos.core.common.ApiResponse;
+import com.smlos.core.mapper.SysUserMapper;
+import com.smlos.core.mapper.UserSessionMapper;
+import com.smlos.core.security.JwtAuthenticationFilter;
+import com.smlos.core.security.JwtTokenService;
+import com.smlos.core.security.TokenBlacklistService;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -16,6 +26,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @Configuration
@@ -23,9 +34,26 @@ import java.util.List;
 public class SecurityConfig {
 
     private final SmlosProperties properties;
+    private final ObjectProvider<JwtTokenService> jwtTokenServiceProvider;
+    private final ObjectProvider<TokenBlacklistService> tokenBlacklistServiceProvider;
+    private final ObjectProvider<SysUserMapper> sysUserMapperProvider;
+    private final ObjectProvider<UserSessionMapper> userSessionMapperProvider;
+    private final ObjectMapper objectMapper;
 
-    public SecurityConfig(SmlosProperties properties) {
+    public SecurityConfig(
+            SmlosProperties properties,
+            ObjectProvider<JwtTokenService> jwtTokenServiceProvider,
+            ObjectProvider<TokenBlacklistService> tokenBlacklistServiceProvider,
+            ObjectProvider<SysUserMapper> sysUserMapperProvider,
+            ObjectProvider<UserSessionMapper> userSessionMapperProvider,
+            ObjectMapper objectMapper
+    ) {
         this.properties = properties;
+        this.jwtTokenServiceProvider = jwtTokenServiceProvider;
+        this.tokenBlacklistServiceProvider = tokenBlacklistServiceProvider;
+        this.sysUserMapperProvider = sysUserMapperProvider;
+        this.userSessionMapperProvider = userSessionMapperProvider;
+        this.objectMapper = objectMapper;
     }
 
     @Bean
@@ -48,10 +76,50 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint((request, response, authException) -> {
+                            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                            response.getWriter().write(objectMapper.writeValueAsString(
+                                    ApiResponse.error(40100, "未登录或登录已过期")
+                            ));
+                        })
+                        .accessDeniedHandler((request, response, accessDeniedException) -> {
+                            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                            response.getWriter().write(objectMapper.writeValueAsString(
+                                    ApiResponse.error(40300, "无权访问该资源")
+                            ));
+                        })
+                )
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/health", "/api/v1/system/meta", "/actuator/health", "/actuator/info").permitAll()
+                        .requestMatchers(
+                                "/api/health",
+                                "/api/v1/system/meta",
+                                "/api/v1/auth/register",
+                                "/api/v1/auth/login",
+                                "/api/v1/auth/refresh",
+                                "/actuator/health",
+                                "/actuator/info"
+                        ).permitAll()
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 );
+
+        JwtTokenService jwtTokenService = jwtTokenServiceProvider.getIfAvailable();
+        TokenBlacklistService tokenBlacklistService = tokenBlacklistServiceProvider.getIfAvailable();
+        if (jwtTokenService != null && tokenBlacklistService != null) {
+            JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(
+                    jwtTokenService,
+                    tokenBlacklistService,
+                    sysUserMapperProvider,
+                    userSessionMapperProvider,
+                    objectMapper
+            );
+            http.addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
+        }
         return http.build();
     }
 

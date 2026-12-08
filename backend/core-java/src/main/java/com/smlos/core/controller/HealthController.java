@@ -2,6 +2,8 @@ package com.smlos.core.controller;
 
 import com.smlos.core.common.ApiResponse;
 import com.smlos.core.config.SmlosProperties;
+import com.smlos.core.entity.SysSetting;
+import com.smlos.core.mapper.SysSettingMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -22,16 +24,19 @@ public class HealthController {
     private final SmlosProperties properties;
     private final ObjectProvider<JdbcTemplate> jdbcTemplateProvider;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final ObjectProvider<SysSettingMapper> sysSettingMapperProvider;
     private final RestClient probeClient;
 
     public HealthController(
             SmlosProperties properties,
             ObjectProvider<JdbcTemplate> jdbcTemplateProvider,
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            ObjectProvider<SysSettingMapper> sysSettingMapperProvider
     ) {
         this.properties = properties;
         this.jdbcTemplateProvider = jdbcTemplateProvider;
         this.redisTemplateProvider = redisTemplateProvider;
+        this.sysSettingMapperProvider = sysSettingMapperProvider;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(2));
         factory.setReadTimeout(Duration.ofSeconds(2));
@@ -69,7 +74,7 @@ public class HealthController {
         payload.put("brandName", dbBrand);
         payload.put("registrationMode", registrationMode);
         payload.put("defaultTheme", "system");
-        payload.put("version", "0.1.0-M0");
+        payload.put("version", "0.1.0-M1");
         return ApiResponse.ok(payload);
     }
 
@@ -109,23 +114,21 @@ public class HealthController {
     }
 
     private String querySetting(String key, String fallback) {
-        JdbcTemplate jdbcTemplate = jdbcTemplateProvider.getIfAvailable();
-        if (jdbcTemplate == null) {
+        SysSettingMapper mapper = sysSettingMapperProvider.getIfAvailable();
+        if (mapper == null) {
             return fallback;
         }
         try {
-            String value = jdbcTemplate.queryForObject(
-                    "SELECT setting_value FROM sys_setting WHERE setting_key = ?",
-                    String.class,
-                    key
-            );
-            return value != null && !value.isBlank() ? value : fallback;
+            SysSetting setting = mapper.selectById(key);
+            if (setting != null && setting.getSettingValue() != null && !setting.getSettingValue().isBlank()) {
+                return setting.getSettingValue();
+            }
+            return fallback;
         } catch (Exception ignored) {
             return fallback;
         }
     }
 
-    @SuppressWarnings("unchecked")
     private boolean isUp(Object dep) {
         if (dep instanceof Map<?, ?> map) {
             return "UP".equals(map.get("status"));

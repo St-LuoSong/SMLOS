@@ -47,6 +47,16 @@ smlos:
     name: ${SMLOS_BRAND_NAME:SMLOS 智学助手}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  auth:
+    jwt-secret: ${JWT_SECRET:smlos-dev-jwt-secret-key-please-change-in-prod-2026}
+    access-token-expiration-minutes: ${JWT_ACCESS_EXPIRE_MINUTES:120}
+    refresh-token-expiration-days: ${JWT_REFRESH_EXPIRE_DAYS:7}
+    bootstrap-admin:
+      enabled: ${SMLOS_BOOTSTRAP_ADMIN_ENABLED:true}
+      username: ${SMLOS_BOOTSTRAP_ADMIN_USERNAME:admin}
+      password: ${SMLOS_BOOTSTRAP_ADMIN_PASSWORD:Admin@2026}
+      nickname: ${SMLOS_BOOTSTRAP_ADMIN_NICKNAME:系统管理员}
+      email: ${SMLOS_BOOTSTRAP_ADMIN_EMAIL:admin@smlos.local}
   ai-python:
     base-url: ${AI_PYTHON_BASE_URL:http://localhost:8000}
     internal-token: ${SMLOS_INTERNAL_TOKEN:smlos-dev-internal-token-change-me}

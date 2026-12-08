@@ -1,16 +1,24 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
-import { Monitor, Moon, Sun } from 'lucide-vue-next'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { LogOut, Monitor, Moon, Shield, Sun, UserCog } from 'lucide-vue-next'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
+import { updateUserPreferences } from '@/services/auth'
 
 const route = useRoute()
+const router = useRouter()
 const themeStore = useThemeStore()
 const appStore = useAppStore()
+const authStore = useAuthStore()
 
 const pageTitle = computed(() => (route.meta.title as string) || '学习工作台')
 const pageGroup = computed(() => (route.meta.group as string) || '工作台')
+
+const displayName = computed(() => authStore.user?.nickname || authStore.user?.username || '用户')
+const avatarLetter = computed(() => displayName.value.slice(0, 1).toUpperCase())
 
 const themeOptions: { value: ThemeMode; label: string }[] = [
   { value: 'system', label: '跟随系统' },
@@ -18,9 +26,27 @@ const themeOptions: { value: ThemeMode; label: string }[] = [
   { value: 'dark', label: '夜间深色' },
 ]
 
-function handleThemeSelect(command: string | number | object) {
+async function handleThemeSelect(command: string | number | object) {
   if (command === 'system' || command === 'light' || command === 'dark') {
     themeStore.setMode(command)
+    if (authStore.isAuthenticated) {
+      try {
+        const updated = await updateUserPreferences({ themePreference: command })
+        authStore.setUser(updated)
+      } catch {
+        // 本地主题已生效，后端同步失败不打断用户
+      }
+    }
+  }
+}
+
+async function handleUserCommand(command: string | number | object) {
+  if (command === 'profile') {
+    await router.push('/settings/profile')
+  } else if (command === 'logout') {
+    await authStore.logout()
+    ElMessage.success('已安全退出登录')
+    await router.replace('/login')
   }
 }
 </script>
@@ -60,6 +86,39 @@ function handleThemeSelect(command: string | number | object) {
               :class="{ 'is-selected-theme': themeStore.mode === opt.value }"
             >
               {{ opt.label }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+
+      <el-dropdown v-if="authStore.user" trigger="click" @command="handleUserCommand">
+        <button type="button" class="user-trigger">
+          <img
+            v-if="authStore.user.avatarUrl"
+            :src="authStore.user.avatarUrl"
+            :alt="displayName"
+            class="user-avatar-img"
+          />
+          <span v-else class="user-avatar-fallback">{{ avatarLetter }}</span>
+          <span class="user-name">{{ displayName }}</span>
+          <span v-if="authStore.isAdmin" class="role-badge">
+            <Shield :size="11" />
+            管理员
+          </span>
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="profile">
+              <span class="dropdown-row">
+                <UserCog :size="14" />
+                个人中心与外观偏好
+              </span>
+            </el-dropdown-item>
+            <el-dropdown-item divided command="logout">
+              <span class="dropdown-row danger-row">
+                <LogOut :size="14" />
+                退出登录
+              </span>
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -114,7 +173,8 @@ function handleThemeSelect(command: string | number | object) {
   color: var(--color-accent);
 }
 
-.theme-trigger {
+.theme-trigger,
+.user-trigger {
   height: 34px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
@@ -128,12 +188,58 @@ function handleThemeSelect(command: string | number | object) {
   transition: border-color var(--transition-fast), background-color var(--transition-fast);
 }
 
-.theme-trigger:hover {
+.theme-trigger:hover,
+.user-trigger:hover {
   border-color: var(--color-primary);
   background-color: var(--color-hover);
 }
 
-.theme-text {
+.theme-text,
+.user-name {
   font-size: 13px;
+}
+
+.user-avatar-img,
+.user-avatar-fallback {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.user-avatar-img {
+  object-fit: cover;
+}
+
+.user-avatar-fallback {
+  background: linear-gradient(135deg, var(--color-primary), var(--color-accent));
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.dropdown-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.danger-row {
+  color: var(--color-danger);
 }
 </style>

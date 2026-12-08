@@ -30,6 +30,14 @@ export const useThemeStore = defineStore('theme', () => {
     applyTheme(resolvedTheme.value)
   }
 
+  function applyFromServer(pref: string) {
+    if (pref === 'system' || pref === 'light' || pref === 'dark') {
+      mode.value = pref
+      localStorage.setItem(STORAGE_KEY, pref)
+      applyTheme(resolvedTheme.value)
+    }
+  }
+
   function init() {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (saved === 'light' || saved === 'dark' || saved === 'system') {
@@ -48,5 +56,5 @@ export const useThemeStore = defineStore('theme', () => {
     applyTheme(resolvedTheme.value)
   }
 
-  return { mode, resolvedTheme, setMode, init }
+  return { mode, resolvedTheme, setMode, applyFromServer, init }
 })
