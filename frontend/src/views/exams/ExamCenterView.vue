@@ -608,16 +608,30 @@ onBeforeUnmount(() => {
     <!-- AI 智能组卷向导抽屉 -->
     <el-drawer
       v-model="wizardVisible"
-      title="AI 结构化智能组卷向导"
-      size="660px"
+      size="720px"
+      class="exam-wizard-drawer"
       :close-on-click-modal="!generating"
     >
+      <template #header>
+        <div class="wizard-drawer-header">
+          <span class="wizard-header-orb"><Sparkles :size="16" /></span>
+          <div class="wizard-header-text">
+            <h3>AI 结构化智能组卷向导</h3>
+            <p>关联课程知识库章节，编排 7 类题型与 4 级难度，自动校验并溯源</p>
+          </div>
+        </div>
+      </template>
+
       <div class="wizard-body">
         <div class="wizard-block">
-          <div class="block-title"><BookOpen :size="15" /> 1. 关联课程知识库与出题章节范围</div>
+          <div class="block-title">
+            <span class="step-badge">1</span>
+            <BookOpen :size="15" class="block-ic" />
+            <span>关联课程知识库与出题章节范围</span>
+          </div>
           <div class="form-grid-2">
             <div class="field-col">
-              <label>课程知识库 *</label>
+              <label>课程知识库 <span class="req-mark">*</span></label>
               <el-select v-model="wizard.kbId" placeholder="选择课程知识库" style="width: 100%">
                 <el-option v-for="kb in knowledgeBases" :key="kb.id" :label="kb.name" :value="kb.id" />
               </el-select>
@@ -631,7 +645,17 @@ onBeforeUnmount(() => {
           <div class="node-picker-box" v-loading="loadingNodes">
             <div class="node-picker-head">
               <span>勾选重点出题知识节点（不勾选则默认覆盖整库解析内容）</span>
-              <span class="selected-cnt">已选 {{ selectedNodeIds.length }} 个节点</span>
+              <div class="node-picker-meta">
+                <span class="selected-cnt">已选 {{ selectedNodeIds.length }} 个节点</span>
+                <button
+                  v-if="selectedNodeIds.length > 0"
+                  type="button"
+                  class="clear-nodes-btn"
+                  @click="selectedNodeIds = []"
+                >
+                  清空
+                </button>
+              </div>
             </div>
             <div v-if="flattenedNodes.length === 0" class="node-picker-empty">
               该知识库暂无目录节点，将自动基于已解析的全文向量片段出题。
@@ -652,7 +676,11 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="wizard-block">
-          <div class="block-title"><Layers :size="15" /> 2. 组卷策略、题型与难度分布</div>
+          <div class="block-title">
+            <span class="step-badge">2</span>
+            <Layers :size="15" class="block-ic" />
+            <span>组卷策略、题型与难度分布</span>
+          </div>
           <div class="form-grid-2">
             <div class="field-col">
               <label>组卷来源模式</label>
@@ -671,47 +699,88 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="wizard.generationMode === 'HYBRID'" class="ratio-slider-row">
-            <span>题库优先抽题比例：<strong>{{ wizard.bankReuseRatio }}%</strong>（不足自动由 AI 现出补齐）</span>
-            <el-slider v-model="wizard.bankReuseRatio" :min="10" :max="90" :step="10" style="width: 220px" />
+          <div v-if="wizard.generationMode === 'HYBRID'" class="ratio-slider-card">
+            <div class="ratio-slider-head">
+              <div class="ratio-slider-label">
+                <span>题库优先抽题比例</span>
+                <span class="ratio-hint">题库不足时自动由 AI 现出补齐</span>
+              </div>
+              <span class="ratio-value-pill">{{ wizard.bankReuseRatio }}%</span>
+            </div>
+            <el-slider v-model="wizard.bankReuseRatio" :min="10" :max="90" :step="10" :show-tooltip="false" />
           </div>
 
           <!-- 7 类题型与 4 级难度网格 -->
-          <div class="specs-table">
+          <div class="specs-container">
             <div class="specs-head">
               <span>题型（7 类）</span>
               <span>难度（4 级）</span>
-              <span>题数</span>
-              <span>单题分值</span>
-              <span />
+              <span class="is-center">题数</span>
+              <span class="is-center">单题分值</span>
+              <span class="is-center">操作</span>
             </div>
-            <div v-for="(row, idx) in wizard.specs" :key="idx" class="spec-row">
-              <el-select v-model="row.questionType" size="small">
-                <el-option v-for="t in allQuestionTypes" :key="t" :label="QUESTION_TYPE_LABELS[t]" :value="t" />
-              </el-select>
-              <el-select v-model="row.difficulty" size="small">
-                <el-option v-for="d in allDifficulties" :key="d" :label="DIFFICULTY_LABELS[d]" :value="d" />
-              </el-select>
-              <el-input-number v-model="row.count" :min="1" :max="20" size="small" controls-position="right" />
-              <el-input-number v-model="row.score" :min="0.5" :max="50" :step="0.5" size="small" controls-position="right" />
-              <el-button link type="danger" :disabled="wizard.specs.length <= 1" @click="removeSpecRow(idx)">
-                <Trash2 :size="14" />
-              </el-button>
+            <div class="specs-rows">
+              <div v-for="(row, idx) in wizard.specs" :key="idx" class="spec-row">
+                <el-select v-model="row.questionType" class="spec-control">
+                  <el-option v-for="t in allQuestionTypes" :key="t" :label="QUESTION_TYPE_LABELS[t]" :value="t" />
+                </el-select>
+                <el-select v-model="row.difficulty" class="spec-control">
+                  <el-option v-for="d in allDifficulties" :key="d" :label="DIFFICULTY_LABELS[d]" :value="d" />
+                </el-select>
+                <el-input-number
+                  v-model="row.count"
+                  :min="1"
+                  :max="20"
+                  controls-position="right"
+                  class="spec-number"
+                  style="width: 100%"
+                />
+                <el-input-number
+                  v-model="row.score"
+                  :min="0.5"
+                  :max="50"
+                  :step="0.5"
+                  controls-position="right"
+                  class="spec-number"
+                  style="width: 100%"
+                />
+                <button
+                  type="button"
+                  class="spec-delete-btn"
+                  :disabled="wizard.specs.length <= 1"
+                  :title="wizard.specs.length <= 1 ? '至少保留 1 项题型配比' : '删除该行配比'"
+                  @click="removeSpecRow(idx)"
+                >
+                  <Trash2 :size="14" />
+                </button>
+              </div>
             </div>
             <div class="specs-foot">
-              <el-button size="small" plain @click="addSpecRow">
-                <Plus :size="13" style="margin-right: 4px" /> 添加题型配比
-              </el-button>
-              <span class="specs-total">
-                合计：<strong>{{ wizardSummary.totalCount }}</strong> 题 · 总分 <strong>{{ wizardSummary.totalScore }}</strong> 分
-              </span>
+              <button
+                type="button"
+                class="add-spec-btn"
+                :disabled="wizard.specs.length >= 10"
+                @click="addSpecRow"
+              >
+                <Plus :size="14" />
+                <span>添加题型配比</span>
+              </button>
+              <div class="specs-total-pill">
+                <span>合计 <strong>{{ wizardSummary.totalCount }}</strong> 题</span>
+                <span class="sep">·</span>
+                <span>总分 <strong>{{ wizardSummary.totalScore }}</strong> 分</span>
+              </div>
             </div>
           </div>
         </div>
 
         <div class="wizard-block">
-          <div class="block-title"><Clock :size="15" /> 3. 考试时间窗口与 AI 模型设置</div>
-          <div class="form-grid-3">
+          <div class="block-title">
+            <span class="step-badge">3</span>
+            <Clock :size="15" class="block-ic" />
+            <span>考试时间窗口与 AI 模型设置</span>
+          </div>
+          <div class="form-grid-2">
             <div class="field-col">
               <label>开放时间（可选）</label>
               <el-date-picker
@@ -732,14 +801,25 @@ onBeforeUnmount(() => {
                 style="width: 100%"
               />
             </div>
-            <div class="field-col">
-              <label>答题时长（分钟）</label>
-              <el-input-number v-model="wizard.durationMinutes" :min="5" :max="360" style="width: 100%" />
-            </div>
           </div>
 
-          <div v-if="wizard.generationMode !== 'BANK_ONLY'" class="form-grid-2" style="margin-top: 12px">
+          <div
+            class="form-grid-time-model"
+            :class="{ 'is-single': wizard.generationMode === 'BANK_ONLY' }"
+            style="margin-top: 12px"
+          >
             <div class="field-col">
+              <label>答题时长（分钟）</label>
+              <el-input-number
+                v-model="wizard.durationMinutes"
+                :min="5"
+                :max="360"
+                controls-position="right"
+                class="full-width-number"
+                style="width: 100%"
+              />
+            </div>
+            <div v-if="wizard.generationMode !== 'BANK_ONLY'" class="field-col">
               <label>命题 AI 模型</label>
               <el-select v-model="wizard.providerId" placeholder="自动选用默认模型" style="width: 100%">
                 <el-option
@@ -750,14 +830,19 @@ onBeforeUnmount(() => {
                 />
               </el-select>
             </div>
-            <div v-if="selectedProviderObj?.supportsReasoningEffort" class="field-col">
-              <label>思考级别（Reasoning）</label>
-              <el-select v-model="wizard.reasoningEffort" clearable placeholder="默认" style="width: 100%">
-                <el-option label="低 (Low)" value="low" />
-                <el-option label="中 (Medium)" value="medium" />
-                <el-option label="高 (High)" value="high" />
-              </el-select>
-            </div>
+          </div>
+
+          <div
+            v-if="wizard.generationMode !== 'BANK_ONLY' && selectedProviderObj?.supportsReasoningEffort"
+            class="field-col"
+            style="margin-top: 12px"
+          >
+            <label>思考级别（Reasoning Effort）</label>
+            <el-select v-model="wizard.reasoningEffort" clearable placeholder="默认" style="width: 240px">
+              <el-option label="低 (Low)" value="low" />
+              <el-option label="中 (Medium)" value="medium" />
+              <el-option label="高 (High)" value="high" />
+            </el-select>
           </div>
 
           <div class="field-col" style="margin-top: 12px">
@@ -767,6 +852,7 @@ onBeforeUnmount(() => {
               type="textarea"
               :rows="2"
               maxlength="500"
+              show-word-limit
               placeholder="例如：侧重计算推导与易错概念辨析，贴近期末/考研真题风格"
             />
           </div>
@@ -775,16 +861,28 @@ onBeforeUnmount(() => {
 
       <template #footer>
         <div class="drawer-footer">
-          <el-button :disabled="generating" @click="wizardVisible = false">取消</el-button>
-          <button
-            type="button"
-            class="primary-gradient-btn"
-            :disabled="generating"
-            @click="handleGenerateSubmit"
-          >
-            <Sparkles :size="15" />
-            <span>{{ generating ? 'AI 正在结构化出题与一致性校验...' : '开始智能组卷并进入预览' }}</span>
-          </button>
+          <div class="drawer-footer-summary">
+            共 <strong>{{ wizardSummary.totalCount }}</strong> 题 · 满分 <strong>{{ wizardSummary.totalScore }}</strong> 分
+          </div>
+          <div class="drawer-footer-actions">
+            <button
+              type="button"
+              class="secondary-outline-btn"
+              :disabled="generating"
+              @click="wizardVisible = false"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              class="primary-gradient-btn"
+              :disabled="generating"
+              @click="handleGenerateSubmit"
+            >
+              <Sparkles :size="15" />
+              <span>{{ generating ? 'AI 正在结构化出题与一致性校验...' : '开始智能组卷并进入预览' }}</span>
+            </button>
+          </div>
         </div>
       </template>
     </el-drawer>
@@ -1292,14 +1390,72 @@ onBeforeUnmount(() => {
 }
 
 /* 组卷向导抽屉 */
+.exam-center-page :deep(.exam-wizard-drawer) {
+  max-width: 96vw;
+}
+
+.exam-center-page :deep(.exam-wizard-drawer .el-drawer__header) {
+  margin-bottom: 0;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.exam-center-page :deep(.exam-wizard-drawer .el-drawer__body) {
+  padding: 18px 22px 22px;
+}
+
+.exam-center-page :deep(.exam-wizard-drawer .el-drawer__footer) {
+  padding: 14px 22px;
+  border-top: 1px solid var(--color-border);
+}
+
+.wizard-drawer-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.wizard-header-orb {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 6px 16px rgba(79, 110, 247, 0.28);
+}
+
+.wizard-header-text h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-text);
+  line-height: 1.3;
+}
+
+.wizard-header-text p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
 .wizard-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
+}
+
+.wizard-body :deep(.el-input__wrapper),
+.wizard-body :deep(.el-select__wrapper),
+.wizard-body :deep(.el-textarea__inner) {
+  border-radius: 9px;
 }
 
 .wizard-block {
-  padding: 14px 16px;
+  padding: 16px 18px;
   border-radius: 14px;
   background-color: var(--color-surface-soft);
   border: 1px solid var(--color-border);
@@ -1308,29 +1464,54 @@ onBeforeUnmount(() => {
 .block-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 14px;
   font-weight: 700;
   color: var(--color-text);
-  margin-bottom: 12px;
+  margin-bottom: 14px;
+}
+
+.step-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, rgba(79, 110, 247, 0.16) 0%, rgba(124, 77, 255, 0.16) 100%);
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.block-ic {
+  color: var(--color-primary);
+  flex-shrink: 0;
 }
 
 .form-grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
 }
 
-.form-grid-3 {
+.form-grid-time-model {
   display: grid;
-  grid-template-columns: 1fr 1fr 120px;
-  gap: 10px;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 14px;
+}
+
+.form-grid-time-model.is-single {
+  grid-template-columns: 200px;
 }
 
 .field-col {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .field-col label {
@@ -1339,25 +1520,56 @@ onBeforeUnmount(() => {
   color: var(--color-text-secondary);
 }
 
+.req-mark {
+  color: #ef4444;
+}
+
+.full-width-number {
+  width: 100% !important;
+  min-width: 0;
+}
+
 .node-picker-box {
   margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 12px 14px;
+  border-radius: 11px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
 }
 
 .node-picker-head {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
   color: var(--color-text-secondary);
-  margin-bottom: 8px;
+  margin-bottom: 10px;
+}
+
+.node-picker-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .selected-cnt {
   color: var(--color-primary);
   font-weight: 600;
+}
+
+.clear-nodes-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.clear-nodes-btn:hover {
+  color: #ef4444;
 }
 
 .node-picker-empty {
@@ -1368,81 +1580,277 @@ onBeforeUnmount(() => {
 .node-chips-wrap {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  max-height: 140px;
+  gap: 7px;
+  max-height: 136px;
   overflow-y: auto;
 }
 
 .node-select-chip {
-  padding: 4px 10px;
+  padding: 5px 11px;
   border-radius: 999px;
   border: 1px solid var(--color-border);
   background-color: var(--color-surface-soft);
   color: var(--color-text-secondary);
   font-size: 12px;
   cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.node-select-chip:hover {
+  border-color: rgba(79, 110, 247, 0.45);
+  color: var(--color-text);
 }
 
 .node-select-chip.is-selected {
   border-color: var(--color-primary);
-  background-color: rgba(79, 110, 247, 0.14);
+  background-color: rgba(79, 110, 247, 0.16);
   color: var(--color-primary);
   font-weight: 600;
 }
 
-.ratio-slider-row {
+.ratio-slider-card {
   margin-top: 12px;
+  padding: 11px 14px 6px;
+  border-radius: 11px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+
+.ratio-slider-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  font-size: 12.5px;
-  color: var(--color-text-secondary);
+  gap: 10px;
+  margin-bottom: 4px;
 }
 
-.specs-table {
-  margin-top: 12px;
+.ratio-slider-label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.ratio-hint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.ratio-value-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background-color: rgba(79, 110, 247, 0.14);
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.specs-container {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .specs-head,
 .spec-row {
   display: grid;
-  grid-template-columns: 1.25fr 1fr 90px 100px 28px;
-  gap: 8px;
+  grid-template-columns: minmax(136px, 1.35fr) minmax(104px, 1fr) 104px 116px 34px;
+  gap: 10px;
   align-items: center;
 }
 
 .specs-head {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--color-text-muted);
 }
 
+.specs-head .is-center {
+  text-align: center;
+}
+
+.specs-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.spec-row > * {
+  min-width: 0;
+}
+
+.spec-row :deep(.el-select),
+.spec-row :deep(.el-input-number) {
+  width: 100% !important;
+  min-width: 0;
+}
+
+.spec-row :deep(.el-input-number .el-input__wrapper) {
+  padding-left: 10px;
+  padding-right: 38px;
+}
+
+.spec-delete-btn {
+  width: 32px;
+  height: 32px;
+  justify-self: center;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: #ef4444;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.spec-delete-btn:hover:not(:disabled) {
+  background-color: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.28);
+}
+
+.spec-delete-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
 .specs-foot {
-  margin-top: 4px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--color-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12.5px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.specs-total strong {
+.add-spec-btn {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 9px;
+  border: 1px dashed rgba(79, 110, 247, 0.45);
+  background-color: rgba(79, 110, 247, 0.06);
+  color: var(--color-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.add-spec-btn:hover:not(:disabled) {
+  background-color: rgba(79, 110, 247, 0.14);
+  border-color: var(--color-primary);
+}
+
+.add-spec-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.specs-total-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background-color: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+}
+
+.specs-total-pill strong {
   font-family: var(--font-mono);
   color: var(--color-primary);
 }
 
+.specs-total-pill .sep {
+  color: var(--color-text-muted);
+}
+
 .drawer-footer {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.drawer-footer-summary {
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+}
+
+.drawer-footer-summary strong {
+  font-family: var(--font-mono);
+  color: var(--color-primary);
+}
+
+.drawer-footer-actions {
+  display: flex;
+  align-items: center;
   gap: 10px;
+}
+
+.secondary-outline-btn {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-soft);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.secondary-outline-btn:hover:not(:disabled) {
+  border-color: rgba(79, 110, 247, 0.45);
+  color: var(--color-text);
+}
+
+.secondary-outline-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 @media (max-width: 1100px) {
   .metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .form-grid-2,
+  .form-grid-time-model {
+    grid-template-columns: 1fr;
+  }
+
+  .specs-head {
+    display: none;
+  }
+
+  .spec-row {
+    grid-template-columns: 1fr 1fr;
   }
 }
 </style>

@@ -1183,6 +1183,11 @@ onMounted(() => {
   gap: 8px;
 }
 
+.edit-rubric-row :deep(.el-input-number),
+.edit-rubric-row :deep(.el-button) {
+  flex-shrink: 0;
+}
+
 @media (max-width: 960px) {
   .preview-workspace {
     grid-template-columns: 1fr;
