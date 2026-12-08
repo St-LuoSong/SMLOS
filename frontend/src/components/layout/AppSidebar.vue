@@ -63,7 +63,7 @@ const navGroups: NavGroup[] = [
   {
     title: '系统设置',
     items: [
-      { label: 'AI 模型配置', to: '/settings/providers', icon: Cpu, badge: 'M1' },
+      { label: 'AI 模型配置', to: '/settings/providers', icon: Cpu },
       { label: '个人中心', to: '/settings/profile', icon: UserCog },
     ],
   },

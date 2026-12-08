@@ -1,12 +1,38 @@
-# LiteLLM Proxy 基础配置（MIT 核心模式，详见 ADR-003 与 ADR-006）
-# 实际 SYSTEM / USER 双作用域模型配置由 Java Core MySQL 托管，
-# 此处提供网关基础路由行为与健康检查基线。
+# LiteLLM Proxy 配置（MIT 核心无状态动态路由模式，详见 ADR-003、ADR-006 与 ADR-011）
+# 实际 SYSTEM / USER 双作用域 Provider、AES-256-GCM 加密 Key 与软限额全部由 core-java MySQL 托管。
+# LiteLLM 仅部署在内网并受 LITELLM_MASTER_KEY 保护，严禁直接暴露给浏览器。
 
 model_list:
-  - model_name: default-chat
+  # OpenAI 与全部 OpenAI-Compatible 上游（含 Chat / Reasoning / Vision / Embedding / Reranker）
+  - model_name: openai/*
     litellm_params:
-      model: openai/gpt-4o-mini
-      api_key: os.environ/OPENAI_API_KEY
+      model: openai/*
+  # DeepSeek 原生协议
+  - model_name: deepseek/*
+    litellm_params:
+      model: deepseek/*
+  # Anthropic Claude 原生协议
+  - model_name: anthropic/*
+    litellm_params:
+      model: anthropic/*
+  # Google Gemini 原生协议
+  - model_name: gemini/*
+    litellm_params:
+      model: gemini/*
+  # 本地 Ollama 服务
+  - model_name: ollama/*
+    litellm_params:
+      model: ollama/*
+  - model_name: ollama_chat/*
+    litellm_params:
+      model: ollama_chat/*
+  # Reranker 常用协议（Cohere / Jina）
+  - model_name: cohere/*
+    litellm_params:
+      model: cohere/*
+  - model_name: jina_ai/*
+    litellm_params:
+      model: jina_ai/*
 
 litellm_settings:
   drop_params: true
@@ -16,3 +42,6 @@ litellm_settings:
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
+  # 允许持有 master_key 的内部后端（core-java / ai-python）按请求安全透传动态 api_base 与 api_key，
+  # 实现无需额外 Postgres DB 的 SYSTEM / USER 双作用域模型路由（见 ADR-011）。
+  allow_client_side_credentials: true

@@ -11,6 +11,7 @@ public record SmlosProperties(
         Auth auth,
         AiPython aiPython,
         Litellm litellm,
+        Crypto crypto,
         Minio minio
 ) {
     public record Brand(String name) {}
@@ -35,6 +36,8 @@ public record SmlosProperties(
     public record AiPython(String baseUrl, String internalToken) {}
 
     public record Litellm(String baseUrl, String masterKey) {}
+
+    public record Crypto(String providerAesKey) {}
 
     public record Minio(
             String endpoint,

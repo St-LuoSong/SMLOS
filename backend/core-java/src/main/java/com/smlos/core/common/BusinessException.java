@@ -40,4 +40,8 @@ public class BusinessException extends RuntimeException {
     public static BusinessException conflict(int code, String message) {
         return new BusinessException(HttpStatus.CONFLICT, code, message);
     }
+
+    public static BusinessException tooManyRequests(int code, String message) {
+        return new BusinessException(HttpStatus.TOO_MANY_REQUESTS, code, message);
+    }
 }

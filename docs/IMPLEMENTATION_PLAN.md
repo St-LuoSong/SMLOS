@@ -34,7 +34,7 @@
 在正式编写 M1 业务接口前，须先完成以下 4 项基线确认与加固：
 1. **[已完成] 完成 M0 运行实测**：已启动 `deploy/docker-compose.yml`，实测 `core-java`（`mvn test` 4/4 + Flyway `V1` 自动建表）、`ai-python`（`pytest` 3/3 + `Taskiq + Valkey` 异步往返）与 `frontend`（`vue-tsc + vite build`）全部通过。
 2. **[已完成] 落地双向 `X-Internal-Token` 鉴权**：已在 `ai-python` 为 `/internal/v1/*` 增加 Token 校验并移除直接浏览器 CORS；已在 `core-java` `SecurityConfig` 独立保护 `/internal/v1/callbacks/**` 并通过 401/200 实测。
-3. **[待 `TASK-006` 执行] 验证 LiteLLM 动态模型路由（`ISSUE-005`）**：针对真实 `litellm` 容器实测 `SYSTEM / USER` 动态 `api_base` / `api_key` 传递或 `/model/new` 同步策略，确认兼容 OpenAI/DeepSeek/Gemini 等协议。
+3. **[已完成] 验证 LiteLLM 动态模型路由（`ISSUE-005`）**：已针对真实 `smlos-litellm` 容器实测确认无数据库模式下的通配符路由 + `allow_client_side_credentials: true` 方案（详见 `ADR-011`），Chat/Embedding 透传与错误 `master_key` 401 拦截验证通过。
 4. **[已完成探活 / M1 持续遵守] 统一持久层与探活口径**：已在 `core-java` 与 `ai-python` `/health` 补齐 MinIO 连通性探活；M1 起 `core-java` 业务查询统一使用 MyBatis-Plus Mapper（遵守逻辑删除与 `@Version` 乐观锁）。
 
 ### M1：核心知识库与 RAG 问答闭环（P0 MVP）

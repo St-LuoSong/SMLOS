@@ -19,7 +19,7 @@
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-005` | 用户注册登录、JWT 鉴权与个人中心基础功能 | `REQ-002` | `core-java` / `frontend` | `DONE` | 已落地 JWT 双令牌/黑名单、注册准入/邀请码、个人中心与注销阻断约束并完成实机验证 |
-| `TASK-006` | 统一 AI Provider 管理与 LiteLLM 网关对接 | `REQ-006` | `core-java` / `deploy` / `frontend` | `TODO` | API Key 加密与连接测试 |
+| `TASK-006` | 统一 AI Provider 管理与 LiteLLM 网关对接 | `REQ-006` | `core-java` / `deploy` / `frontend` | `DONE` | 已关闭 `ISSUE-005`（`ADR-011`），落地 AES-256-GCM 加密、双作用域/软限额、LiteLLM 动态穿透测试与前端配置中心 |
 | `TASK-007` | 课程知识库 CRUD 与 MinIO 多格式原件上传 | `REQ-003` | `core-java` / `frontend` | `TODO` | 留存原件与修改审计 |
 | `TASK-008` | Python 异步分级文档解析与阶段 1 快速向量入库 | `REQ-003` | `ai-python` / `core-java` | `TODO` | Redis 队列 + Qdrant + SSE 进度 |
 | `TASK-009` | 知识库基础目录浏览与带页码引用的 SSE 流式 RAG 问答 | `REQ-003` / `REQ-005` | `ai-python` / `core-java` / `frontend` | `TODO` | M1 核心闭环验收点 |
@@ -43,6 +43,14 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-006` 统一 AI Provider 管理与 LiteLLM 网关对接（`REQ-006`，关闭 `ISSUE-005`）**
+  - **LiteLLM 无状态动态路由实测与架构决策（`ADR-011`）**：针对真实 `smlos-litellm` 容器验证了无 Postgres DB 模式下 `/model/new` 不可用；改在 `deploy/litellm/config.yaml` 配置多协议通配符路由（`openai/*`、`deepseek/*`、`anthropic/*`、`gemini/*`、`ollama/*`、`ollama_chat/*`、`cohere/*`、`jina_ai/*`）并开启受内网 `master_key` 保护的 `general_settings.allow_client_side_credentials: true`，保持 MySQL Single Writer 与部署精简，关闭 `ISSUE-005` 并更新 `docs/architecture.md` 与 `docs/IMPLEMENTATION_PLAN.md`。
+  - **`backend/core-java/`**：
+    - 实现 `AesGcmCryptoService`（AES-256-GCM 随机 12B IV 加密，`v1:` 前缀落库与安全脱敏展示，严禁回显明文/密文）、`AiProviderConfig` / `AiCallLog` 实体与 MyBatis-Plus Mapper（含按日/月聚合 Token 用量查询）。
+    - 实现 `LiteLLMGatewayService`（协议前缀映射、Chat/Reasoning/Vision/Embedding/Reranker 探测路由与 `usage` 解析）、`AiProviderService`（`SYSTEM`/`USER` 双作用域权限隔离、默认模型唯一性、编辑态留空保留原密文、`SYSTEM` 每用户日/月 Token 软限额 `429/42901` 拦截与 `QUOTA_EXCEEDED` 审计记录、预留 `resolveRuntimeProvider` 供 `TASK-008`/`009` 复用）及 `AiProviderController`（`/api/v1/providers/**`）。
+    - 新增 `AiProviderServiceTest`，`mvn test` 全部 **19/19** 通过。
+  - **`frontend/`**：新增 `services/providers.ts` 与完整 AI 模型配置中心页面 `ProviderCenterView.vue`（个人私有 BYOK、平台共享 SYSTEM、调用监控日志三标签页，支持五类模型能力筛选、软限额超限提醒、厂商预设 Base URL 自动填充与一键 LiteLLM 连通测试），`vue-tsc --noEmit && vite build` 零错误通过。
+  - **端到端实机验证**：启动 `core-java` 对接运行中的 MySQL 8.4、`smlos-litellm`（`:4000`）与本地 Mock OpenAI 上游，实测通过 33 项断言，完整验证 AES-GCM 密文落库、防明文泄露、跨用户 403 隔离、Chat/Embedding 经由 LiteLLM 真实转发解密密钥、日软限额 `429/42901` 触发及 3 条 `ai_call_log` 落库审计。
 - **`TASK-005` 用户注册登录、JWT 鉴权与个人中心基础功能（`REQ-002`）**
   - **数据库迁移（Flyway `V2`）**：新增 `V2__user_sessions_and_preferences.sql`，扩展 `sys_user.preferences_json`（隐私/通知偏好）、`knowledge_base.shared_group_count`（工作组共享注销阻断计数）并创建 `user_session` 设备会话表。
   - **`backend/core-java/`**：
@@ -92,4 +100,4 @@
 | `ISSUE-002` | GitHub 开源组件选型及许可证尚未联网核实 | 高 | `docs` | `CLOSED` | 已在 `TASK-003` 中逐项联网核实并产出 `docs/GITHUB_REUSE_RESEARCH.md` 与 `ADR-009`，关键协议风险已规避 |
 | `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `CLOSED` | 已定稿为 CPU 轻量基线 + LiteLLM Vision 兜底 + 可选 GPU Docker Profile（见 `ADR-005`） |
 | `ISSUE-004` | `ai-python` `/internal/v1/*` 与 `core-java` `/internal/v1/callbacks/**` 尚未落地 `X-Internal-Token` 鉴权，且 Python 暂放行前端 CORS | 高 | `core-java` / `ai-python` | `CLOSED` | 已在 `TASK-004` 中落地双向 `X-Internal-Token` 校验（单测与实机均验证未授权返回 401、合法 Token 返回 200），并移除 `ai-python` 浏览器 CORS 放行 |
-| `ISSUE-005` | LiteLLM Proxy 如何动态托管 MySQL 中 `SYSTEM/USER` 双作用域模型与个人私有 Key 尚未实测确认 | 高 | `core-java` / `deploy` | `OPEN` | 须在 `TASK-006` 编码前通过真实 `litellm` 容器实测验证动态模型路由方案 |
+| `ISSUE-005` | LiteLLM Proxy 如何动态托管 MySQL 中 `SYSTEM/USER` 双作用域模型与个人私有 Key 尚未实测确认 | 高 | `core-java` / `deploy` | `CLOSED` | 已实测确认：无 DB 模式下 `/model/new` 不可用；改用多协议通配符路由 + `allow_client_side_credentials: true`（受内网 `master_key` 保护），Chat/Embedding 透传与 401 拦截实测通过（见 `ADR-011`） |

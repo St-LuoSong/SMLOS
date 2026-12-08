@@ -68,6 +68,7 @@ class UserProfileAndAuthServiceTest {
                 new SmlosProperties.Auth("unit-test-jwt-secret-key-length-is-over-32-bytes", 60, 7, null),
                 null,
                 null,
+                new SmlosProperties.Crypto("unit-test-aes-key-32-bytes-long!"),
                 null
         );
         jwtTokenService = new JwtTokenService(props);

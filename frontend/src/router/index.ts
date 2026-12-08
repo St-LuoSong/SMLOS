@@ -5,6 +5,7 @@ import ModulePlaceholderView from '@/views/common/ModulePlaceholderView.vue'
 import LoginView from '@/views/auth/LoginView.vue'
 import RegisterView from '@/views/auth/RegisterView.vue'
 import ProfileView from '@/views/settings/ProfileView.vue'
+import ProviderCenterView from '@/views/settings/ProviderCenterView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
@@ -70,8 +71,8 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'settings/providers',
         name: 'providers',
-        component: ModulePlaceholderView,
-        meta: { title: 'AI 模型配置中心', group: '系统设置', milestone: 'M1', taskId: 'TASK-006' },
+        component: ProviderCenterView,
+        meta: { title: 'AI 模型配置中心', group: '系统设置' },
       },
       {
         path: 'settings/profile',
