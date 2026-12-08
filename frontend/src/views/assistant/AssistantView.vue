@@ -46,6 +46,7 @@ import {
   type KnowledgeBaseItem,
 } from '@/services/knowledge'
 import { fetchProviders, type ProviderItem } from '@/services/providers'
+import { consumePendingAutoPrompt } from '@/services/mistakes'
 import { useThemeStore } from '@/stores/theme'
 import { renderSafeMarkdown } from '@/utils/markdown'
 
@@ -738,6 +739,22 @@ watch(sessionArchivedTab, () => {
 onMounted(async () => {
   await loadMetaResources()
   await loadSessions(false)
+
+  const querySessionId = typeof route.query.sessionId === 'string' ? route.query.sessionId : null
+  if (querySessionId) {
+    await selectSession(querySessionId)
+    const pendingPrompt = consumePendingAutoPrompt(querySessionId)
+    void router.replace({ name: 'assistant' })
+    if (pendingPrompt) {
+      if (chatProviders.value.length > 0) {
+        await handleSendMessage(pendingPrompt)
+      } else {
+        inputContent.value = pendingPrompt
+        ElMessage.info('已为您预填试题诊断上下文，请先在「AI 模型配置」添加模型后发送')
+      }
+    }
+    return
+  }
 
   const queryKbId = typeof route.query.kbId === 'string' ? route.query.kbId : null
   const queryNodeId = typeof route.query.kbNodeId === 'string' ? route.query.kbNodeId : null

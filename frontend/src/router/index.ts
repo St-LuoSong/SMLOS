@@ -14,6 +14,7 @@ import ExamCenterView from '@/views/exams/ExamCenterView.vue'
 import ExamPreviewView from '@/views/exams/ExamPreviewView.vue'
 import ExamTakingView from '@/views/exams/ExamTakingView.vue'
 import ExamReportView from '@/views/exams/ExamReportView.vue'
+import MistakeBookView from '@/views/exams/MistakeBookView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
@@ -85,8 +86,8 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'mistakes',
         name: 'mistakes',
-        component: ModulePlaceholderView,
-        meta: { title: '错题本与薄弱点', group: '试题训练', milestone: 'M2', taskId: 'TASK-013' },
+        component: MistakeBookView,
+        meta: { title: '错题本与薄弱点复盘', group: '试题训练' },
       },
       {
         path: 'assistant',

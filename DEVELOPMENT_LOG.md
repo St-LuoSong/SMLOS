@@ -30,7 +30,7 @@
 | `TASK-010` | 基于知识节点的结构化 AI 出题、一致性校验与预览编辑 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `DONE` | 含评分标准、来源追溯、题库沉淀与混合组卷（已全链路实测） |
 | `TASK-011` | 在线答题工作台（分题型作答、自动保存、考前防答案泄露） | `REQ-004` | `core-java` / `frontend` | `DONE` | 已落地专注模式答题、不可变快照、断点恢复、手写演算图、零答案泄露校验与超时自动交卷（实测 9/9 通过） |
 | `TASK-012` | 客观题自动判分与主观题 AI 按评分点批改及人工复核 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `DONE` | 已落地容错自动判分、AI 得分点批改、低置信度复核标记与权限隔离调分（实测 9/9 通过） |
-| `TASK-013` | 历史试卷快照、错题本与试题一键联动 AI 辅助解析 | `REQ-004` / `REQ-005` | `core-java` / `frontend` | `TODO` | M2 核心闭环验收点 |
+| `TASK-013` | 历史试卷快照、错题本与试题一键联动 AI 辅助解析 | `REQ-004` / `REQ-005` | `core-java` / `frontend` | `DONE` | M2 核心闭环验收达成（自动错题归集、不可变快照、薄弱点统计、重练专项卷与 AI SSE 诊断实测 11/11 通过） |
 
 ### M3：知识深化、文档编辑导出与协同完善（P2）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
@@ -43,6 +43,16 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-013` 历史试卷不可变快照、错题本、薄弱点统计与试题一键联动 AI 辅助解析（`REQ-004` / `REQ-005`，M2 里程碑验收达成）**
+  - **数据库迁移（Flyway `V5`）**：新增 `V5__mistake_book_schema.sql`，落地 `mistake_book_entry`（含 `question_fingerprint` 去重指纹、`question_snapshot_json` 不可变完整试题快照、`knowledge_node_ids_json` 薄弱节点聚合索引、掌握状态 `UNMASTERED/REVIEWING/MASTERED`、累计错次/重练次与个人复盘笔记）。
+  - **`backend/core-java/`**：
+    - 新增 `MistakeBookEntry` 实体与 `MistakeBookMapper`、`MistakeDtos`、`MistakeBookService`、`MistakeBookController`（`/api/v1/mistakes/**`、`/api/v1/exam-attempts/{attemptId}/questions/{questionId}/ai-diagnose`），并在 `ExamGradingService` 批改与人工调分收尾时自动同步归集错题/半对题（再次全对时自动晋升掌握度）。
+    - 完整落地多维错题筛选、薄弱知识节点与题型统计（`/api/v1/mistakes/stats`）、错题本内即时重练与掌握度自动晋升（`UNMASTERED → REVIEWING → MASTERED`）、一键基于不可变快照生成专项练习卷并直进防泄露答题台（`/api/v1/mistakes/generate-practice-paper`）、试题/错题一键创建 `EXAM_QUESTION` 类型 `ChatSession` 注入题干/作答/标准答案/评分点/原文锚点联动流式 AI 诊断（严格校验考前 `IN_PROGRESS` 返回 `403/40343` 与跨用户 `403/40350`）。
+    - 新增 `MistakeBookServiceTest`，`mvn package -DskipITs` 全部 **42/42** 单元测试通过。
+  - **`frontend/`**：
+    - 新增 `services/mistakes.ts` 与 `MistakeBookView.vue`（挂载 `/mistakes`，移除侧边栏 `M2` 占位标识）：严格对齐 `docs/UI_DESIGN_SYSTEM.md`，展示 4 张微光渐变错题掌握统计卡、薄弱知识节点排行与题型分布双洞察卡、胶囊筛选工具栏、支持多选勾选的一键专项练习卷按钮、错题卡片（支持展开/收起解析与原文页码溯源、笔记编辑、即时重练弹窗与一键 AI 诊断）；同步在 `ExamReportView.vue` 逐题卡片新增「AI 辅助解析」按钮与「已入错题本」直达标签，在 `AssistantView.vue` 支持 `?sessionId=...` 自动切换诊断会话并流式发问。
+    - `vue-tsc --noEmit && vite build` 零错误通过（`10.50s`）。
+  - **M2 里程碑全链路实机验收（11/11 断言通过）**：联调 `core-java`、`ai-python`、真实 `smlos-litellm`（`:4000`）、Mock 流式/批改上游与 MySQL 8.4（Flyway `V5` 自动迁移），完整验证考前 AI 诊断 `403/40343` 拦截 → 客观+AI 主观批改自动归集精确 2 道错题并绑定知识节点 → 薄弱节点排行聚合准确 → 删除原试卷后错题不可变快照完整不受影响（`ADR-008`）→ 笔记保存与即时重练掌握度晋升（`UNMASTERED → REVIEWING → MASTERED`）→ 一键生成错题专项练习卷并开启零答案泄露专注作答 → 一键发起 `EXAM_QUESTION` 诊断会话并经真实 LiteLLM 完成 SSE 流式问答 → 跨用户全接口 `403` 隔离与逻辑删除。
 - **`TASK-012` 客观题自动判分、主观题 AI 按评分点批改及人工复核调分（`REQ-004` 2.9）**
   - **`backend/ai-python/`**：
     - 新增 `app/services/exam_grade.py` 与 `/internal/v1/exam/grade-subjective`（强制 `X-Internal-Token` 无状态校验，遵循 `ADR-010`）：支持简答/计算/综合题及未精确命中填空题的 AI 结构化得分点逐项给分（含命中点、缺失点、扣分说明与改进建议），支持读取 MinIO 手写演算图片并按需路由 Vision 模型转写；内置得分点求和一致性对齐、低置信度（`< 0.72`）/ 未识别手写图自动置 `needs_manual_review=True`，以及无模型或调用异常时的本地规则降级建议评分。

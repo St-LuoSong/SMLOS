@@ -59,6 +59,7 @@ public class ExamGradingService {
     private final AiProviderService aiProviderService;
     private final AiPythonClient aiPythonClient;
     private final MinioStorageService minioStorageService;
+    private final MistakeBookService mistakeBookService;
     private final ObjectMapper objectMapper;
 
     public ExamGradingService(
@@ -68,6 +69,7 @@ public class ExamGradingService {
             AiProviderService aiProviderService,
             AiPythonClient aiPythonClient,
             MinioStorageService minioStorageService,
+            MistakeBookService mistakeBookService,
             ObjectMapper objectMapper
     ) {
         this.attemptMapper = attemptMapper;
@@ -76,6 +78,7 @@ public class ExamGradingService {
         this.aiProviderService = aiProviderService;
         this.aiPythonClient = aiPythonClient;
         this.minioStorageService = minioStorageService;
+        this.mistakeBookService = mistakeBookService;
         this.objectMapper = objectMapper;
     }
 
@@ -145,10 +148,14 @@ public class ExamGradingService {
             runAiSubjectiveGrading(currentUser, aiGradeItems, snapshotByQid, answerByQid, preferredProviderId, reasoningEffort);
         }
 
-        // Phase C: 汇总总分与复核状态，落库 exam_attempt（Single Writer）
+        // Phase C: 汇总总分与复核状态，落库 exam_attempt（Single Writer）并自动归集错题本
         recomputeAttemptTotals(attempt, answers);
         attempt.setStatus(ExamAttemptService.STATUS_GRADED);
         attemptMapper.updateById(attempt);
+
+        if (mistakeBookService != null) {
+            mistakeBookService.syncFromGradedAttempt(attempt, snapshot, answers);
+        }
 
         return buildReportResponse(currentUser, attempt, snapshot, answers);
     }
@@ -260,12 +267,23 @@ public class ExamGradingService {
         attemptMapper.updateById(attempt);
 
         ExamAttemptDtos.PaperSnapshot snapshot = parseSnapshot(attempt.getPaperSnapshotJson());
+        if (mistakeBookService != null) {
+            mistakeBookService.syncFromGradedAttempt(attempt, snapshot, answers);
+        }
         return buildReportResponse(currentUser, attempt, snapshot, answers);
     }
 
     // ==================== Objective Auto-Grading Engine ====================
 
     ObjectiveGradeResult gradeObjectiveQuestion(
+            ExamAttemptDtos.SnapshotQuestion sq,
+            Object userAnswer,
+            String multiChoicePolicy
+    ) {
+        return evaluateObjective(sq, userAnswer, multiChoicePolicy);
+    }
+
+    public static ObjectiveGradeResult evaluateObjective(
             ExamAttemptDtos.SnapshotQuestion sq,
             Object userAnswer,
             String multiChoicePolicy
@@ -785,7 +803,7 @@ public class ExamGradingService {
         return map;
     }
 
-    private ObjectiveGradeResult objectiveResult(
+    private static ObjectiveGradeResult objectiveResult(
             double score,
             int isCorrect,
             String mode,
@@ -808,7 +826,7 @@ public class ExamGradingService {
         );
     }
 
-    private String normalizeOptionKey(Object raw) {
+    private static String normalizeOptionKey(Object raw) {
         if (raw == null) return "";
         String s = String.valueOf(raw).trim().toUpperCase(Locale.ROOT);
         if (s.length() > 1 && Character.isLetter(s.charAt(0)) && (s.charAt(1) == '.' || s.charAt(1) == '、')) {
@@ -817,7 +835,7 @@ public class ExamGradingService {
         return s;
     }
 
-    private Set<String> normalizeOptionSet(Object raw) {
+    private static Set<String> normalizeOptionSet(Object raw) {
         Set<String> set = new LinkedHashSet<>();
         if (raw == null) return set;
         if (raw instanceof Collection<?> col) {
@@ -835,7 +853,7 @@ public class ExamGradingService {
         return set;
     }
 
-    private String normalizeBooleanToken(Object raw) {
+    private static String normalizeBooleanToken(Object raw) {
         if (raw == null) return "";
         if (raw instanceof Boolean b) return b ? "TRUE" : "FALSE";
         String s = String.valueOf(raw).trim().toUpperCase(Locale.ROOT);
@@ -844,7 +862,7 @@ public class ExamGradingService {
         return s;
     }
 
-    private List<String> extractBlankList(Object raw) {
+    private static List<String> extractBlankList(Object raw) {
         List<String> list = new ArrayList<>();
         if (raw == null) return list;
         if (raw instanceof Collection<?> col) {
@@ -886,7 +904,7 @@ public class ExamGradingService {
         return score > 0 ? 2 : 0;
     }
 
-    private double roundHalf(double val) {
+    private static double roundHalf(double val) {
         return Math.round(val * 2.0) / 2.0;
     }
 
@@ -965,5 +983,5 @@ public class ExamGradingService {
         }
     }
 
-    record ObjectiveGradeResult(double score, int isCorrect, ExamGradingDtos.GradingDetailDto detail) {}
+    public record ObjectiveGradeResult(double score, int isCorrect, ExamGradingDtos.GradingDetailDto detail) {}
 }

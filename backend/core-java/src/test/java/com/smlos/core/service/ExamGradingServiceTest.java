@@ -44,6 +44,8 @@ class ExamGradingServiceTest {
     private AiPythonClient aiPythonClient;
     @Mock
     private MinioStorageService minioStorageService;
+    @Mock
+    private MistakeBookService mistakeBookService;
 
     private ObjectMapper objectMapper;
     private ExamGradingService service;
@@ -61,6 +63,7 @@ class ExamGradingServiceTest {
                 aiProviderService,
                 aiPythonClient,
                 minioStorageService,
+                mistakeBookService,
                 objectMapper
         );
     }

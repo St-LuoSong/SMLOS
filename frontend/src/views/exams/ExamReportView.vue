@@ -34,6 +34,10 @@ import {
   type ReportQuestionItem,
 } from '@/services/attempts'
 import { fetchProviders, type ProviderItem } from '@/services/providers'
+import {
+  createAiDiagnoseFromAttemptQuestion,
+  navigateToAiDiagnosis,
+} from '@/services/mistakes'
 import { useThemeStore } from '@/stores/theme'
 import { renderSafeMarkdown } from '@/utils/markdown'
 
@@ -47,6 +51,7 @@ const loading = ref(true)
 const report = ref<AttemptGradingReport | null>(null)
 const filterMode = ref<'ALL' | 'WRONG' | 'REVIEW'>('ALL')
 const activeQuestionId = ref<string | null>(null)
+const diagnosingQid = ref<string | null>(null)
 const handwritingUrls = ref<Record<string, string>>({})
 
 // 重新 AI 批改弹窗
@@ -247,6 +252,20 @@ async function handleRetakeExam() {
     await router.push(`/exams/attempts/${next.attemptId}`)
   } catch (error) {
     ElMessage.error(extractApiError(error, '发起再次作答失败'))
+  }
+}
+
+async function handleAiDiagnoseQuestion(q: ReportQuestionItem) {
+  if (!report.value) return
+  diagnosingQid.value = q.questionId
+  try {
+    const session = await createAiDiagnoseFromAttemptQuestion(report.value.attemptId, q.questionId)
+    ElMessage.success('已创建试题 AI 诊断会话并注入答题与知识库上下文')
+    await navigateToAiDiagnosis(router, session)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '发起试题 AI 诊断失败'))
+  } finally {
+    diagnosingQid.value = null
   }
 }
 
@@ -467,6 +486,24 @@ onBeforeUnmount(() => {
                 <span class="q-score-display">
                   <strong>{{ q.finalScore }}</strong> / {{ q.maxScore }} 分
                 </span>
+                <button
+                  v-if="q.isCorrect !== 1"
+                  type="button"
+                  class="mistake-collected-link"
+                  title="该题已自动归集至错题本"
+                  @click="router.push('/mistakes')"
+                >
+                  已入错题本
+                </button>
+                <button
+                  type="button"
+                  class="ai-diag-btn"
+                  :disabled="diagnosingQid === q.questionId"
+                  @click="handleAiDiagnoseQuestion(q)"
+                >
+                  <Sparkles :size="13" />
+                  <span>{{ diagnosingQid === q.questionId ? '跳转中...' : 'AI 辅助解析' }}</span>
+                </button>
                 <button
                   v-if="report.canManualAdjust"
                   type="button"
@@ -1104,7 +1141,45 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+.ai-diag-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: none;
+  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ai-diag-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.mistake-collected-link {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  background-color: rgba(239, 68, 68, 0.08);
+  color: #dc2626;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.report-page.is-dark .mistake-collected-link {
+  color: #f87171;
 }
 
 .q-stem {

@@ -81,7 +81,7 @@ const navGroups = computed<NavGroup[]>(() => [
     title: '试题训练',
     items: [
       { label: '智能组卷', to: '/exams', icon: FileCheck2, badge: 'AI', badgeType: 'accent' },
-      { label: '错题本', to: '/mistakes', icon: FolderKanban, badge: 'M2', badgeType: 'muted' },
+      { label: '错题本', to: '/mistakes', icon: FolderKanban },
     ],
   },
   {
