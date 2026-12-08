@@ -1,0 +1,18 @@
+# LiteLLM Proxy 基础配置（MIT 核心模式，详见 ADR-003 与 ADR-006）
+# 实际 SYSTEM / USER 双作用域模型配置由 Java Core MySQL 托管，
+# 此处提供网关基础路由行为与健康检查基线。
+
+model_list:
+  - model_name: default-chat
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 120
+  num_retries: 2
+  set_verbose: false
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

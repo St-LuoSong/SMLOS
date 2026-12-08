@@ -1,0 +1,36 @@
+/* ============================================================================
+ * Element Plus 深色主题组件精细化适配（杜绝白底弹窗/下拉/表格残留）
+ * ============================================================================ */
+
+[data-theme='dark'] .el-popper.is-light,
+[data-theme='dark'] .el-dropdown__popper,
+[data-theme='dark'] .el-dialog,
+[data-theme='dark'] .el-drawer {
+  background-color: var(--color-surface-raised);
+  border-color: var(--color-border);
+  color: var(--color-text);
+  box-shadow: var(--shadow-popover);
+}
+
+[data-theme='dark'] .el-dropdown-menu {
+  background-color: var(--color-surface-raised);
+}
+
+[data-theme='dark'] .el-dropdown-menu__item:not(.is-disabled):hover {
+  background-color: var(--color-hover);
+  color: var(--color-text);
+}
+
+[data-theme='dark'] .el-table,
+[data-theme='dark'] .el-table tr,
+[data-theme='dark'] .el-table th.el-table__cell {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+[data-theme='dark'] .el-input__wrapper,
+[data-theme='dark'] .el-textarea__inner {
+  background-color: var(--color-surface-soft);
+  box-shadow: 0 0 0 1px var(--color-border) inset;
+  color: var(--color-text);
+}

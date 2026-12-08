@@ -1,0 +1,62 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: smlos-core-java
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:13306}/${MYSQL_DATABASE:smlos}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: ${MYSQL_USER:smlos}
+    password: ${MYSQL_PASSWORD:smlos_dev_2026}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+  data:
+    redis:
+      host: ${VALKEY_HOST:localhost}
+      port: ${VALKEY_PORT:6379}
+      password: ${VALKEY_PASSWORD:smlos_valkey_dev_2026}
+      timeout: 3s
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: assign_id
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+
+smlos:
+  brand:
+    name: ${SMLOS_BRAND_NAME:SMLOS 智学助手}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  ai-python:
+    base-url: ${AI_PYTHON_BASE_URL:http://localhost:8000}
+    internal-token: ${SMLOS_INTERNAL_TOKEN:smlos-dev-internal-token-change-me}
+  litellm:
+    base-url: ${LITELLM_BASE_URL:http://localhost:4000}
+    master-key: ${LITELLM_MASTER_KEY:sk-smlos-litellm-dev-master-key}
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    access-key: ${MINIO_ROOT_USER:smlosadmin}
+    secret-key: ${MINIO_ROOT_PASSWORD:smlos_minio_dev_2026}
+    bucket-raw: ${MINIO_BUCKET_RAW:smlos-raw-files}
+    bucket-exports: ${MINIO_BUCKET_EXPORTS:smlos-exports}
+    bucket-temp: ${MINIO_BUCKET_TEMP:smlos-temp-chat}

@@ -1,0 +1,103 @@
+/* ============================================================================
+ * SMLOS 日间浅色 & 夜间深色双主题 Design Tokens
+ * 严格对齐 docs/UI-Design/UI_Prompt_Light_Theme.md 与 UI_Prompt_Dark_Theme.md
+ * 同步映射至 Element Plus CSS Variables，保证弹窗/表格/下拉等零白底残留
+ * ============================================================================ */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  --color-app-bg: #f5f7fc;
+  --color-sidebar: #ffffff;
+  --color-topbar: #ffffff;
+  --color-surface: #ffffff;
+  --color-surface-raised: #ffffff;
+  --color-surface-soft: #f8faff;
+  --color-hover: #eef3ff;
+
+  --color-primary: #4169e1;
+  --color-primary-hover: #3158cc;
+  --color-primary-soft: rgba(65, 105, 225, 0.1);
+  --color-accent: #8067e8;
+  --color-accent-soft: rgba(128, 103, 232, 0.12);
+  --color-cyan: #159db3;
+
+  --color-text: #202a3b;
+  --color-text-secondary: #68758b;
+  --color-text-muted: #8c99af;
+  --color-border: #e5eaf3;
+
+  --color-success: #19a875;
+  --color-warning: #e9a23b;
+  --color-danger: #df5a66;
+
+  --shadow-card: 0 1px 3px rgba(32, 42, 59, 0.05), 0 1px 2px rgba(32, 42, 59, 0.03);
+  --shadow-popover: 0 10px 30px rgba(32, 42, 59, 0.1);
+
+  /* Element Plus Light Token 映射 */
+  --el-color-primary: var(--color-primary);
+  --el-color-success: var(--color-success);
+  --el-color-warning: var(--color-warning);
+  --el-color-danger: var(--color-danger);
+  --el-bg-color: var(--color-surface);
+  --el-bg-color-page: var(--color-app-bg);
+  --el-bg-color-overlay: var(--color-surface-raised);
+  --el-text-color-primary: var(--color-text);
+  --el-text-color-regular: var(--color-text);
+  --el-text-color-secondary: var(--color-text-secondary);
+  --el-border-color: var(--color-border);
+  --el-border-color-light: var(--color-border);
+  --el-fill-color-blank: var(--color-surface);
+  --el-fill-color-light: var(--color-surface-soft);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-app-bg: #080e20;
+  --color-sidebar: #0b1228;
+  --color-topbar: #0d1630;
+  --color-surface: #111b35;
+  --color-surface-raised: #172443;
+  --color-surface-soft: #14203b;
+  --color-hover: #1b2a4d;
+
+  --color-primary: #438bff;
+  --color-primary-hover: #54a6ff;
+  --color-primary-soft: rgba(67, 139, 255, 0.16);
+  --color-accent: #8b6cff;
+  --color-accent-soft: rgba(139, 108, 255, 0.18);
+  --color-cyan: #25c5dc;
+
+  --color-text: #f1f5ff;
+  --color-text-secondary: #a5b2cc;
+  --color-text-muted: #7887a6;
+  --color-border: #263557;
+
+  --color-success: #31c995;
+  --color-warning: #f0b45d;
+  --color-danger: #f27485;
+
+  --shadow-card: 0 4px 16px rgba(3, 7, 18, 0.35);
+  --shadow-popover: 0 14px 36px rgba(3, 7, 18, 0.55);
+
+  /* Element Plus Dark Token 映射 */
+  --el-color-primary: var(--color-primary);
+  --el-color-success: var(--color-success);
+  --el-color-warning: var(--color-warning);
+  --el-color-danger: var(--color-danger);
+  --el-bg-color: var(--color-surface);
+  --el-bg-color-page: var(--color-app-bg);
+  --el-bg-color-overlay: var(--color-surface-raised);
+  --el-text-color-primary: var(--color-text);
+  --el-text-color-regular: var(--color-text);
+  --el-text-color-secondary: var(--color-text-secondary);
+  --el-border-color: var(--color-border);
+  --el-border-color-light: var(--color-border);
+  --el-border-color-lighter: var(--color-border);
+  --el-fill-color-blank: var(--color-surface-soft);
+  --el-fill-color-light: var(--color-surface-raised);
+  --el-fill-color-lighter: var(--color-hover);
+  --el-mask-color: rgba(8, 14, 32, 0.72);
+}

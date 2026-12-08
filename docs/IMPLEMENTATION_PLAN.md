@@ -23,19 +23,19 @@
 ## 2. 里程碑路线图（M0 → M3）
 
 ### M0：环境审查、开源调研与工程基线
-- **包含任务**：`TASK-001`（已完成）、`TASK-002`（已完成）、`TASK-003`（已完成）、`TASK-004`（骨架已搭建，待联调验收）。
+- **包含任务**：`TASK-001`（已完成）、`TASK-002`（已完成）、`TASK-003`（已完成）、`TASK-004`（已完成）。
 - **核心交付**：
   - `docs/GITHUB_REUSE_RESEARCH.md`（开源调研与技术复用决策清单，已完成）。
-  - `deploy/docker-compose.yml`（MySQL 8.4、Valkey 8、Qdrant、MinIO、LiteLLM、可选 Nginx）、`deploy/.env.example`、初始化 SQL（已完成）。
-  - `frontend/`、`backend/core-java/`、`backend/ai-python/` 工程骨架与 `/health` 探活接口（骨架已就绪）。
-- **阶段验收标准**：Docker 基础依赖一键启动成功；`mvn test` 与 `pytest` 通过；三端工程均可本地启动并通过 `/health` 与 `Taskiq` 队列连通性检查。
+  - `deploy/docker-compose.yml`（MySQL 8.4、Valkey 8、Qdrant、MinIO 兼容 `pgsty/minio`、LiteLLM、可选 Nginx）、`deploy/.env.example`、初始化 SQL（已完成并实测全部 `healthy`）。
+  - `frontend/`、`backend/core-java/`、`backend/ai-python/` 工程骨架、Flyway `V1` 迁移、双向 `X-Internal-Token` 鉴权与 `/health` 探活接口（已完成并全链路实测通过）。
+- **阶段验收标准**：Docker 基础依赖一键启动成功；`mvn test` 与 `pytest` 通过；三端工程均可本地启动并通过 `/health` 与 `Taskiq` 队列连通性检查。（已达成）
 
 ### M1 启动前必查清单（Pre-Flight Checklist）
 在正式编写 M1 业务接口前，须先完成以下 4 项基线确认与加固：
-1. **完成 M0 运行实测**：启动 `deploy/docker-compose.yml`，实测 `core-java`（`mvn test` + Flyway `V1` 迁移）与 `ai-python`（`pytest` + 验证离线测试下 `lifespan` 启动 `broker.startup()` 的行为）真实通过。
-2. **落地双向 `X-Internal-Token` 鉴权**：在 `ai-python` 为 `/internal/v1/*` 增加 Token 校验依赖并收紧直接面向前端的 CORS；在 `core-java` `SecurityConfig` 中放行并独立保护 `/internal/v1/callbacks/**`。
-3. **验证 LiteLLM 动态模型路由（`TASK-006` 前置）**：针对真实 `litellm` 容器实测 `SYSTEM / USER` 动态 `api_base` / `api_key` 传递或 `/model/new` 同步策略，确认兼容 OpenAI/DeepSeek/Gemini 等协议。
-4. **统一持久层与探活口径**：M1 起 `core-java` 业务查询统一使用 MyBatis-Plus Mapper（遵守逻辑删除与 `@Version` 乐观锁），并在健康检查中补齐 MinIO 连通性探活。
+1. **[已完成] 完成 M0 运行实测**：已启动 `deploy/docker-compose.yml`，实测 `core-java`（`mvn test` 4/4 + Flyway `V1` 自动建表）、`ai-python`（`pytest` 3/3 + `Taskiq + Valkey` 异步往返）与 `frontend`（`vue-tsc + vite build`）全部通过。
+2. **[已完成] 落地双向 `X-Internal-Token` 鉴权**：已在 `ai-python` 为 `/internal/v1/*` 增加 Token 校验并移除直接浏览器 CORS；已在 `core-java` `SecurityConfig` 独立保护 `/internal/v1/callbacks/**` 并通过 401/200 实测。
+3. **[待 `TASK-006` 执行] 验证 LiteLLM 动态模型路由（`ISSUE-005`）**：针对真实 `litellm` 容器实测 `SYSTEM / USER` 动态 `api_base` / `api_key` 传递或 `/model/new` 同步策略，确认兼容 OpenAI/DeepSeek/Gemini 等协议。
+4. **[已完成探活 / M1 持续遵守] 统一持久层与探活口径**：已在 `core-java` 与 `ai-python` `/health` 补齐 MinIO 连通性探活；M1 起 `core-java` 业务查询统一使用 MyBatis-Plus Mapper（遵守逻辑删除与 `@Version` 乐观锁）。
 
 ### M1：核心知识库与 RAG 问答闭环（P0 MVP）
 - **包含任务**：`TASK-005`、`TASK-006`、`TASK-007`、`TASK-008`、`TASK-009`。

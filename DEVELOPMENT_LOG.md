@@ -13,7 +13,7 @@
 | `TASK-001` | 初始化项目目录结构、核心文档与 Git 仓库 | `REQ-001` | `root` / `docs` | `DONE` | 提交 `d0254ae` |
 | `TASK-002` | 沉淀项目规划总指令至需求、架构与实施计划文档 | `REQ-001`~`006` | `root` / `docs` | `DONE` | 完成 M0–M3 规划与架构收敛 |
 | `TASK-003` | GitHub 开源项目调研与技术复用决策评估 | `REQ-001`~`006` | `docs` | `DONE` | 已产出 `docs/GITHUB_REUSE_RESEARCH.md` 并同步 `ADR-009` |
-| `TASK-004` | 搭建 Docker 基础设施、初始化 SQL 与三端工程骨架 | `REQ-001` | `deploy` / `frontend` / `backend` | `IN_PROGRESS` | 正在审查本地环境并搭建 `deploy/`、`backend/` 与 `frontend/` 工程基线 |
+| `TASK-004` | 搭建 Docker 基础设施、初始化 SQL 与三端工程骨架 | `REQ-001` | `deploy` / `frontend` / `backend` | `DONE` | 完成 M0 基础设施、三端骨架、Flyway V1、`ADR-010` 双向鉴权与全链路实测 |
 
 ### M1：核心知识库与 RAG 问答闭环（P0 MVP）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
@@ -43,6 +43,12 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-004` 搭建 Docker 基础设施、初始化 SQL 与三端工程骨架（M0 验收通过）**
+  - **`deploy/`**：落地 `docker-compose.yml`（MySQL 8.4 默认映射 `13306` 避开宿主机 `3306` 冲突、Valkey 8、Qdrant、`pgsty/minio` + `pgsty/mc` 替代已从 Docker Hub 下架的官方 MinIO 镜像、LiteLLM Proxy MIT 核心、可选 Nginx `--profile gateway`）、`.env.example`、`mysql/init/01-init.sql`、`litellm/config.yaml` 与 `nginx/nginx.conf`，实测全部 5 个基础容器 `healthy` 且自动创建 3 个 S3 Bucket。
+  - **`backend/core-java/`**：初始化 Spring Boot 3.4.4 + JDK 21 + MyBatis-Plus 3.5.10.1 + Flyway + Spring Security + jjwt + minio-java 骨架，落地 `V1__init_core_schema.sql`（11 张核心表 + 默认配置种子）、`/api/health`（含 MySQL/Valkey/MinIO/aiPython/LiteLLM 探活）、`/api/v1/system/meta` 及 `/internal/v1/callbacks/**` 独立 `X-Internal-Token` 过滤链；`mvn test`（4/4 通过）及实机启动 Flyway `V1` 迁移成功。
+  - **`backend/ai-python/`**：初始化 Python 3.12 + `uv` + FastAPI + Taskiq（锁定兼容 `taskiq==0.11.20` + `taskiq-redis==1.0.9`，移除与 Starlette 1.10 不兼容的 `taskiq-fastapi` 钩子）无状态工具服务骨架；移除直接面向浏览器的 CORS，`/internal/v1/*` 强制 `X-Internal-Token` 校验；`pytest`（3/3 通过）且实测 `Taskiq + Valkey` 任务投递与 Worker 消费往返通过。
+  - **`frontend/`**：初始化 Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + Lucide 骨架，落地严格对齐 `docs/UI-Design/` 的日/夜间双主题 Design Tokens（默认跟随系统偏好）、全局工作台壳层与实时 `/api/health` 探活首页；`vue-tsc --noEmit && vite build` 零错误通过。
+  - 同步关闭 `ISSUE-004`（双向内部鉴权与 Python CORS 收紧已实测落地）。
 - **完善执行前项目文档与内部契约规范（M0 → M1 衔接）**
   - 在 `docs/architecture.md` 补充第 4.5 节（双向 `X-Internal-Token` 鉴权、Taskiq 触发与 `/internal/v1/callbacks/**` 幂等回调协议、LiteLLM 动态路由口径），并对齐 Valkey 8 / Single Writer 架构图。
   - 在 `docs/IMPLEMENTATION_PLAN.md` 同步 M0 进展、新增「M1 启动前必查清单」并对齐 `ADR-009` / `ADR-010` 组件名。
@@ -73,5 +79,5 @@
 | `ISSUE-001` | 业务需求与技术栈尚未最终确定 | 中 | `docs` | `CLOSED` | 已在 `TASK-002` 中完成技术栈与需求基线固化，转由 `TASK-003` 核实具体开源组件版本 |
 | `ISSUE-002` | GitHub 开源组件选型及许可证尚未联网核实 | 高 | `docs` | `CLOSED` | 已在 `TASK-003` 中逐项联网核实并产出 `docs/GITHUB_REUSE_RESEARCH.md` 与 `ADR-009`，关键协议风险已规避 |
 | `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `CLOSED` | 已定稿为 CPU 轻量基线 + LiteLLM Vision 兜底 + 可选 GPU Docker Profile（见 `ADR-005`） |
-| `ISSUE-004` | `ai-python` `/internal/v1/*` 与 `core-java` `/internal/v1/callbacks/**` 尚未落地 `X-Internal-Token` 鉴权，且 Python 暂放行前端 CORS | 高 | `core-java` / `ai-python` | `OPEN` | 须在 M1 启动（`TASK-005` / `TASK-008`）前补齐双向内部鉴权并收紧 Python 直接 CORS 放行 |
+| `ISSUE-004` | `ai-python` `/internal/v1/*` 与 `core-java` `/internal/v1/callbacks/**` 尚未落地 `X-Internal-Token` 鉴权，且 Python 暂放行前端 CORS | 高 | `core-java` / `ai-python` | `CLOSED` | 已在 `TASK-004` 中落地双向 `X-Internal-Token` 校验（单测与实机均验证未授权返回 401、合法 Token 返回 200），并移除 `ai-python` 浏览器 CORS 放行 |
 | `ISSUE-005` | LiteLLM Proxy 如何动态托管 MySQL 中 `SYSTEM/USER` 双作用域模型与个人私有 Key 尚未实测确认 | 高 | `core-java` / `deploy` | `OPEN` | 须在 `TASK-006` 编码前通过真实 `litellm` 容器实测验证动态模型路由方案 |
