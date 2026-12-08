@@ -6,24 +6,55 @@
 
 ## 1. 当前任务看板
 
-| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 负责人/备注 |
+### M0：环境审查、开源调研与工程基线
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-001` | 初始化项目目录结构、核心文档与 Git 仓库 | `REQ-001` | `root` / `docs` | `DONE` | 建立标准目录与追踪体系 |
-| `TASK-002` | 明确业务需求与前后端技术栈选型 | - | `docs` | `TODO` | 补充 `requirements.md` 与 `AGENTS.md` |
-| `TASK-003` | 初始化前端工程脚手架 | - | `frontend` | `TODO` | 依赖 `TASK-002` |
-| `TASK-004` | 初始化后端工程脚手架 | - | `backend` | `TODO` | 依赖 `TASK-002` |
+| `TASK-001` | 初始化项目目录结构、核心文档与 Git 仓库 | `REQ-001` | `root` / `docs` | `DONE` | 提交 `d0254ae` |
+| `TASK-002` | 沉淀项目规划总指令至需求、架构与实施计划文档 | `REQ-001`~`006` | `root` / `docs` | `DONE` | 完成 M0–M3 规划与架构收敛 |
+| `TASK-003` | GitHub 开源项目调研与技术复用决策评估 | `REQ-001`~`006` | `docs` | `TODO` | 产出 `docs/GITHUB_REUSE_RESEARCH.md` |
+| `TASK-004` | 搭建 Docker 基础设施、初始化 SQL 与三端工程骨架 | `REQ-001` | `deploy` / `frontend` / `backend` | `TODO` | 依赖 `TASK-003` |
+
+### M1：核心知识库与 RAG 问答闭环（P0 MVP）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-005` | 用户注册登录、JWT 鉴权与个人中心基础功能 | `REQ-002` | `core-java` / `frontend` | `TODO` | 后端权限基线 |
+| `TASK-006` | 统一 AI Provider 管理与 LiteLLM 网关对接 | `REQ-006` | `core-java` / `deploy` / `frontend` | `TODO` | API Key 加密与连接测试 |
+| `TASK-007` | 课程知识库 CRUD 与 MinIO 多格式原件上传 | `REQ-003` | `core-java` / `frontend` | `TODO` | 留存原件与修改审计 |
+| `TASK-008` | Python 异步分级文档解析与阶段 1 快速向量入库 | `REQ-003` | `ai-python` / `core-java` | `TODO` | Redis 队列 + Qdrant + SSE 进度 |
+| `TASK-009` | 知识库基础目录浏览与带页码引用的 SSE 流式 RAG 问答 | `REQ-003` / `REQ-005` | `ai-python` / `core-java` / `frontend` | `TODO` | M1 核心闭环验收点 |
+
+### M2：智能出题、在线答题与 AI 批改闭环（P1）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-010` | 基于知识节点的结构化 AI 出题、一致性校验与预览编辑 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `TODO` | 含评分标准与来源追溯 |
+| `TASK-011` | 在线答题工作台（分题型作答、自动保存、考前防答案泄露） | `REQ-004` | `core-java` / `frontend` | `TODO` | 支持断点恢复与超时自动交卷 |
+| `TASK-012` | 客观题自动判分与主观题 AI 按评分点批改及人工复核 | `REQ-004` | `ai-python` / `core-java` / `frontend` | `TODO` | 支持容错规则与手动调分 |
+| `TASK-013` | 历史试卷快照、错题本与试题一键联动 AI 辅助解析 | `REQ-004` / `REQ-005` | `core-java` / `frontend` | `TODO` | M2 核心闭环验收点 |
+
+### M3：知识深化、文档编辑导出与协同完善（P2）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-014` | 阶段 2 知识深化管道与多级知识目录拖拽整理 | `REQ-003` | `ai-python` / `core-java` / `frontend` | `TODO` | 增量更新与节点重整 |
+| `TASK-015` | Tiptap + MathLive 在线知识文档编辑、版本管理与增量索引 | `REQ-003` | `frontend` / `core-java` / `ai-python` | `TODO` | 统一纳入 RAG 检索 |
+| `TASK-016` | 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD） | `REQ-003` | `ai-python` / `frontend` | `TODO` | 含公式兼容转换方案 |
+| `TASK-017` | 工作组 RBAC 协作授权、学习诊断看板与全链路集成测试 | `REQ-002`~`006` | `all` | `TODO` | M3 最终交付验收 |
 
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
-- **`TASK-001` 初始化项目目录结构与 Git 版本管理**
-  - 创建根目录规范文档：`AGENTS.md`、`PROJECT_CONTEXT.md`、`DEVELOPMENT_LOG.md`。
-  - 创建设计文档目录 `docs/` 及 `requirements.md`、`architecture.md`。
-  - 创建 `frontend/` 与 `backend/` 目录结构并配置 `.gitignore`。
-  - 初始化 Git 仓库并完成基线提交。
+- **`TASK-002` 沉淀项目规划总指令至需求、架构与实施计划文档**
+  - 在 `AGENTS.md` 中对齐 `frontend/`、`backend/core-java/`、`backend/ai-python/`、`deploy/` 目录结构、锁定技术栈方向及工程执行红线。
+  - 在 `PROJECT_CONTEXT.md` 中完善项目背景、学习闭环定位与核心文档索引。
+  - 在 `docs/requirements.md` 中落地 `REQ-002`~`REQ-006` 五大核心模块需求及关键非功能/安全需求。
+  - 在 `docs/architecture.md` 中明确混合架构、三层知识结构、两阶段文档管道及 `ADR-002`~`ADR-005` 架构决策。
+  - 新增 `docs/IMPLEMENTATION_PLAN.md`，细化 GitHub 开源调研规范及 M0–M3 分阶段实施与验收路线。
+- **`TASK-001` 初始化项目目录结构与 Git 版本管理**（Commit: `d0254ae`）
+  - 创建根目录规范文档、`docs/` 模板、`.gitignore` 与空目录占位，并初始化 `main` 分支基线。
 
 ## 3. 遗留问题与待办事项（Issues / Backlog）
 
 | 问题ID | 问题描述 | 严重程度 | 关联模块 | 状态 | 解决方案/跟进说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ISSUE-001` | 业务需求与技术栈尚未最终确定 | 中 | `docs` | `OPEN` | 需在 `TASK-002` 中补齐业务背景与前后端选型 |
+| `ISSUE-001` | 业务需求与技术栈尚未最终确定 | 中 | `docs` | `CLOSED` | 已在 `TASK-002` 中完成技术栈与需求基线固化，转由 `TASK-003` 核实具体开源组件版本 |
+| `ISSUE-002` | GitHub 开源组件选型及许可证尚未联网核实 | 高 | `docs` | `OPEN` | 需在 `TASK-003` 中检索核实并产出 `docs/GITHUB_REUSE_RESEARCH.md`，严禁编造仓库信息 |
+| `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `OPEN` | 在 `TASK-004` / `TASK-008` 中通过分级解析策略（轻量解析 + 按需 OCR/Vision 兜底）解决 |

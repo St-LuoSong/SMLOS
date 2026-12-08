@@ -1,44 +1,51 @@
 # AGENTS.md - 全局项目规则、技术栈与开发规范
 
-本文件为 **SMLOS** 项目的全局开发指南，所有参与开发的人员与 AI 编程助手均须严格遵守。
+本文件为 **SMLOS（智能课程知识管理与 AI 辅助学习平台）** 项目的全局开发指南，所有参与开发的人员与 AI 编程助手均须严格遵守。
 
 ## 1. 目录结构规范
 
 ```text
 SMLOS/
-├── AGENTS.md              # 全局项目规则、技术栈、开发规范（本文件）
-├── PROJECT_CONTEXT.md     # 项目背景、核心需求、架构说明
-├── DEVELOPMENT_LOG.md     # 开发进度、已完成任务、遗留问题
-├── docs/                  # 项目设计文档
-│   ├── requirements.md    # 需求规格说明（REQ-NNN）
-│   └── architecture.md    # 系统架构与技术决策（ADR-NNN）
-├── frontend/              # 前端工程目录
-└── backend/               # 后端工程目录
+├── AGENTS.md                    # 全局项目规则、技术栈、开发规范（本文件）
+├── PROJECT_CONTEXT.md           # 项目背景、核心需求、架构说明
+├── DEVELOPMENT_LOG.md           # 开发进度、已完成任务、遗留问题
+├── docs/                        # 项目设计文档
+│   ├── requirements.md          # 需求规格说明（REQ-NNN）
+│   ├── architecture.md          # 系统架构与技术决策（ADR-NNN）
+│   ├── GITHUB_REUSE_RESEARCH.md # GitHub 开源项目调研与技术复用决策
+│   └── IMPLEMENTATION_PLAN.md   # 分阶段实施计划与里程碑验收标准
+├── frontend/                    # 前端工程（Vue 3 + TypeScript + Vite）
+├── backend/                     # 后端工程目录
+│   ├── core-java/               # Java 主业务后端（Spring Boot 3.x + JDK 21）
+│   └── ai-python/               # Python 智能处理服务（FastAPI + 文档解析/RAG/AI推理）
+└── deploy/                      # Docker Compose、数据库初始化脚本、.env.example
 ```
 
 ## 2. 技术栈约定
 
 > [!NOTE]
-> 当前处于项目初始化阶段，以下技术栈将在完成需求评审后由团队确认并锁定。
+> 核心技术栈方向已锁定，具体开源组件与版本选型将在 `docs/GITHUB_REUSE_RESEARCH.md` 调研核实后最终固化。
 
-- **前端（`frontend/`）**：待选型（如 React / Vue / TypeScript 等）
-- **后端（`backend/`）**：待选型（如 Node.js / Python / Go / Java 等）
-- **数据库与中间件**：待选型
-- **版本控制**：Git
+- **前端（`frontend/`）**：Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + Axios + ECharts + Tiptap + MathLive + KaTeX + Markdown-it
+- **Java 主业务后端（`backend/core-java/`）**：JDK 21 + Spring Boot 3.x + Spring Security + MyBatis-Plus + MySQL 8.x
+- **Python 智能处理服务（`backend/ai-python/`）**：Python 3.12 + FastAPI + Redis 异步任务队列（Celery / ARQ）+ 分级文档解析（PyMuPDF / python-docx / Docling / MinerU / PaddleOCR 按需分级）+ LlamaIndex
+- **统一 AI 网关**：LiteLLM Proxy（唯一模型网关，Java 与 Python 统一调用，不额外叠加 Spring AI）
+- **存储与基础设施（`deploy/`）**：MySQL 8.x、Qdrant（向量检索）、Redis（缓存 + 任务队列 Broker）、MinIO（原件与导出文件对象存储）、Docker Compose、Nginx
 
 ## 3. 开发与文档同步规范
 
-1. **需求先行**：新增或变更核心功能前，必须先在 `docs/requirements.md` 中登记或更新对应需求编号（`REQ-NNN`）。
-2. **架构留痕**：涉及模块划分、技术选型、接口契约或重大变更时，必须在 `docs/architecture.md` 中记录架构决策（`ADR-NNN`）。
-3. **进度必记**：每次开发任务开始、完成或遇到阻塞时，必须同步更新 `DEVELOPMENT_LOG.md` 中的任务状态、变更记录及遗留问题。
-4. **上下对齐**：当项目整体目标或模块边界发生变化时，及时更新 `PROJECT_CONTEXT.md`。
+1. **调研先行**：进入大规模业务编码前，必须先完成 `docs/GITHUB_REUSE_RESEARCH.md` 开源调研与复用决策，严禁重复造轮子或盲目引入不兼容的大型第三方系统。
+2. **需求先行**：新增或变更核心功能前，必须先在 `docs/requirements.md` 中登记或更新对应需求编号（`REQ-NNN`）。
+3. **架构留痕**：涉及模块划分、技术选型、接口契约或重大变更时，必须在 `docs/architecture.md` 中记录架构决策（`ADR-NNN`）。
+4. **进度必记**：每次开发任务开始、完成或遇到阻塞时，必须同步更新 `DEVELOPMENT_LOG.md` 中的任务状态、变更记录及遗留问题。
+5. **上下对齐**：当项目整体目标或模块边界发生变化时，及时更新 `PROJECT_CONTEXT.md`。
 
 ## 4. 可追踪性规范
 
 为保证“进度有记录、查询可跟踪”，全项目统一使用以下编号体系：
 
 - **需求编号**：`REQ-001`、`REQ-002` ...（定义于 `docs/requirements.md`）
-- **任务编号**：`TASK-001`、`TASK-002` ...（跟踪于 `DEVELOPMENT_LOG.md`）
+- **任务编号**：`TASK-001`、`TASK-002` ...（定义于 `docs/IMPLEMENTATION_PLAN.md` 并跟踪于 `DEVELOPMENT_LOG.md`）
 - **问题编号**：`ISSUE-001`、`ISSUE-002` ...（跟踪于 `DEVELOPMENT_LOG.md`）
 - **架构决策**：`ADR-001`、`ADR-002` ...（记录于 `docs/architecture.md`）
 
@@ -46,7 +53,7 @@ SMLOS/
 
 ### 5.1 分支策略
 - `main`：主干分支，保持随时可发布/可运行状态。
-- `feat/<task-id>-<short-desc>`：新功能开发分支（如 `feat/task-002-init-backend`）。
+- `feat/<task-id>-<short-desc>`：新功能开发分支（如 `feat/task-004-init-scaffold`）。
 - `fix/<issue-id>-<short-desc>`：缺陷修复分支（如 `fix/issue-001-auth-error`）。
 - `docs/<short-desc>`：纯文档更新分支。
 
@@ -58,5 +65,13 @@ SMLOS/
 ```
 
 - `type`：`feat`（新功能）、`fix`（修复）、`docs`（文档）、`style`（格式）、`refactor`（重构）、`test`（测试）、`chore`（构建/配置）
-- `scope`：`root`、`docs`、`frontend`、`backend` 等
-- 示例：`feat(backend): 初始化服务端基础框架 [TASK-002]`
+- `scope`：`root`、`docs`、`frontend`、`core-java`、`ai-python`、`deploy` 等
+- 示例：`feat(core-java): 实现用户登录与 JWT 鉴权 [TASK-005]`
+
+## 6. 工程执行与质量红线
+
+1. **禁止假实现与静态占位伪装**：核心链路必须真实落库、真实走队列与模型网关；未实现功能必须明确标出，不得用假接口伪装成功。
+2. **禁止编造开源信息**：调研时须基于真实仓库、文档与许可证核实；无法联网核实的内容必须标注 `[待核实]`。
+3. **Java 与 Python 边界清晰**：用户、RBAC 权限、知识库元数据、目录树、试题与历史快照、答题记录、会话元数据由 Java 主后端负责；文档分级解析、OCR、分块向量化、RAG 召回、AI 出题与主观题评分推理由 Python 服务负责，不重复实现同一业务。
+4. **严格后端鉴权与防泄露**：文件下载、导出下载、向量检索过滤、历史会话、考前试卷读取全部在后端校验权限；**未交卷前绝不下发答案、解析与评分细则**。
+5. **实事求是汇报**：每次交付需明确列出变更文件、实际执行的构建/检查/运行命令与真实输出，未验证内容不得宣称已通过。

@@ -1,30 +1,63 @@
 # 系统架构说明（Architecture）
 
-本文档描述 **SMLOS** 项目的整体系统架构、目录职责划分及关键架构决策（ADR）。
+本文档描述 **SMLOS** 项目的整体系统架构、目录职责、核心数据流与架构决策记录（ADR）。
 
 ## 1. 架构设计原则
 
-1. **职责清晰**：前端（`frontend/`）、后端（`backend/`）与项目文档（`docs/`）目录物理隔离。
-2. **文档驱动**：重要架构选型与接口契约先记录后实现，保证团队认知一致。
-3. **版本可控**：通过 Git 分支与提交规范确保每次架构演进均可追溯。
+1. **模块化单体协同，拒绝过度微服务**：采用“Java 主业务后端 + Python 智能处理服务 + 统一 AI 网关”的务实架构，各司其职、不重复实现业务。
+2. **调研先行，组件精简**：优先复用 `docs/GITHUB_REUSE_RESEARCH.md` 核实过的成熟开源组件，避免功能重叠与运维冗余。
+3. **两阶段与分级处理**：兼顾本地开发硬件限制与用户体验，文档先快速索引可用、再异步深化抽取。
+4. **全链路安全与可追溯**：后端统一鉴权、考前答案严格隔离、AI 产出全面关联原文来源。
 
 ## 2. 逻辑架构图
 
 ```mermaid
-flowchart LR
-    User["用户 / 客户端"] --> Frontend["frontend/ (前端应用)"]
-    Frontend <-->|"HTTP / REST / WebSocket (待定)"| Backend["backend/ (后端服务)"]
-    Backend <--> DB["数据存储层 (待选型)"]
+flowchart TB
+    User["用户浏览器 (Vue 3 + TS + Element Plus)"] --> Nginx["Nginx 反向代理 / 静态资源"]
+    Nginx --> JavaCore["Java 主业务后端 (Spring Boot 3.x / JDK 21)"]
+    JavaCore <--> MySQL["MySQL 8.x (业务关系数据 / 历史快照)"]
+    JavaCore <--> Redis["Redis (缓存 / 会话 / 异步队列 Broker)"]
+    JavaCore <--> MinIO["MinIO (原始文件 / 导出产物)"]
+    JavaCore <-->|"内部 REST / SSE 转发"| PyAI["Python 智能处理服务 (FastAPI)"]
+    PyAI <--> Redis
+    PyAI <--> MinIO
+    PyAI <--> Qdrant["Qdrant (向量与元数据检索)"]
+    JavaCore --> LiteLLM["LiteLLM Proxy (统一 AI 模型网关)"]
+    PyAI --> LiteLLM
+    LiteLLM --> Providers["外部 / 本地 LLM Providers (Chat / Embedding / Reranker / Vision)"]
 ```
 
 ## 3. 目录职责说明
 
-- `frontend/`：前端源码、静态资源、组件与页面路由。
-- `backend/`：后端服务入口、业务逻辑层、数据访问层与 API 文档。
-- `docs/`：需求文档、架构设计、接口规范及运维说明。
+- `frontend/`：Vue 3 + TypeScript + Vite 前端工程；包含知识库工作台、Tiptap/MathLive 编辑器、在线答题工作台、SSE 流式 AI 助手、Provider 配置中心与学习看板。
+- `backend/core-java/`：Java 主业务服务；负责用户认证与 RBAC 鉴权、知识库与目录树元数据、MinIO 文件授权代理、试题/考试/错题/历史快照事务、会话记录与调用审计。
+- `backend/ai-python/`：Python 智能处理服务；负责分级文档解析（Office / 数字 PDF / 按需 OCR）、两阶段索引与增量更新、Qdrant RAG 召回、结构化 AI 出题、主观题按评分点批改与文档整合导出。
+- `deploy/`：Docker Compose 编排文件、MySQL 初始化脚本、LiteLLM 配置文件、Nginx 配置及 `.env.example`。
+- `docs/`：需求规格、系统架构、GitHub 开源调研报告与分阶段实施计划。
 
-## 4. 架构决策记录（ADR）
+## 4. 关键技术机制
+
+### 4.1 分级文档解析与两阶段异步管道
+1. **上传与状态流转**：文件上传至 MinIO 后，Java 落库并返回 `task_id`，通过 Redis 队列交由 Python Worker 异步处理，前端通过 SSE 跟踪状态：`QUEUED → PARSING → INDEXING → COMPLETED / FAILED`。
+2. **阶段 1（快速可用管道）**：按文件类型分级解析（Office/Markdown 走轻量确定性解析；数字 PDF 优先 PyMuPDF/Docling；扫描件/复杂公式按需调用 MinerU/PaddleOCR 或 Vision 模型兜底），保留页码与章节元信息后分块写入 Qdrant，使知识库尽快具备 RAG 问答能力。
+3. **阶段 2（异步/按需深化管道）**：按章节异步提炼知识点摘要、关键概念与知识目录树，支持断点续传与单节点重整，避免大文档单次全量调用 LLM 导致超时与高额 Token 消耗。
+
+### 4.2 三层知识数据结构与增量一致性
+- **原始资料层**：MinIO 原始文件 + 解析后的结构化中间 JSON/Markdown。
+- **结构化知识层**：MySQL 中的多级目录节点、知识点摘要、关键词与原始位置锚点（文件名、页码、Sheet、幻灯片编号）。
+- **检索索引层**：Qdrant 向量分块（携带 `kb_id`、`doc_id`、`node_id`、`page_no` 等过滤元数据）。
+- 文件更新或删除时，基于文档与分块指纹清理旧向量并执行局部增量重算。
+
+### 4.3 考前防泄露与快照机制
+- 未交卷前，后端下发给前端的试卷 DTO 必须剔除 `standard_answer`、`analysis` 与 `scoring_rubric`。
+- 交卷后持久化题目快照、作答快照与批改依据，保证后续知识库更新不影响历史试卷与错题复盘。
+
+## 5. 架构决策记录（ADR）
 
 | 决策ID | 日期 | 决策主题 | 决策内容 | 原因与影响 | 状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ADR-001` | 2026-12-08 | 仓库组织与进度追踪方式 | 采用 Monorepo 前后端分目录结构，配合根目录三份核心文档与 `docs/` 实现全链路追踪 | 便于统一版本管理、快速检索上下文与 AI/人工协同开发 | 已采纳 |
+| `ADR-001` | 2026-12-08 | 仓库组织与进度追踪方式 | 采用 Monorepo 分目录结构，配合根目录三文档与 `docs/` 编号体系管理全生命周期 | 便于统一版本管理与 AI/人工协同检索 | 已采纳 |
+| `ADR-002` | 2026-12-08 | 混合后端架构边界 | Java 主后端承担事务、权限与业务编排；Python 服务承担文档解析、RAG 与 AI 推理 | 发挥 Spring 生态工程优势与 Python AI/文档生态优势，避免重复实现 | 已采纳 |
+| `ADR-003` | 2026-12-08 | 统一 AI 网关选型 | 采用独立 LiteLLM Proxy 作为唯一模型网关，Java/Python 通过标准接口调用，不再叠加 Spring AI | 避免多层抽象导致的 SSE 透传、Thinking 参数与日志统计兼容冲突 | 已采纳 |
+| `ADR-004` | 2026-12-08 | 缓存与异步队列选型 | 默认采用 Redis 同时承担缓存与 Python 异步任务队列 Broker，暂不引入 RabbitMQ | 降低本地开发与 Docker 部署运维复杂度，后续高吞吐需要时再平滑切换 | 已采纳 |
+| `ADR-005` | 2026-12-08 | 分级解析与两阶段索引 | 文档解析按轻量/重型分级触发，向量入库（阶段1）与知识图谱深化（阶段2）解耦 | 防止无 GPU 环境 OOM，避免大文件一次性全量抽取导致超时与爆 Token | 已采纳 |
