@@ -43,6 +43,10 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **认证页 UI 视觉升级（`TASK-005` 前端优化）**
+  - 按视觉方案重构登录与注册页为 50/50 响应式双栏布局（新增 `AuthLayout.vue`、`AuthShowcasePanel.vue`、`InteractiveDotGrid.vue`），左侧落地星河蓝紫矢量知识图谱、悬浮数据曲线卡片与中央 AI 助手毛玻璃视觉卡片。
+  - 右侧背景替换为高清 DPR Canvas 科技感点阵网格，实现鼠标滑过时点阵圆点动态平滑增大、蓝紫渐变提亮及双层呼吸环形光效（完美适配日/夜间双主题），并在卡片下方补齐「帮助中心 · 隐私政策 · 使用条款」辅助信息栏与真实说明弹窗。
+  - 严格遵守功能边界，仅保留真实可用的密码登录、记住账号与注册入口（跳过边界外未实现的验证码、忘记密码与第三方 OAuth 占位）；`vue-tsc --noEmit && vite build` 零错误通过。
 - **`TASK-006` 统一 AI Provider 管理与 LiteLLM 网关对接（`REQ-006`，关闭 `ISSUE-005`）**
   - **LiteLLM 无状态动态路由实测与架构决策（`ADR-011`）**：针对真实 `smlos-litellm` 容器验证了无 Postgres DB 模式下 `/model/new` 不可用；改在 `deploy/litellm/config.yaml` 配置多协议通配符路由（`openai/*`、`deepseek/*`、`anthropic/*`、`gemini/*`、`ollama/*`、`ollama_chat/*`、`cohere/*`、`jina_ai/*`）并开启受内网 `master_key` 保护的 `general_settings.allow_client_side_credentials: true`，保持 MySQL Single Writer 与部署精简，关闭 `ISSUE-005` 并更新 `docs/architecture.md` 与 `docs/IMPLEMENTATION_PLAN.md`。
   - **`backend/core-java/`**：
