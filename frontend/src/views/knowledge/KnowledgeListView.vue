@@ -198,6 +198,12 @@ function formatTime(raw: string | null): string {
   return raw.replace('T', ' ').slice(0, 16)
 }
 
+function formatCompactTime(raw: string | null): string {
+  if (!raw) return '—'
+  const normalized = raw.replace('T', ' ')
+  return normalized.length >= 16 ? normalized.slice(5, 16) : normalized
+}
+
 async function loadList() {
   loading.value = true
   try {
@@ -599,13 +605,13 @@ onBeforeUnmount(() => {
 
         <div class="kb-card-footer">
           <div class="kb-metrics">
-            <span><FileText :size="13" /> {{ kb.fileCount }} 份文档</span>
-            <span><BookOpen :size="13" /> {{ kb.nodeCount }} 个节点</span>
-            <span>{{ formatSize(kb.totalSizeBytes) }}</span>
+            <span :title="`${kb.fileCount} 份文档`"><FileText :size="12" /> {{ kb.fileCount }} 文档</span>
+            <span :title="`${kb.nodeCount} 个知识节点`"><BookOpen :size="12" /> {{ kb.nodeCount }} 节点</span>
+            <span class="kb-size-meta">{{ formatSize(kb.totalSizeBytes) }}</span>
           </div>
-          <div class="kb-audit">
+          <div class="kb-audit" :title="`最近修改：${formatTime(kb.lastModifiedAt)}`">
             <Clock :size="12" />
-            <span>{{ formatTime(kb.lastModifiedAt) }}</span>
+            <span>{{ formatCompactTime(kb.lastModifiedAt) }}</span>
           </div>
         </div>
       </article>
@@ -1261,14 +1267,17 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--color-text-muted);
+  white-space: nowrap;
 }
 
 .kb-metrics {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .kb-metrics span,
@@ -1276,6 +1285,22 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kb-metrics span svg,
+.kb-audit svg {
+  flex-shrink: 0;
+}
+
+.kb-size-meta {
+  font-family: var(--font-mono);
+}
+
+.kb-audit {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 
 /* 列表视图 */
