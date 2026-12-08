@@ -48,13 +48,13 @@ SMLOS/
 ## 2. 技术栈约定
 
 > [!NOTE]
-> 核心技术栈方向已锁定，具体开源组件与版本选型将在 `docs/GITHUB_REUSE_RESEARCH.md` 调研核实后最终固化。
+> 核心技术栈与关键开源组件已结合 `docs/GITHUB_REUSE_RESEARCH.md`（`TASK-003`）完成联网协议核实与最终固化，精确补丁版本号将在 `TASK-004` 锁文件中落地。
 
-- **前端（`frontend/`）**：Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + Axios + ECharts + Tiptap + MathLive + KaTeX + Markdown-it
-- **Java 主业务后端（`backend/core-java/`）**：JDK 21 + Spring Boot 3.x + Spring Security + MyBatis-Plus + MySQL 8.x
-- **Python 智能处理服务（`backend/ai-python/`）**：Python 3.12 + FastAPI + Redis 异步任务队列（Celery / ARQ）+ 分级文档解析（PyMuPDF / python-docx / Docling / MinerU / PaddleOCR 按需分级）+ LlamaIndex
-- **统一 AI 网关**：LiteLLM Proxy（唯一模型网关，Java 与 Python 统一调用，不额外叠加 Spring AI）
-- **存储与基础设施（`deploy/`）**：MySQL 8.x、Qdrant（向量检索）、Redis（缓存 + 任务队列 Broker）、MinIO（原件与导出文件对象存储）、Docker Compose、Nginx
+- **前端（`frontend/`）**：Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + Axios + ECharts（`vue-echarts`）+ Tiptap + MathLive + KaTeX + Markdown-it + Shiki
+- **Java 主业务后端（`backend/core-java/`）**：JDK 21 + Spring Boot 3.x + Spring Security + MyBatis-Plus + Flyway + jjwt + minio-java + MySQL 8.x
+- **Python 智能处理服务（`backend/ai-python/`）**：Python 3.12 + FastAPI + Redis/Valkey 异步任务队列（`Taskiq`：`taskiq-redis` + `taskiq-fastapi`）+ 分级文档解析（`pypdfium2` / `pdfplumber` / `python-docx` / `python-pptx` / `openpyxl` / `Docling`；可选 GPU Profile 按需启用 `MinerU` / `PaddleOCR`）+ `LlamaIndex`（精简核心）+ `FastEmbed` + `SymPy`（M2）+ `Pandoc`/`Typst` CLI（M3 导出）
+- **统一 AI 网关**：LiteLLM Proxy（MIT 核心，唯一模型网关，Java 与 Python 统一调用，不额外叠加 Spring AI）
+- **存储与基础设施（`deploy/`）**：MySQL 8.x、Qdrant（Dense + Sparse 混合向量检索）、Valkey 8 / Redis 7.2（缓存 + 任务队列 Broker）、MinIO（S3 兼容原件与导出文件对象存储）、Docker Compose、Nginx
 
 ## 3. 开发与文档同步规范
 

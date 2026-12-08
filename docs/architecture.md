@@ -39,7 +39,7 @@ flowchart TB
 
 ### 4.1 分级文档解析与两阶段异步管道
 1. **上传与状态流转**：文件上传至 MinIO 后，Java 落库并返回 `task_id`，通过 Redis 队列交由 Python Worker 异步处理，前端通过 SSE 跟踪状态：`QUEUED → PARSING → INDEXING → COMPLETED / FAILED`。
-2. **阶段 1（快速可用管道）**：按文件类型分级解析（Office/Markdown 走轻量确定性解析；数字 PDF 优先 PyMuPDF/Docling；扫描件/复杂公式按需调用 MinerU/PaddleOCR 或 Vision 模型兜底），保留页码与章节元信息后分块写入 Qdrant，使知识库尽快具备 RAG 问答能力。
+2. **阶段 1（快速可用管道）**：按文件类型分级解析（Office/Markdown 走轻量确定性解析；数字 PDF 优先 `pypdfium2`/`pdfplumber` 并按需启用 `Docling`；扫描件/复杂公式默认走 LiteLLM Vision 兜底并可选开启 GPU Profile 的 MinerU/PaddleOCR），保留页码与章节元信息后分块写入 Qdrant（Dense + FastEmbed BM25 混合索引），使知识库尽快具备 RAG 问答能力。
 3. **阶段 2（异步/按需深化管道）**：按章节异步提炼知识点摘要、关键概念与知识目录树，支持断点续传与单节点重整，避免大文档单次全量调用 LLM 导致超时与高额 Token 消耗。
 
 ### 4.2 三层知识数据结构与增量一致性
@@ -64,3 +64,4 @@ flowchart TB
 | `ADR-006` | 2026-12-08 | 混合作用域 AI Provider 与软限额 | Provider 按 `SYSTEM`（管理员共享，带用户/角色 Token 软限额）与 `USER`（个人私有 Key）双作用域隔离存储，统一经 LiteLLM Proxy 路由 | 兼顾零配置开箱体验、平台成本可控与高级用户自带 Key 自由度 | 已采纳 |
 | `ADR-007` | 2026-12-08 | 文档协作采用乐观锁而非 CRDT | 工作组多人编辑采用“编辑态提示 + 文档版本号乐观锁”，冲突时引导合并或另存新版本 | 避免引入 Yjs/WebSocket 分布式状态同步带来的高研发与运维复杂度，同时防止静默覆盖 | 已采纳 |
 | `ADR-008` | 2026-12-08 | 题库沉淀与考试快照解耦 | 审核通过的题目沉淀入知识库级可复用题库；每次考试独立保存不可变题目与作答快照，并预留工作组统考发布模型 | 同时满足混合组卷复用效率、历史成绩不可篡改及 M3 工作组统考平滑扩展 | 已采纳 |
+| `ADR-009` | 2026-12-08 | 开源组件协议合规与选型固化（`TASK-003`） | ① 用 `pypdfium2 + pdfplumber + Docling`（Apache-2.0/MIT/BSD）替代 AGPL-3.0 的 `PyMuPDF`；② 用 `Taskiq`（MIT）替代纯维护模式的 `ARQ`；③ 导出链路锁定 `Pandoc` CLI（LaTeX→Word OMML）+ `Typst`（Apache-2.0 PDF）+ `python-pptx`；④ Qdrant 搭配 `FastEmbed` 实现本地 BM25 混合检索；⑤ 容器队列推荐 BSD-3 的 `Valkey 8`（完全兼容 Redis 协议） | 彻底规避 B/S Web SaaS 场景下的 AGPL/多租户商业协议风险，保持全栈轻量、现代且适合 CPU 开发机基线 | 已采纳 |

@@ -49,5 +49,5 @@
 | 开发日志 | [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md) | 任务看板、变更记录、遗留问题追踪 |
 | 需求规格 | [docs/requirements.md](docs/requirements.md) | 核心模块需求（`REQ-NNN`）与非功能约束 |
 | 架构设计 | [docs/architecture.md](docs/architecture.md) | 模块边界、数据流与架构决策（`ADR-NNN`） |
-| 开源调研 | [docs/GITHUB_REUSE_RESEARCH.md](docs/GITHUB_REUSE_RESEARCH.md) | GitHub 开源组件评估与技术复用决策（待产出） |
+| 开源调研 | [docs/GITHUB_REUSE_RESEARCH.md](docs/GITHUB_REUSE_RESEARCH.md) | GitHub 开源组件评估与技术复用决策（已完成核实与选型固化） |
 | 实施计划 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | M0–M3 里程碑拆解、任务依赖与验收标准 |

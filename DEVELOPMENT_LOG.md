@@ -12,7 +12,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-001` | 初始化项目目录结构、核心文档与 Git 仓库 | `REQ-001` | `root` / `docs` | `DONE` | 提交 `d0254ae` |
 | `TASK-002` | 沉淀项目规划总指令至需求、架构与实施计划文档 | `REQ-001`~`006` | `root` / `docs` | `DONE` | 完成 M0–M3 规划与架构收敛 |
-| `TASK-003` | GitHub 开源项目调研与技术复用决策评估 | `REQ-001`~`006` | `docs` | `TODO` | 产出 `docs/GITHUB_REUSE_RESEARCH.md` |
+| `TASK-003` | GitHub 开源项目调研与技术复用决策评估 | `REQ-001`~`006` | `docs` | `DONE` | 已产出 `docs/GITHUB_REUSE_RESEARCH.md` 并同步 `ADR-009` |
 | `TASK-004` | 搭建 Docker 基础设施、初始化 SQL 与三端工程骨架 | `REQ-001` | `deploy` / `frontend` / `backend` | `TODO` | 依赖 `TASK-003` |
 
 ### M1：核心知识库与 RAG 问答闭环（P0 MVP）
@@ -43,6 +43,9 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-08
+- **`TASK-003` GitHub 开源项目调研与技术复用决策评估**
+  - 联网核实前端工作台/编辑器、Java 后端、分级文档解析与 OCR、多格式导出、RAG 引擎与异步队列、AI 网关、在线测验及基础设施共 7 个技术域的开源仓库、协议与活跃度，产出 `docs/GITHUB_REUSE_RESEARCH.md`。
+  - 在 `docs/architecture.md` 新增 `ADR-009`，同步更新 `AGENTS.md` 与 `PROJECT_CONTEXT.md`：替换 AGPL-3.0 的 `PyMuPDF`（改用 `pypdfium2 + pdfplumber + Docling`），以 `Taskiq` 替代维护模式的 `ARQ`，固化 `Pandoc + Typst + python-pptx` 导出方案、`Qdrant + FastEmbed` 混合检索与 `Valkey` 合规建议，并关闭 `ISSUE-002`。
 - **需求规格深度打磨与边界定稿（`/grill-me`）**
   - 完成 11 项核心业务与工程边界决策并更新至 `docs/requirements.md`（`REQ-002`~`REQ-006` 状态更新为“已定稿”）。
   - 在 `docs/architecture.md` 更新 `ADR-005` 并新增 `ADR-006`~`ADR-008`（双作用域 Provider、乐观锁文档协作、题库沉淀与快照解耦）。
@@ -62,5 +65,5 @@
 | 问题ID | 问题描述 | 严重程度 | 关联模块 | 状态 | 解决方案/跟进说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `ISSUE-001` | 业务需求与技术栈尚未最终确定 | 中 | `docs` | `CLOSED` | 已在 `TASK-002` 中完成技术栈与需求基线固化，转由 `TASK-003` 核实具体开源组件版本 |
-| `ISSUE-002` | GitHub 开源组件选型及许可证尚未联网核实 | 高 | `docs` | `OPEN` | 需在 `TASK-003` 中检索核实并产出 `docs/GITHUB_REUSE_RESEARCH.md`，严禁编造仓库信息 |
+| `ISSUE-002` | GitHub 开源组件选型及许可证尚未联网核实 | 高 | `docs` | `CLOSED` | 已在 `TASK-003` 中逐项联网核实并产出 `docs/GITHUB_REUSE_RESEARCH.md` 与 `ADR-009`，关键协议风险已规避 |
 | `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `CLOSED` | 已定稿为 CPU 轻量基线 + LiteLLM Vision 兜底 + 可选 GPU Docker Profile（见 `ADR-005`） |
