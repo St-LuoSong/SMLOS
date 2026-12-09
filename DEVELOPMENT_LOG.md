@@ -43,6 +43,8 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **`AGENTS.md` 补充问题定义校准与目标重述原则**
+  - 在第 0 节首位新增第 1 条铁律「先校准问题定义，再动手执行（不盲从初始描述）」，要求各 AI Harness 先挖掘底层需求、甄别症状/原因与手段/目标、指出更值得解决的问题并用自己的话重述目标与核心问题。
 - **「AI 学习助手」5 项交互体验与双主题视觉升级（`TASK-017` 前置优化）**
   - **修复左侧历史会话悬停时间戳换行 Bug（`ai-assistant.css`）**：为 `.session-rel-time` 强制 `white-space: nowrap; flex-shrink: 0;`，并将操作图标组 `.session-actions` 改为绝对定位悬浮于第一行标题右侧（`right: 8px; top: 8px`）配左侧柔和渐变遮罩，悬停不再挤压下方时间戳与知识库标签。
   - **拓宽中间会话主体容器与三段视觉对齐（`AssistantView.vue`、`ai-assistant.css`）**：将顶部上下文工具栏内层、消息流 `.messages-stack` 与底部悬浮输入框 `.composer-card` 统一放宽对齐至 `width: 92%; max-width: 1140px`，同步拓宽 AI 回复气泡展示宽度。
