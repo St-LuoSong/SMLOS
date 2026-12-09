@@ -1,8 +1,34 @@
+import katex from 'katex'
+
 /**
  * 轻量、XSS 安全的 Markdown 渲染器（专为流式 RAG 问答、知识文档连贯阅读与预览设计）。
  * 支持标题、段落、粗体/斜体/高亮(==text==)、行内代码、围栏代码块、引用块、列表、表格、
- * 分隔线、行内/多行块级 LaTeX 公式以及可点击 [1] 来源引用角标。
+ * 图片、分隔线、KaTeX 行内/多行块级 LaTeX 公式以及可点击 [1] 来源引用角标。
  */
+function renderKatexSafe(rawLatex: string, displayMode: boolean): string {
+  const trimmed = rawLatex.trim()
+  if (!trimmed) return ''
+  try {
+    return katex.renderToString(trimmed, {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+    })
+  } catch {
+    return prettifyLatexSymbols(escapeHtml(trimmed))
+  }
+}
+
+function unescapeHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+}
+
 function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, '&amp;')
@@ -63,14 +89,35 @@ function renderInline(escaped: string, enableCitations: boolean): string {
   })
   out = out.replace(/\$\$([^$\n]+)\$\$/g, (_m, expr: string) => {
     const idx = codeSlots.length
-    codeSlots.push(`<span class="md-math-block">${prettifyLatexSymbols(expr.trim())}</span>`)
+    const rendered = renderKatexSafe(unescapeHtmlEntities(expr), true)
+    codeSlots.push(`<span class="md-math-block">${rendered}</span>`)
     return `\u0000CODE${idx}\u0000`
   })
   out = out.replace(/(?<!\$)\$([^$\n]+)\$(?!\$)/g, (_m, expr: string) => {
     const idx = codeSlots.length
-    codeSlots.push(`<span class="md-math-inline">${prettifyLatexSymbols(expr.trim())}</span>`)
+    const rendered = renderKatexSafe(unescapeHtmlEntities(expr), false)
+    codeSlots.push(`<span class="md-math-inline">${rendered}</span>`)
     return `\u0000CODE${idx}\u0000`
   })
+
+  // 图片 ![alt](url)（仅放行受信任协议与站内鉴权资源路径）
+  out = out.replace(
+    /!\[([^\]]*)\]\(((?:https?:\/\/|\/api\/v1\/|blob:|data:image\/)[^\s)]+)\)/g,
+    (_m, alt: string, url: string) => {
+      const idx = codeSlots.length
+      const safeAlt = alt || '知识文档图片'
+      if (url.startsWith('/api/v1/')) {
+        codeSlots.push(
+          `<figure class="md-img-figure"><img class="md-img-asset" data-auth-src="${url}" alt="${safeAlt}" />${alt ? `<figcaption>${safeAlt}</figcaption>` : ''}</figure>`,
+        )
+      } else {
+        codeSlots.push(
+          `<figure class="md-img-figure"><img class="md-img-asset" src="${url}" alt="${safeAlt}" />${alt ? `<figcaption>${safeAlt}</figcaption>` : ''}</figure>`,
+        )
+      }
+      return `\u0000CODE${idx}\u0000`
+    },
+  )
 
   // 链接 [text](https://...)
   out = out.replace(
@@ -138,9 +185,9 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
     /\$\$\s*\n([\s\S]*?)\n\s*\$\$/g,
     (_match, expr: string) => {
       const idx = mathBlocks.length
-      const safeExpr = prettifyLatexSymbols(escapeHtml(expr.trim()))
+      const rendered = renderKatexSafe(expr, true)
       mathBlocks.push(
-        `<div class="md-math-card"><span class="md-math-badge">Formula</span><div class="md-math-formula">${safeExpr}</div></div>`,
+        `<div class="md-math-card"><span class="md-math-badge">Formula</span><div class="md-math-formula">${rendered}</div></div>`,
       )
       return `\n\u0000MATH${idx}\u0000\n`
     },

@@ -6,11 +6,17 @@ public class BusinessException extends RuntimeException {
 
     private final HttpStatus status;
     private final int code;
+    private final Object data;
 
     public BusinessException(HttpStatus status, int code, String message) {
+        this(status, code, message, null);
+    }
+
+    public BusinessException(HttpStatus status, int code, String message, Object data) {
         super(message);
         this.status = status;
         this.code = code;
+        this.data = data;
     }
 
     public HttpStatus getStatus() {
@@ -19,6 +25,10 @@ public class BusinessException extends RuntimeException {
 
     public int getCode() {
         return code;
+    }
+
+    public Object getData() {
+        return data;
     }
 
     public static BusinessException badRequest(int code, String message) {
@@ -39,6 +49,10 @@ public class BusinessException extends RuntimeException {
 
     public static BusinessException conflict(int code, String message) {
         return new BusinessException(HttpStatus.CONFLICT, code, message);
+    }
+
+    public static BusinessException conflictWithData(int code, String message, Object data) {
+        return new BusinessException(HttpStatus.CONFLICT, code, message, data);
     }
 
     public static BusinessException tooManyRequests(int code, String message) {

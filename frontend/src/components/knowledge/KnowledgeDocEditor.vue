@@ -31,6 +31,8 @@ import {
 import ImageEditorModal, {
   type ImageEditResult,
 } from '@/components/knowledge/ImageEditorModal.vue'
+import MathLiveModal from '@/components/knowledge/MathLiveModal.vue'
+import katex from 'katex'
 import { createChatSession, streamChatMessage } from '@/services/chat'
 import { extractApiError } from '@/services/http'
 import {
@@ -145,6 +147,7 @@ const editingImgSrc = ref('')
 const editingImgWidthPct = ref(85)
 const editingImgCaption = ref('')
 const isDragOverImage = ref(false)
+const mathModalVisible = ref(false)
 
 // 划词悬浮菜单状态
 const selectionMenuVisible = ref(false)
@@ -395,9 +398,30 @@ function insertHtmlSnippet(html: string) {
 }
 
 function insertFormulaBlock() {
-  insertHtmlSnippet(
-    `<div class="md-math-card" contenteditable="true"><span class="md-math-badge" contenteditable="false">Formula</span><div class="md-math-formula">Agent = LLM + Planning + Memory + Tool Use</div></div><p><br></p>`,
-  )
+  saveCurrentSelection()
+  mathModalVisible.value = true
+}
+
+function handleMathLiveConfirm(payload: { latex: string; mode: 'block' | 'inline' }) {
+  mathModalVisible.value = false
+  let rendered = payload.latex
+  try {
+    rendered = katex.renderToString(payload.latex, {
+      displayMode: payload.mode === 'block',
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+    })
+  } catch {
+    // keep raw
+  }
+  if (payload.mode === 'inline') {
+    insertHtmlSnippet(`<span class="md-math-inline" contenteditable="false" data-latex="${payload.latex.replace(/"/g, '&quot;')}">${rendered}</span>&nbsp;`)
+  } else {
+    insertHtmlSnippet(
+      `<div class="md-math-card" contenteditable="false" data-latex="${payload.latex.replace(/"/g, '&quot;')}"><span class="md-math-badge">Formula · MathLive</span><div class="md-math-formula">${rendered}</div></div><p><br></p>`,
+    )
+  }
 }
 
 function insertCodeBlock() {
@@ -1530,6 +1554,16 @@ onBeforeUnmount(() => {
       :initial-caption="editingImgCaption"
       :is-dark="isDark"
       @apply="handleApplyImageEdit"
+    />
+
+    <!-- MathLive 可视化公式输入弹窗 -->
+    <MathLiveModal
+      :visible="mathModalVisible"
+      initial-latex=""
+      initial-mode="block"
+      :is-dark="isDark"
+      @close="mathModalVisible = false"
+      @confirm="handleMathLiveConfirm"
     />
   </div>
 </template>

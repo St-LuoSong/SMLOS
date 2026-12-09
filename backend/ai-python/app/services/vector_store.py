@@ -13,7 +13,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.http import models
 
 from app.core.config import get_settings
-from app.services.chunker import DocumentChunk
+from app.services.chunker import DocumentChunk, chunk_markdown_document
 from app.services.parser import ProviderRuntime
 
 logger = logging.getLogger(__name__)
@@ -144,6 +144,11 @@ def _ensure_collection(client: QdrantClient, collection_name: str, dim: int) -> 
         field_name="file_id",
         field_schema=models.PayloadSchemaType.KEYWORD,
     )
+    client.create_payload_index(
+        collection_name=collection_name,
+        field_name="node_id",
+        field_schema=models.PayloadSchemaType.KEYWORD,
+    )
 
 
 def delete_vectors_by_file(kb_id: str, file_id: str) -> int:
@@ -164,6 +169,34 @@ def delete_vectors_by_file(kb_id: str, file_id: str) -> int:
                         must=[
                             models.FieldCondition(key="kb_id", match=models.MatchValue(value=str(kb_id))),
                             models.FieldCondition(key="file_id", match=models.MatchValue(value=str(file_id))),
+                        ]
+                    )
+                ),
+            )
+            deleted_collections += 1
+    finally:
+        client.close()
+    return deleted_collections
+
+
+def delete_vectors_by_node(kb_id: str, node_id: str) -> int:
+    """清理指定知识节点（kb_node）在全部维度集合中的旧向量，保证在线编辑增量索引与删节点一致性。"""
+    settings = get_settings()
+    prefix = f"{settings.qdrant_collection}_"
+    client = create_qdrant_client()
+    deleted_collections = 0
+    try:
+        collections = client.get_collections().collections
+        for col in collections:
+            if not col.name.startswith(prefix):
+                continue
+            client.delete(
+                collection_name=col.name,
+                points_selector=models.FilterSelector(
+                    filter=models.Filter(
+                        must=[
+                            models.FieldCondition(key="kb_id", match=models.MatchValue(value=str(kb_id))),
+                            models.FieldCondition(key="node_id", match=models.MatchValue(value=str(node_id))),
                         ]
                     )
                 ),
@@ -276,6 +309,93 @@ async def index_document_chunks(
     }
 
 
+async def upsert_node_chunks(
+    kb_id: str,
+    node_id: str,
+    title: str,
+    summary: str = "",
+    content_markdown: str = "",
+    version: int = 1,
+    embedding_provider: ProviderRuntime | None = None,
+) -> dict[str, Any]:
+    """将用户在线编辑/创建的知识节点（kb_node）做局部增量分块与 Dense+Sparse 向量同步，不重建整库。"""
+    delete_vectors_by_node(kb_id, node_id)
+    chunks = chunk_markdown_document(
+        title=title,
+        summary=summary,
+        content_markdown=content_markdown,
+    )
+    if not chunks:
+        return {
+            "collection": None,
+            "indexed_chunks": 0,
+            "embedding_mode": "none",
+            "vector_dim": 0,
+        }
+
+    texts = [c.text for c in chunks]
+    embedding_mode = "local_hybrid"
+    dense_vectors: list[list[float]]
+
+    if embedding_provider is not None:
+        try:
+            dense_vectors = await embed_texts_via_litellm(texts, embedding_provider)
+            if len(dense_vectors) == len(texts) and len(dense_vectors[0]) > 0:
+                embedding_mode = "litellm_hybrid"
+            else:
+                dense_vectors = [build_local_dense_vector(t) for t in texts]
+        except Exception as exc:
+            logger.warning("LiteLLM node embedding failed, falling back to local hybrid vectors: %s", exc)
+            dense_vectors = [build_local_dense_vector(t) for t in texts]
+    else:
+        dense_vectors = [build_local_dense_vector(t) for t in texts]
+
+    dim = len(dense_vectors[0])
+    collection_name = _collection_name_for_dim(dim)
+    client = create_qdrant_client()
+    try:
+        _ensure_collection(client, collection_name, dim)
+        points: list[models.PointStruct] = []
+        clean_title = (title or "未命名知识文档").strip()
+        for chunk, dense in zip(chunks, dense_vectors):
+            point_id = str(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"smlos:kb_node:{kb_id}:{node_id}:{chunk.chunk_index}")
+            )
+            sparse = build_sparse_vector(chunk.text)
+            points.append(
+                models.PointStruct(
+                    id=point_id,
+                    vector={"dense": dense, "sparse": sparse},
+                    payload={
+                        "kb_id": str(kb_id),
+                        "source_type": "kb_node",
+                        "node_id": str(node_id),
+                        "file_id": f"node:{node_id}",
+                        "filename": f"[知识文档] {clean_title}",
+                        "version": int(version),
+                        "chunk_index": chunk.chunk_index,
+                        "page_no": None,
+                        "location_label": f"在线知识文档 v{version}",
+                        "section_title": chunk.section_title or clean_title,
+                        "text": chunk.text,
+                        "embedding_mode": embedding_mode,
+                    },
+                )
+            )
+        batch_size = 64
+        for i in range(0, len(points), batch_size):
+            client.upsert(collection_name=collection_name, points=points[i : i + batch_size], wait=True)
+    finally:
+        client.close()
+
+    return {
+        "collection": collection_name,
+        "indexed_chunks": len(chunks),
+        "embedding_mode": embedding_mode,
+        "vector_dim": dim,
+    }
+
+
 async def search_kb_chunks(
     kb_id: str,
     query: str,
@@ -341,6 +461,8 @@ async def search_kb_chunks(
                         "id": pid,
                         "score": round(score, 4),
                         "kb_id": payload.get("kb_id"),
+                        "source_type": payload.get("source_type", "source_file"),
+                        "node_id": payload.get("node_id"),
                         "file_id": payload.get("file_id"),
                         "filename": payload.get("filename"),
                         "page_no": payload.get("page_no"),

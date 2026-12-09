@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type Node from 'element-plus/es/components/tree/src/model/node'
 import type { NodeDropType } from 'element-plus/es/components/tree/src/tree.type'
 import {
   BookOpen,
   Combine,
+  FilePenLine,
   FileText,
   FolderKanban,
   GripVertical,
@@ -22,10 +23,12 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-vue-next'
+import TiptapNodeEditor from '@/components/knowledge/TiptapNodeEditor.vue'
 import { extractApiError } from '@/services/http'
 import {
   createKbNode,
   deleteKbNode,
+  hydrateAuthorizedImagesInElement,
   mergeKbNodes,
   reorganizeKbNode,
   reorderKbNode,
@@ -53,8 +56,10 @@ const emit = defineEmits<{
 }>()
 
 const treeRef = ref<any>(null)
+const docProseRef = ref<HTMLElement | null>(null)
 const keyword = ref('')
 const selectedNodeId = ref<string | null>(null)
+const isDocEditing = ref(false)
 const busy = ref(false)
 
 // 多选合并模式
@@ -162,8 +167,28 @@ function filterTreeNode(value: string, data: KbNodeItem): boolean {
 }
 
 function handleNodeClick(data: KbNodeItem) {
+  if (selectedNodeId.value !== data.id) {
+    isDocEditing.value = false
+  }
   selectedNodeId.value = data.id
 }
+
+function handleCreatedCopy(newNodeId: string) {
+  selectedNodeId.value = newNodeId
+  isDocEditing.value = true
+  emit('refresh')
+}
+
+watch(
+  () => [selectedNode.value?.id, selectedNode.value?.contentMarkdown, isDocEditing.value],
+  async () => {
+    if (!isDocEditing.value) {
+      await nextTick()
+      await hydrateAuthorizedImagesInElement(docProseRef.value)
+    }
+  },
+  { immediate: true },
+)
 
 function nodeTypeLabel(type: string): string {
   switch (type) {
@@ -634,9 +659,19 @@ async function confirmTriggerStage2() {
         </div>
       </aside>
 
-      <!-- 右栏：节点深度详情、单节点 AI 重整与原文锚点回溯 -->
-      <main class="tw-detail-pane">
-        <template v-if="selectedNode">
+      <!-- 右栏：节点深度详情、Tiptap+MathLive 在线文档编辑、单节点 AI 重整与原文锚点回溯 -->
+      <main class="tw-detail-pane" :class="{ 'is-editing': isDocEditing }">
+        <TiptapNodeEditor
+          v-if="selectedNode && isDocEditing"
+          :kb-id="kbId"
+          :node-id="selectedNode.id"
+          :is-dark="isDark"
+          @close="isDocEditing = false"
+          @saved="emit('refresh')"
+          @created-copy="handleCreatedCopy"
+        />
+
+        <template v-else-if="selectedNode">
           <div class="tw-detail-header">
             <div class="tw-detail-title-col">
               <div class="tw-badges">
@@ -656,13 +691,21 @@ async function confirmTriggerStage2() {
             </div>
 
             <div class="tw-detail-actions">
+              <button
+                type="button"
+                class="tw-act-btn is-doc-edit"
+                @click="isDocEditing = true"
+              >
+                <FilePenLine :size="13" />
+                <span>在线文档编辑</span>
+              </button>
               <button type="button" class="tw-act-btn is-ai" @click="openReorgDialog">
                 <Sparkles :size="13" />
                 <span>AI 重整本节</span>
               </button>
               <button type="button" class="tw-act-btn" @click="openEditDialog(selectedNode)">
                 <Pencil :size="13" />
-                <span>编辑</span>
+                <span>属性</span>
               </button>
               <button type="button" class="tw-act-btn" @click="openSplitDialog(selectedNode)">
                 <Scissors :size="13" />
@@ -717,15 +760,17 @@ async function confirmTriggerStage2() {
             <p>{{ selectedNode.summary }}</p>
           </div>
 
-          <!-- 节点正文渲染 -->
-          <div class="tw-content-scroll">
+          <!-- 节点正文渲染（支持双击进入 Tiptap+MathLive 编辑态） -->
+          <div class="tw-content-scroll" @dblclick="isDocEditing = true">
             <div
               v-if="selectedNode.contentMarkdown"
+              ref="docProseRef"
               class="tw-markdown-prose"
+              title="双击正文快速进入 Tiptap + MathLive 在线编辑"
               v-html="renderSafeMarkdown(selectedNode.contentMarkdown, false)"
             />
             <div v-else class="tw-no-body">
-              该节点暂无详细正文，可点击右上角「AI 重整本节」自动提炼结构化笔记或点击「编辑」补充。
+              该节点暂无详细正文，可点击右上角「在线文档编辑」使用 Tiptap + MathLive 编写笔记，或点击「AI 重整本节」自动提炼。
             </div>
 
             <!-- 下属子节点卡片列表 -->
@@ -1338,6 +1383,41 @@ async function confirmTriggerStage2() {
 .tw-act-btn:hover {
   border-color: var(--color-primary);
   color: var(--color-primary);
+}
+
+.tw-act-btn.is-doc-edit {
+  background: linear-gradient(135deg, #4f6ef7, #7c4dff);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.tw-act-btn.is-doc-edit:hover {
+  opacity: 0.92;
+  color: #ffffff;
+}
+
+.tw-detail-pane.is-editing {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.tw-markdown-prose :deep(.md-img-figure) {
+  margin: 14px 0;
+  text-align: center;
+}
+
+.tw-markdown-prose :deep(.md-img-asset) {
+  max-width: 100%;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.tw-markdown-prose :deep(figcaption) {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #64748b;
 }
 
 .tw-act-btn.is-ai {

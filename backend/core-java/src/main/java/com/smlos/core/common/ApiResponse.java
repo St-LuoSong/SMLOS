@@ -15,4 +15,8 @@ public record ApiResponse<T>(
     public static <T> ApiResponse<T> error(int code, String message) {
         return new ApiResponse<>(code, message, null, Instant.now().toString());
     }
+
+    public static <T> ApiResponse<T> error(int code, String message, T data) {
+        return new ApiResponse<>(code, message, data, Instant.now().toString());
+    }
 }

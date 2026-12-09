@@ -307,8 +307,12 @@ public class KnowledgeNodeService {
             }
         }
 
+        AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
         for (KbNode abs : absorbed) {
             kbNodeMapper.deleteById(abs.getId());
+            if (pyClient != null) {
+                pyClient.deleteVectorsByNodeQuietly(kbId, abs.getId());
+            }
         }
 
         touchKb(kb, currentUser.userId());
@@ -402,11 +406,15 @@ public class KnowledgeNodeService {
         int deletedCount = 0;
         int promotedCount = 0;
 
+        AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
         if (cascadeChildren) {
             List<Long> toDelete = new ArrayList<>();
             collectSubtreeIds(nodeId, childrenMap, toDelete, new HashSet<>());
             for (Long id : toDelete) {
                 kbNodeMapper.deleteById(id);
+                if (pyClient != null) {
+                    pyClient.deleteVectorsByNodeQuietly(kbId, id);
+                }
                 deletedCount++;
             }
         } else {
@@ -418,6 +426,9 @@ public class KnowledgeNodeService {
                 promotedCount++;
             }
             kbNodeMapper.deleteById(nodeId);
+            if (pyClient != null) {
+                pyClient.deleteVectorsByNodeQuietly(kbId, nodeId);
+            }
             deletedCount = 1;
         }
 

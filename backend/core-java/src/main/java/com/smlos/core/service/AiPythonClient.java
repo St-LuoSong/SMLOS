@@ -108,6 +108,30 @@ public class AiPythonClient {
         }
     }
 
+    public void deleteVectorsByNodeQuietly(Long kbId, Long nodeId) {
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("kb_id", String.valueOf(kbId));
+            body.put("node_id", String.valueOf(nodeId));
+            restClient.post()
+                    .uri(baseUrl() + "/internal/v1/vectors/delete")
+                    .header(InternalTokenFilter.HEADER_NAME, internalToken())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception ex) {
+            log.warn("Failed to delete Qdrant vectors for kbId={} nodeId={}: {}", kbId, nodeId, ex.getMessage());
+        }
+    }
+
+    /**
+     * 将在线编辑/回滚后的知识节点（kb_node）做增量分块向量化并写入 Qdrant，确保 RAG 问答实时命中最新内容。
+     */
+    public JsonNode upsertNodeVectors(Map<String, Object> payload) {
+        return postInternalJson("/internal/v1/vectors/upsert-node", payload, Duration.ofSeconds(30));
+    }
+
     /**
      * 拉取指定原件在 Qdrant 中已入库的全部切片（用于 300+ 页大文档连续阅读，不限分页截断）。
      */

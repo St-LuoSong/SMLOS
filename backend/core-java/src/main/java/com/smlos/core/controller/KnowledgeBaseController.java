@@ -2,13 +2,16 @@ package com.smlos.core.controller;
 
 import com.smlos.core.common.ApiResponse;
 import com.smlos.core.dto.KnowledgeBaseDtos;
+import com.smlos.core.dto.KnowledgeDocumentDtos;
 import com.smlos.core.dto.KnowledgeNodeDtos;
 import com.smlos.core.security.AuthenticatedUser;
 import com.smlos.core.security.SecurityContextHelper;
 import com.smlos.core.service.KnowledgeBaseService;
+import com.smlos.core.service.KnowledgeDocumentService;
 import com.smlos.core.service.KnowledgeNodeService;
 import jakarta.validation.Valid;
 import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -35,13 +38,16 @@ public class KnowledgeBaseController {
 
     private final KnowledgeBaseService knowledgeBaseService;
     private final KnowledgeNodeService knowledgeNodeService;
+    private final KnowledgeDocumentService knowledgeDocumentService;
 
     public KnowledgeBaseController(
             KnowledgeBaseService knowledgeBaseService,
-            KnowledgeNodeService knowledgeNodeService
+            KnowledgeNodeService knowledgeNodeService,
+            KnowledgeDocumentService knowledgeDocumentService
     ) {
         this.knowledgeBaseService = knowledgeBaseService;
         this.knowledgeNodeService = knowledgeNodeService;
+        this.knowledgeDocumentService = knowledgeDocumentService;
     }
 
     @GetMapping
@@ -231,5 +237,86 @@ public class KnowledgeBaseController {
     ) {
         AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
         return ApiResponse.ok(knowledgeNodeService.reorganizeNode(currentUser, kbId, nodeId, request));
+    }
+
+    @GetMapping("/{kbId}/nodes/{nodeId}/document")
+    public ApiResponse<KnowledgeDocumentDtos.NodeDocumentResponse> getNodeDocument(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeDocumentService.getNodeDocument(currentUser, kbId, nodeId));
+    }
+
+    @PutMapping("/{kbId}/nodes/{nodeId}/document")
+    public ApiResponse<KnowledgeDocumentDtos.NodeDocumentResponse> saveNodeDocument(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId,
+            @Valid @RequestBody KnowledgeDocumentDtos.SaveNodeDocumentRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeDocumentService.saveNodeDocument(currentUser, kbId, nodeId, request));
+    }
+
+    @PostMapping("/{kbId}/nodes/{nodeId}/editing-heartbeat")
+    public ApiResponse<List<KnowledgeDocumentDtos.ActiveEditorDto>> editingHeartbeat(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeDocumentService.heartbeatEditing(currentUser, kbId, nodeId));
+    }
+
+    @DeleteMapping("/{kbId}/nodes/{nodeId}/editing-heartbeat")
+    public ApiResponse<Map<String, Object>> leaveEditing(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        knowledgeDocumentService.leaveEditing(currentUser, kbId, nodeId);
+        return ApiResponse.ok(Map.of("released", true));
+    }
+
+    @GetMapping("/{kbId}/nodes/{nodeId}/versions")
+    public ApiResponse<List<KnowledgeDocumentDtos.NodeVersionItemDto>> listNodeVersions(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeDocumentService.listNodeVersions(currentUser, kbId, nodeId));
+    }
+
+    @PostMapping("/{kbId}/nodes/{nodeId}/versions/{versionId}/restore")
+    public ApiResponse<KnowledgeDocumentDtos.NodeDocumentResponse> restoreNodeVersion(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId,
+            @PathVariable Long versionId,
+            @RequestBody(required = false) KnowledgeDocumentDtos.RestoreVersionRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeDocumentService.restoreNodeVersion(currentUser, kbId, nodeId, versionId, request));
+    }
+
+    @PostMapping(value = "/{kbId}/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<KnowledgeDocumentDtos.KbImageUploadResponse> uploadKbImage(
+            @PathVariable Long kbId,
+            @RequestParam("file") MultipartFile file
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeDocumentService.uploadKbImage(currentUser, kbId, file));
+    }
+
+    @GetMapping("/{kbId}/images/{imageId}")
+    public ResponseEntity<InputStreamResource> getKbImage(
+            @PathVariable Long kbId,
+            @PathVariable String imageId
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        KnowledgeDocumentService.DownloadedKbImage image =
+                knowledgeDocumentService.openKbImage(currentUser, kbId, imageId);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noCache().cachePrivate())
+                .contentType(MediaType.parseMediaType(image.mimeType()))
+                .body(new InputStreamResource(image.stream()));
     }
 }

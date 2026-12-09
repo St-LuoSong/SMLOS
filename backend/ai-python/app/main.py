@@ -19,8 +19,10 @@ from app.services.stage2_deepen import reorganize_single_node
 from app.services.vector_store import (
     delete_vectors_by_file,
     delete_vectors_by_kb,
+    delete_vectors_by_node,
     list_file_chunks,
     search_kb_chunks,
+    upsert_node_chunks,
 )
 from app.worker.broker import broker
 from app.worker.tasks import ping_worker, process_stage1_document, process_stage2_deepening
@@ -168,6 +170,17 @@ class Stage2DispatchRequest(BaseModel):
 class DeleteFileVectorsRequest(BaseModel):
     kb_id: str
     file_id: str | None = None
+    node_id: str | None = None
+
+
+class UpsertNodeVectorsRequest(BaseModel):
+    kb_id: str
+    node_id: str
+    title: str = Field(..., min_length=1, max_length=255)
+    summary: str = ""
+    content_markdown: str = ""
+    version: int = Field(default=1, ge=1)
+    embedding_provider: ProviderRuntimePayload | None = None
 
 
 class VectorSearchRequest(BaseModel):
@@ -333,11 +346,40 @@ async def internal_reorganize_node(payload: NodeReorganizeRequest) -> dict[str, 
 
 @app.post("/internal/v1/vectors/delete", dependencies=[Depends(verify_internal_token)])
 async def internal_delete_vectors(payload: DeleteFileVectorsRequest) -> dict[str, Any]:
-    if payload.file_id:
+    if payload.node_id:
+        affected = delete_vectors_by_node(payload.kb_id, payload.node_id)
+    elif payload.file_id:
         affected = delete_vectors_by_file(payload.kb_id, payload.file_id)
     else:
         affected = delete_vectors_by_kb(payload.kb_id)
     return {"deleted": True, "affected_collections": affected}
+
+
+@app.post("/internal/v1/vectors/upsert-node", dependencies=[Depends(verify_internal_token)])
+async def internal_upsert_node_vectors(payload: UpsertNodeVectorsRequest) -> dict[str, Any]:
+    emb = (
+        ProviderRuntime(
+            litellm_model=payload.embedding_provider.litellm_model,
+            api_base=payload.embedding_provider.api_base,
+            api_key=payload.embedding_provider.api_key,
+        )
+        if payload.embedding_provider
+        else None
+    )
+    result = await upsert_node_chunks(
+        kb_id=payload.kb_id,
+        node_id=payload.node_id,
+        title=payload.title,
+        summary=payload.summary,
+        content_markdown=payload.content_markdown,
+        version=payload.version,
+        embedding_provider=emb,
+    )
+    return {
+        "kb_id": payload.kb_id,
+        "node_id": payload.node_id,
+        **result,
+    }
 
 
 @app.post("/internal/v1/vectors/search", dependencies=[Depends(verify_internal_token)])

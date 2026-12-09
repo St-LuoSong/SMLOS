@@ -36,13 +36,25 @@
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-014` | 阶段 2 知识深化管道与多级知识目录拖拽整理 | `REQ-003` | `ai-python` / `core-java` / `frontend` | `DONE` | 阶段 2 深化管道、智能分层自动/手动触发、多级目录拖拽/合并/拆分/AI 重整及双视图零冲突工作台（实测 10/10 通过） |
-| `TASK-015` | Tiptap + MathLive 在线知识文档编辑、版本管理与增量索引 | `REQ-003` | `frontend` / `core-java` / `ai-python` | `TODO` | 统一纳入 RAG 检索 |
+| `TASK-015` | Tiptap + MathLive 在线知识文档编辑、版本管理与增量索引 | `REQ-003` | `frontend` / `core-java` / `ai-python` | `DONE` | 已落地 Flyway V6 版本快照、Tiptap+MathLive 编辑、乐观锁冲突快照、MinIO 授权图片与 Qdrant 增量同步（实测 9/9 通过） |
 | `TASK-016` | 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD） | `REQ-003` | `ai-python` / `frontend` | `TODO` | 含公式兼容转换方案 |
 | `TASK-017` | 工作组 RBAC 协作授权、学习诊断看板与全链路集成测试 | `REQ-002`~`006` | `all` | `TODO` | M3 最终交付验收 |
 
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **`TASK-015` Tiptap + MathLive 在线知识文档编辑、版本管理、乐观锁冲突保护与增量 RAG 索引（`REQ-003` 2.6 / `ADR-007`）**
+  - **数据库迁移（Flyway `V6`）**：新增 `V6__kb_node_versions_schema.sql`，落地 `kb_node_version` 不可变历史版本快照表（留存 `version_no`、`title`、`summary`、`content_markdown`、`content_json` ProseMirror 快照、`change_summary` 与 `editor_user_id`）。
+  - **`backend/ai-python/`**：
+    - 在 `app/services/chunker.py` 新增 `chunk_markdown_document`（按 Markdown 标题分节切块，剔除 base64 图片噪音并保留图片说明与 LaTeX 公式）。
+    - 在 `app/services/vector_store.py` 与 `app/main.py` 新增 `upsert_node_chunks`（`POST /internal/v1/vectors/upsert-node`）与 `delete_vectors_by_node`（扩展 `/internal/v1/vectors/delete` 支持 `node_id`），以 `source_type="kb_node"` / `node_id` 局部增量更新 Qdrant Dense+Sparse 混合索引，不重建整库；新增 `tests/test_node_vector_index.py`，`pytest -v` 全部 **26/26** 通过。
+  - **`backend/core-java/`**：
+    - 扩展 `ApiResponse`、`BusinessException` 与 `GlobalExceptionHandler` 支持错误响应附带结构化快照数据（`409/40930` 返回最新服务端版本快照供前端对比合并）；在 `AiPythonClient` 补齐 `upsertNodeVectors` 与 `deleteVectorsByNodeQuietly`。
+    - 新增 `KbNodeVersion`、`KbNodeVersionMapper`、`KnowledgeDocumentDtos` 与 `KnowledgeDocumentService`，在 `KnowledgeBaseController` 暴露全套在线文档接口：文档读写（`GET/PUT .../nodes/{id}/document`）、Valkey 协同编辑态占用心跳（`POST/DELETE .../editing-heartbeat`，`ADR-007`）、版本历史列表与一键回滚（`GET .../versions`、`POST .../versions/{verId}/restore`）、MinIO 授权图片上传与流式鉴权访问（`POST/GET .../images`）；同步在 `KnowledgeNodeService` 删除/合并节点时自动清理对应 Qdrant 节点向量。新增 `KnowledgeDocumentServiceTest`，`mvn test -DskipITs` 全部 **51/51** 通过。
+  - **`frontend/`**：
+    - 引入 `@tiptap/vue-3` v3（StarterKit/TextStyle/FontFamily/FontSize/TextAlign/Highlight/Table/Image/Placeholder）、`katex` 与 `mathlive`；升级 `utils/markdown.ts` 为真 KaTeX 公式渲染并支持站内鉴权图片自动激活。
+    - 新增 `utils/tiptapExtensions.ts`（`MathBlock`/`MathInline` KaTeX 渲染+MathLive 交互、`SmlosImage` MinIO 鉴权图+裁剪编辑联动、`SmlosTable*` 边框与底色持久化、Markdown ↔ Tiptap JSON 双向转换）、`MathLiveModal.vue`（MathLive 可视化公式输入+课程模板+KaTeX 实时预览）与 `TiptapNodeEditor.vue`（完整沿用单行分组吸顶工具栏/中文标准字号/表格悬浮条/内置 Canvas 图片编辑器，新增自动保存、协同编辑态提示、版本历史回滚抽屉与乐观锁三选一冲突解决弹窗），并接入 `KnowledgeTreeWorkbench.vue` 与 `KnowledgeDocEditor.vue`；`npm --prefix frontend run build` 零错误通过（`13.33s`）。
+  - **端到端实机验收（9/9 断言通过）**：联调隔离端口 `core-java`（`:18085`）、`ai-python`（`:18005`）与 MySQL 8.4（Flyway `V6` 自动迁移）/ Valkey 8 / MinIO / Qdrant，实测验证 Valkey 编辑态心跳 → MinIO 授权图片上传/逐字节回显与未授权/跨用户拦截 → Tiptap JSON+Markdown 保存自动生成基线与新版本快照 → Qdrant RAG 检索立即命中新编辑知识点 → 过期版本号 `409/40930` 返回最新快照与 `forceOverwrite` 覆盖 → 版本历史列表与一键回滚同步替换 Qdrant 旧向量 → 跨用户全 6 类接口 `403` 隔离 → 删节点同步清理 Qdrant 节点向量。
 - **`TASK-014` 阶段 2 知识深化管道与多级知识目录拖拽整理（`REQ-003` 2.4/2.6，M3 首项完成）**
   - **`backend/ai-python/`**：
     - 新增 `app/services/stage2_deepen.py`：从 Qdrant 拉取文档全量切片，支持超大文档按 `page_start`~`page_end` 裁剪页码范围、自动剔除 PDF 点线目录噪声页，经 LiteLLM 提炼两级结构化 `CHAPTER → CONCEPT` 知识树（含核心摘要、关键词、Markdown 笔记与跨节点关联关系），未配置对话模型时自动降级为确定性结构深化；同步实现 `reorganize_single_node` 单节点 AI 重整（可选拆分建议子知识点）。

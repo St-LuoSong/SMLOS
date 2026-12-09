@@ -425,3 +425,207 @@ export async function reorganizeKbNode(
   )
   return data.data
 }
+
+/* ============================================================================
+ * TASK-015: Tiptap + MathLive 在线知识文档编辑、版本管理、乐观锁冲突与 MinIO 图片
+ * ============================================================================ */
+
+export interface ActiveEditorItem {
+  userId: string
+  displayName: string
+  lastActiveAt: string
+  self: boolean
+}
+
+export interface NodeDocumentDetail {
+  id: string
+  kbId: string
+  parentId: string
+  nodeType: string
+  title: string
+  summary: string | null
+  contentMarkdown: string | null
+  contentJson: Record<string, unknown> | null
+  sourceAnchors: SourceAnchorItem[]
+  userEdited: boolean
+  sourceFileRemoved: boolean
+  version: number
+  lastModifiedBy: string
+  lastModifiedByName: string
+  updatedAt: string
+  versionCount: number
+  activeEditors: ActiveEditorItem[]
+  indexedChunks: number | null
+  vectorSyncStatus: string
+}
+
+export interface SaveNodeDocumentPayload {
+  title?: string
+  summary?: string
+  contentMarkdown?: string
+  contentJson?: Record<string, unknown> | null
+  changeSummary?: string
+  expectedVersion?: number
+  forceOverwrite?: boolean
+}
+
+export interface VersionConflictSnapshot {
+  latestVersion: number
+  title: string
+  summary: string | null
+  contentMarkdown: string | null
+  contentJson: Record<string, unknown> | null
+  lastModifiedByName: string
+  updatedAt: string
+}
+
+export interface NodeVersionItem {
+  id: string
+  nodeId: string
+  versionNo: number
+  title: string
+  summary: string | null
+  contentMarkdown: string | null
+  contentJson: Record<string, unknown> | null
+  changeSummary: string | null
+  editorUserId: string
+  editorDisplayName: string
+  createdAt: string
+}
+
+export interface RestoreVersionPayload {
+  expectedVersion?: number
+  changeSummary?: string
+}
+
+export interface KbImageUploadResult {
+  imageId: string
+  imageKey: string
+  url: string
+  filename: string
+  mimeType: string
+  sizeBytes: number
+}
+
+export async function fetchNodeDocument(
+  kbId: string,
+  nodeId: string,
+): Promise<NodeDocumentDetail> {
+  const { data } = await http.get<ApiEnvelope<NodeDocumentDetail>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}/document`,
+  )
+  return data.data
+}
+
+export async function saveNodeDocument(
+  kbId: string,
+  nodeId: string,
+  payload: SaveNodeDocumentPayload,
+): Promise<NodeDocumentDetail> {
+  const { data } = await http.put<ApiEnvelope<NodeDocumentDetail>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}/document`,
+    payload,
+    { timeout: 45000 },
+  )
+  return data.data
+}
+
+export async function sendNodeEditingHeartbeat(
+  kbId: string,
+  nodeId: string,
+): Promise<ActiveEditorItem[]> {
+  const { data } = await http.post<ApiEnvelope<ActiveEditorItem[]>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}/editing-heartbeat`,
+  )
+  return data.data
+}
+
+export async function releaseNodeEditingHeartbeat(
+  kbId: string,
+  nodeId: string,
+): Promise<void> {
+  await http.delete(`/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}/editing-heartbeat`)
+}
+
+export async function fetchNodeVersions(
+  kbId: string,
+  nodeId: string,
+): Promise<NodeVersionItem[]> {
+  const { data } = await http.get<ApiEnvelope<NodeVersionItem[]>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}/versions`,
+  )
+  return data.data
+}
+
+export async function restoreNodeVersion(
+  kbId: string,
+  nodeId: string,
+  versionId: string,
+  payload?: RestoreVersionPayload,
+): Promise<NodeDocumentDetail> {
+  const { data } = await http.post<ApiEnvelope<NodeDocumentDetail>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}/versions/${versionId}/restore`,
+    payload || {},
+    { timeout: 45000 },
+  )
+  return data.data
+}
+
+export async function uploadKbImage(
+  kbId: string,
+  file: File | Blob,
+  filename = 'image.png',
+): Promise<KbImageUploadResult> {
+  const formData = new FormData()
+  formData.append('file', file, file instanceof File ? file.name : filename)
+  const { data } = await http.post<ApiEnvelope<KbImageUploadResult>>(
+    `/api/v1/knowledge-bases/${kbId}/images`,
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 30000,
+    },
+  )
+  return data.data
+}
+
+const authorizedImageCache = new Map<string, string>()
+
+/**
+ * 通过携带 JWT 的 Axios 请求拉取受保护的知识库图片资源并缓存为 blob URL，
+ * 避免暴露无鉴权公开链接，同时支持在 Tiptap 编辑器与 Markdown 阅读区无缝回显。
+ */
+export async function resolveAuthorizedKbImageUrl(apiUrl: string): Promise<string> {
+  if (!apiUrl || !apiUrl.startsWith('/api/v1/')) {
+    return apiUrl
+  }
+  const cached = authorizedImageCache.get(apiUrl)
+  if (cached) {
+    return cached
+  }
+  const resp = await http.get<Blob>(apiUrl, { responseType: 'blob' })
+  const blobUrl = URL.createObjectURL(resp.data)
+  authorizedImageCache.set(apiUrl, blobUrl)
+  return blobUrl
+}
+
+/**
+ * 批量激活容器内带 data-auth-src 属性的鉴权图片节点（用于 Markdown 渲染区）。
+ */
+export async function hydrateAuthorizedImagesInElement(root: HTMLElement | null): Promise<void> {
+  if (!root) return
+  const imgs = Array.from(root.querySelectorAll<HTMLImageElement>('img[data-auth-src]'))
+  await Promise.all(
+    imgs.map(async (img) => {
+      const apiUrl = img.getAttribute('data-auth-src')
+      if (!apiUrl || img.dataset.authLoaded === apiUrl) return
+      try {
+        const blobUrl = await resolveAuthorizedKbImageUrl(apiUrl)
+        img.src = blobUrl
+        img.dataset.authLoaded = apiUrl
+      } catch {
+        // ignore missing image
+      }
+    }),
+  )
+}
