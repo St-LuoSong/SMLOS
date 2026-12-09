@@ -159,7 +159,7 @@ export async function transferWorkgroupOwnership(
   targetUserId: string,
 ): Promise<void> {
   await http.post(`/api/v1/workgroups/${groupId}/transfer-ownership`, {
-    targetUserId: Number(targetUserId),
+    targetUserId: String(targetUserId),
   })
 }
 
@@ -169,7 +169,7 @@ export async function shareKbToWorkgroup(
 ): Promise<SharedKbItem> {
   const { data } = await http.post<ApiEnvelope<SharedKbItem>>(
     `/api/v1/workgroups/${groupId}/shared-kbs`,
-    { kbId: Number(payload.kbId), permission: payload.permission },
+    { kbId: String(payload.kbId), permission: payload.permission },
   )
   return data.data
 }

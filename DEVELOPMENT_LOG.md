@@ -43,6 +43,16 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **首页学习仪表盘 UI 升级、顶栏全局检索/任务通知与全站雪花 ID 精度丢失 Bug 修复**
+  - **修复工作组共享知识库误报“知识库不存在”与多节点导出误报“无选中导出节点”等共性根因**：
+    - 定位根因：MyBatis-Plus 采用 19 位雪花算法生成 `Long` 主键，超过 JavaScript `Number.MAX_SAFE_INTEGER`（16 位），前端对主键执行 `Number(id)` 强转导致末位精度截断，使后端按主键查库/过滤完全失配。
+    - 全局修复：`frontend/src/services/workgroup.ts`（`shareKbToWorkgroup`、`transferWorkgroupOwnership`）、`frontend/src/components/knowledge/KnowledgeExportDialog.vue`（`previewPptxOutline`、`createKbExportTask` 并补充 `outlineTree` 异步回填兜底）、`frontend/src/services/knowledge.ts`、`KnowledgeTreeWorkbench.vue`、`TiptapNodeEditor.vue` 与 `VisionEnhanceDialog.vue` 统一改为字符串透传雪花主键。
+    - 后端补齐 `WorkgroupServiceTest` 与 `KnowledgeExportServiceTest` 的 19 位雪花字符串反序列化精度单测。
+  - **首页学习仪表盘 UI 重构与真实指标增强（`DashboardView.vue`、`dashboard.css`、`AppTopbar.vue`、`LearningDiagnosisService.java`）**：
+    - 后端 `DashboardDtos` 与 `LearningDiagnosisService` 扩展真实聚合指标：周期答题总数、较上周期正确率/答题数环比变化、基于测验与对话时长的真实专注小时数、跨行为真实连续学习天数（`studyStreakDays`）、趋势节点真实答题数以及近期文档上传动态（零假数据）。
+    - 顶栏 `AppTopbar.vue` 升级 `Ctrl + K` 全局快捷搜索弹窗（检索知识库与快捷导航）及实时 SSE 任务通知铃铛。
+    - 首页 `DashboardView.vue` + 外置 `styles/pages/dashboard.css` 按参考稿重构为 4 行双主题玻璃拟态布局：Row 1 星空学习者剪影欢迎横幅 + 学习数据概览（发光圆环/迷你柱图/专注时长）；Row 2 四张带发光图标徽章的快捷操作卡；Row 3 我的知识库 + 最近学习动态时间轴 + AI 今日复习推荐（源自错题本真实薄弱点）；Row 4 双折线面积学习趋势图（支持一键切换题型得分率与错题分布）+ 带水印与 SSE 实时进度的待处理任务看板。
+  - **实测验证**：`npm --prefix frontend run build` 零错误通过（`21.35s`）；`mvn -f backend/core-java/pom.xml test -DskipITs` 全部 **59/59** 通过（`17.71s`）。
 - **`TASK-017` 工作组 RBAC 协作授权、学习诊断看板与 M3 全链路集成测试（`REQ-002`~`006`，M3 最终交付达成）**
   - **数据库迁移（Flyway `V7`）**：新增 `V7__workgroup_collaboration_schema.sql`，落地 `workgroup`（含唯一可刷新邀请码）、`workgroup_member`（`OWNER` / `ADMIN` / `EDITOR` / `VIEWER`）与 `workgroup_kb_share`（`READ` / `EDIT` / `MANAGE`）三张协作核心表。
   - **统一 RBAC 权限服务与工作组协作后端（`backend/core-java/`）**：

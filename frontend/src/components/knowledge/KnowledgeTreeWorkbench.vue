@@ -214,14 +214,14 @@ async function handleNodeDrop(
 ) {
   const draggedData = draggingNode.data as KbNodeItem
   const targetData = dropNode.data as KbNodeItem
-  let targetParentId = 0
+  let targetParentId: string = '0'
   let targetIndex = 0
 
   if (dropType === 'inner') {
-    targetParentId = Number(targetData.id)
+    targetParentId = String(targetData.id)
     targetIndex = (targetData.children?.length || 1) - 1
   } else {
-    targetParentId = Number(targetData.parentId || 0)
+    targetParentId = targetData.parentId ? String(targetData.parentId) : '0'
     const parentData = dropNode.parent?.data
     const siblings: KbNodeItem[] = Array.isArray(parentData)
       ? parentData
@@ -233,7 +233,7 @@ async function handleNodeDrop(
   busy.value = true
   try {
     await reorderKbNode(props.kbId, {
-      nodeId: Number(draggedData.id),
+      nodeId: String(draggedData.id),
       targetParentId,
       targetIndex,
     })
@@ -288,7 +288,7 @@ async function submitUpsertNode() {
   try {
     if (upsertMode.value === 'create') {
       const created = await createKbNode(props.kbId, {
-        parentId: upsertParentId.value ? Number(upsertParentId.value) : 0,
+        parentId: upsertParentId.value ? String(upsertParentId.value) : '0',
         nodeType: upsertForm.value.nodeType,
         title: upsertForm.value.title.trim(),
         summary: upsertForm.value.summary.trim() || undefined,
@@ -379,7 +379,7 @@ async function confirmMergeNodes() {
   merging.value = true
   try {
     const merged = await mergeKbNodes(props.kbId, {
-      nodeIds: checkedMergeIds.value.map((id) => Number(id)),
+      nodeIds: checkedMergeIds.value.map((id) => String(id)),
       targetTitle: mergeTitle.value.trim() || undefined,
       targetNodeType: mergeNodeType.value,
     })

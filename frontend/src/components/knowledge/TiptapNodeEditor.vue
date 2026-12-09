@@ -421,7 +421,7 @@ async function resolveConflictSaveAsCopy() {
     const md = tiptapJsonToMarkdown(jsonDoc)
     const copyTitle = `${docTitle.value.trim() || '知识文档'}（冲突副本）`
     const created = await createKbNode(props.kbId, {
-      parentId: docDetail.value?.parentId ? Number(docDetail.value.parentId) : 0,
+      parentId: docDetail.value?.parentId ? String(docDetail.value.parentId) : '0',
       nodeType: 'NOTE_DOC',
       title: copyTitle,
       summary: docSummary.value || undefined,

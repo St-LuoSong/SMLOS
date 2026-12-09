@@ -1,12 +1,35 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { LogOut, Monitor, Moon, Shield, Sun, UserCog } from 'lucide-vue-next'
+import {
+  ArrowRight,
+  Bell,
+  BookOpen,
+  Bot,
+  CheckCircle2,
+  Cpu,
+  FileCheck2,
+  FolderKanban,
+  Home,
+  ListChecks,
+  Loader2,
+  LogOut,
+  Monitor,
+  Moon,
+  Search,
+  Shield,
+  Sun,
+  UserCog,
+  Users,
+  XCircle,
+} from 'lucide-vue-next'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { updateUserPreferences } from '@/services/auth'
+import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/services/knowledge'
+import { fetchAsyncTasks, subscribeTaskStream, type AsyncTaskItem } from '@/services/tasks'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,6 +37,7 @@ const themeStore = useThemeStore()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 
+const isDark = computed(() => themeStore.resolvedTheme === 'dark')
 const pageTitle = computed(() => (route.meta.title as string) || '学习工作台')
 const pageGroup = computed(() => (route.meta.group as string) || '工作台')
 
@@ -25,6 +49,100 @@ const themeOptions: { value: ThemeMode; label: string }[] = [
   { value: 'light', label: '日间浅色' },
   { value: 'dark', label: '夜间深色' },
 ]
+
+// 实时任务通知（100% 来自后端 /api/v1/tasks + SSE）
+const recentTasks = ref<AsyncTaskItem[]>([])
+let unsubscribeTaskStream: (() => void) | null = null
+
+const alertTaskCount = computed(() =>
+  recentTasks.value.filter(
+    (t) => t.status === 'QUEUED' || t.status === 'RUNNING' || t.status === 'FAILED',
+  ).length,
+)
+
+async function refreshNotifications() {
+  if (!authStore.isAuthenticated) return
+  try {
+    recentTasks.value = await fetchAsyncTasks({ limit: 8 })
+  } catch {
+    // 忽略未登录或瞬时网络抖动
+  }
+}
+
+// 全局 Ctrl + K 快捷检索面板
+const searchVisible = ref(false)
+const searchKeyword = ref('')
+const searchInputRef = ref<HTMLInputElement | null>(null)
+const searchKbs = ref<KnowledgeBaseItem[]>([])
+const loadingSearch = ref(false)
+
+const quickPages = [
+  { label: '首页 · 学习仪表盘', desc: '全局学习数据、知识库与趋势总览', to: '/', icon: Home },
+  { label: '我的知识库', desc: '管理课程资料、上传文档与在线编辑', to: '/knowledge', icon: BookOpen },
+  { label: '解析与异步任务', desc: '追踪文档解析、向量化与导出进度', to: '/tasks', icon: ListChecks },
+  { label: '智能组卷', desc: '基于知识库 AI 自动命题与在线考试', to: '/exams', icon: FileCheck2 },
+  { label: '错题本', desc: '复盘历史错题与 AI 解析强化训练', to: '/mistakes', icon: FolderKanban },
+  { label: 'AI 学习助手', desc: '带溯源引用的课程 RAG 问答对话', to: '/assistant', icon: Bot },
+  { label: '我的工作组', desc: '团队共享知识库、成员权限与组内统考', to: '/collaboration', icon: Users },
+  { label: 'AI 模型配置', desc: '配置对话、向量与视觉解析大模型', to: '/settings/providers', icon: Cpu },
+  { label: '个人中心', desc: '账号安全、外观偏好与使用统计', to: '/settings/profile', icon: UserCog },
+]
+
+const filteredPages = computed(() => {
+  const kw = searchKeyword.value.trim().toLowerCase()
+  if (!kw) return quickPages.slice(0, 5)
+  return quickPages.filter(
+    (p) => p.label.toLowerCase().includes(kw) || p.desc.toLowerCase().includes(kw),
+  )
+})
+
+const filteredKbs = computed(() => {
+  const kw = searchKeyword.value.trim().toLowerCase()
+  const list = searchKbs.value
+  if (!kw) return list.slice(0, 5)
+  return list
+    .filter(
+      (k) =>
+        k.name.toLowerCase().includes(kw) ||
+        (k.description || '').toLowerCase().includes(kw) ||
+        (k.category || '').toLowerCase().includes(kw),
+    )
+    .slice(0, 6)
+})
+
+async function openGlobalSearch() {
+  searchVisible.value = true
+  searchKeyword.value = ''
+  void nextTick(() => {
+    searchInputRef.value?.focus()
+  })
+  if (authStore.isAuthenticated) {
+    loadingSearch.value = true
+    try {
+      searchKbs.value = await fetchKnowledgeBases({ archived: 'active', sortBy: 'lastModifiedAt' })
+    } catch {
+      // ignore
+    } finally {
+      loadingSearch.value = false
+    }
+  }
+}
+
+function jumpTo(path: string) {
+  searchVisible.value = false
+  void router.push(path)
+}
+
+function handleGlobalKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    if (searchVisible.value) {
+      searchVisible.value = false
+    } else {
+      void openGlobalSearch()
+    }
+  }
+}
 
 async function handleThemeSelect(command: string | number | object) {
   if (command === 'system' || command === 'light' || command === 'dark') {
@@ -49,18 +167,100 @@ async function handleUserCommand(command: string | number | object) {
     await router.replace('/login')
   }
 }
+
+onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown)
+  void refreshNotifications()
+  unsubscribeTaskStream = subscribeTaskStream((updated) => {
+    const idx = recentTasks.value.findIndex((t) => t.taskUuid === updated.taskUuid)
+    if (idx >= 0) {
+      recentTasks.value[idx] = updated
+    } else {
+      recentTasks.value = [updated, ...recentTasks.value].slice(0, 8)
+    }
+  })
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  unsubscribeTaskStream?.()
+})
 </script>
 
 <template>
-  <header class="topbar">
+  <header class="topbar" :class="{ 'is-dark': isDark }">
     <div class="topbar-left">
-      <span class="crumb-group">{{ pageGroup }}</span>
-      <span class="crumb-sep">/</span>
-      <h1 class="crumb-title">{{ pageTitle }}</h1>
+      <div class="crumb-box">
+        <span class="crumb-group">{{ pageGroup }}</span>
+        <span class="crumb-sep">/</span>
+        <h1 class="crumb-title">{{ pageTitle }}</h1>
+      </div>
+
+      <button type="button" class="global-search-pill" @click="openGlobalSearch">
+        <Search :size="14" class="gsp-icon" />
+        <span class="gsp-placeholder">搜索知识库、试题、对话...</span>
+        <kbd class="gsp-kbd">Ctrl + K</kbd>
+      </button>
     </div>
 
     <div class="topbar-right">
       <span class="version-pill">{{ appStore.version }}</span>
+
+      <!-- 实时任务通知铃铛 -->
+      <el-popover
+        placement="bottom-end"
+        :width="330"
+        trigger="click"
+        popper-class="smlos-notify-popover"
+      >
+        <template #reference>
+          <button type="button" class="icon-pill-btn" title="异步任务与系统通知">
+            <Bell :size="16" />
+            <span v-if="alertTaskCount > 0" class="notify-badge">
+              {{ alertTaskCount > 9 ? '9+' : alertTaskCount }}
+            </span>
+          </button>
+        </template>
+        <div class="notify-panel">
+          <div class="notify-head">
+            <strong>异步任务动态</strong>
+            <button type="button" class="notify-all-btn" @click="router.push('/tasks')">
+              查看全部
+              <ArrowRight :size="12" />
+            </button>
+          </div>
+          <div v-if="recentTasks.length === 0" class="notify-empty">
+            暂无近期解析或导出任务
+          </div>
+          <div v-else class="notify-list">
+            <button
+              v-for="task in recentTasks.slice(0, 5)"
+              :key="task.taskUuid"
+              type="button"
+              class="notify-row"
+              @click="router.push('/tasks')"
+            >
+              <Loader2
+                v-if="task.status === 'RUNNING' || task.status === 'QUEUED'"
+                :size="15"
+                class="n-ico is-running"
+              />
+              <CheckCircle2
+                v-else-if="task.status === 'COMPLETED'"
+                :size="15"
+                class="n-ico is-ok"
+              />
+              <XCircle v-else :size="15" class="n-ico is-err" />
+              <div class="notify-body">
+                <span class="notify-title">{{ task.filename || task.kbName || task.taskType }}</span>
+                <span class="notify-sub">
+                  {{ task.stageLabel || task.status }} · {{ task.progressPercent }}%
+                </span>
+              </div>
+            </button>
+          </div>
+        </div>
+      </el-popover>
 
       <el-dropdown trigger="click" @command="handleThemeSelect">
         <button type="button" class="theme-trigger" title="切换外观主题">
@@ -124,6 +324,75 @@ async function handleUserCommand(command: string | number | object) {
         </template>
       </el-dropdown>
     </div>
+
+    <!-- 全局快捷检索弹窗 -->
+    <el-dialog
+      v-model="searchVisible"
+      width="580px"
+      :show-close="false"
+      class="smlos-cmdk-dialog"
+      append-to-body
+    >
+      <div class="cmdk-shell" :class="{ 'is-dark': isDark }">
+        <div class="cmdk-input-bar">
+          <Search :size="16" class="cmdk-ico" />
+          <input
+            ref="searchInputRef"
+            v-model="searchKeyword"
+            type="text"
+            class="cmdk-input"
+            placeholder="输入关键词快速跳转知识库、功能模块..."
+            @keydown.esc="searchVisible = false"
+          />
+          <kbd class="cmdk-esc" @click="searchVisible = false">ESC</kbd>
+        </div>
+
+        <div class="cmdk-body smlos-thin-scroll" v-loading="loadingSearch">
+          <div v-if="filteredKbs.length > 0" class="cmdk-section">
+            <div class="cmdk-section-title">课程知识库</div>
+            <button
+              v-for="kb in filteredKbs"
+              :key="kb.id"
+              type="button"
+              class="cmdk-item"
+              @click="jumpTo(`/knowledge/${kb.id}`)"
+            >
+              <BookOpen :size="15" class="cmdk-item-ico is-kb" />
+              <div class="cmdk-item-text">
+                <strong>{{ kb.name }}</strong>
+                <span>{{ kb.category || '课程知识空间' }} · {{ kb.fileCount }} 份文档 · {{ kb.nodeCount }} 节点</span>
+              </div>
+              <ArrowRight :size="14" class="cmdk-go" />
+            </button>
+          </div>
+
+          <div v-if="filteredPages.length > 0" class="cmdk-section">
+            <div class="cmdk-section-title">快速导航</div>
+            <button
+              v-for="p in filteredPages"
+              :key="p.to"
+              type="button"
+              class="cmdk-item"
+              @click="jumpTo(p.to)"
+            >
+              <component :is="p.icon" :size="15" class="cmdk-item-ico" />
+              <div class="cmdk-item-text">
+                <strong>{{ p.label }}</strong>
+                <span>{{ p.desc }}</span>
+              </div>
+              <ArrowRight :size="14" class="cmdk-go" />
+            </button>
+          </div>
+
+          <div
+            v-if="filteredKbs.length === 0 && filteredPages.length === 0"
+            class="cmdk-empty"
+          >
+            未找到匹配「{{ searchKeyword }}」的知识库或页面
+          </div>
+        </div>
+      </div>
+    </el-dialog>
   </header>
 </template>
 
@@ -136,13 +405,23 @@ async function handleUserCommand(command: string | number | object) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16px;
   flex-shrink: 0;
 }
 
 .topbar-left {
   display: flex;
   align-items: center;
+  gap: 20px;
+  min-width: 0;
+  flex: 1;
+}
+
+.crumb-box {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  white-space: nowrap;
 }
 
 .crumb-group,
@@ -153,32 +432,122 @@ async function handleUserCommand(command: string | number | object) {
 
 .crumb-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 600;
   color: var(--color-text);
+}
+
+.global-search-pill {
+  height: 36px;
+  width: 310px;
+  max-width: 100%;
+  padding: 0 10px 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-soft);
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.topbar.is-dark .global-search-pill {
+  background: rgba(17, 24, 39, 0.72);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+.global-search-pill:hover {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(79, 110, 247, 0.12);
+}
+
+.gsp-icon {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.gsp-placeholder {
+  font-size: 12.5px;
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gsp-kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  flex-shrink: 0;
 }
 
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .version-pill {
   font-size: 12px;
   font-weight: 600;
   font-family: var(--font-mono);
-  padding: 4px 12px;
+  padding: 4px 11px;
   border-radius: 999px;
   background: linear-gradient(135deg, rgba(79, 110, 247, 0.12), rgba(124, 77, 255, 0.14));
   color: var(--color-accent);
-  border: 1px solid rgba(124, 77, 255, 0.18);
+  border: 1px solid rgba(124, 77, 255, 0.2);
+}
+
+.icon-pill-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.icon-pill-btn:hover {
+  border-color: var(--color-primary);
+  background-color: var(--color-hover);
+}
+
+.notify-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(239, 68, 68, 0.45);
 }
 
 .theme-trigger,
 .user-trigger {
   height: 36px;
-  padding: 0 14px;
+  padding: 0 13px;
   border-radius: 999px;
   border: 1px solid var(--color-border);
   background-color: var(--color-surface);
@@ -244,5 +613,245 @@ async function handleUserCommand(command: string | number | object) {
 
 .danger-row {
   color: var(--color-danger);
+}
+
+/* 通知弹窗 */
+.notify-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notify-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13.5px;
+}
+
+.notify-all-btn {
+  border: none;
+  background: transparent;
+  color: #4f6ef7;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.notify-empty {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+.notify-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.notify-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-soft);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.notify-row:hover {
+  border-color: var(--color-primary);
+}
+
+.n-ico {
+  flex-shrink: 0;
+}
+.n-ico.is-running {
+  color: #f59e0b;
+  animation: topbar-spin 1.4s linear infinite;
+}
+.n-ico.is-ok {
+  color: #10b981;
+}
+.n-ico.is-err {
+  color: #ef4444;
+}
+
+@keyframes topbar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.notify-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notify-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notify-sub {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+/* Ctrl+K 全局搜索框 */
+.cmdk-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cmdk-input-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-soft);
+}
+
+.cmdk-ico {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.cmdk-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.cmdk-esc {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.cmdk-body {
+  max-height: 380px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cmdk-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cmdk-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  padding: 0 6px;
+}
+
+.cmdk-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.cmdk-item:hover {
+  background: var(--color-surface-soft);
+  border-color: var(--color-border);
+}
+
+.cmdk-item-ico {
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+.cmdk-item-ico.is-kb {
+  color: #4f6ef7;
+}
+
+.cmdk-item-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmdk-item-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmdk-item-text span {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmdk-go {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.cmdk-empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 1024px) {
+  .global-search-pill {
+    width: 210px;
+  }
+  .version-pill {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .global-search-pill {
+    display: none;
+  }
 }
 </style>

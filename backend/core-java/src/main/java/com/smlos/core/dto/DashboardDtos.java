@@ -16,6 +16,11 @@ public final class DashboardDtos {
             long knowledgeNodeCount,
             int completedExamCount,
             double averageAccuracyPercent,
+            int totalAnsweredCount,
+            Double accuracyDeltaPercent,
+            Double answeredDeltaPercent,
+            double focusHours,
+            int studyStreakDays,
             int totalMistakeCount,
             int masteredMistakeCount,
             double mistakeMasteryPercent,
@@ -29,7 +34,8 @@ public final class DashboardDtos {
             String dateLabel,
             double earnedScore,
             double maxScore,
-            double accuracyPercent
+            double accuracyPercent,
+            int answeredCount
     ) {}
 
     public record QuestionTypeStatDto(

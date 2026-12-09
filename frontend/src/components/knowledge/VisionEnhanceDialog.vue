@@ -130,7 +130,7 @@ async function handleConfirmStart() {
       onlyComplex: rangeMode.value === 'all_complex' ? true : onlyComplexInRange.value,
       pageStart: rangeMode.value === 'custom' ? pageStart.value : undefined,
       pageEnd: rangeMode.value === 'custom' ? pageEnd.value : undefined,
-      providerId: selectedProviderId.value ? Number(selectedProviderId.value) : undefined,
+      providerId: selectedProviderId.value ? String(selectedProviderId.value) : undefined,
       customInstruction: customInstruction.value.trim() || undefined,
     })
     ElMessage.success(

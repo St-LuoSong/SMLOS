@@ -21,6 +21,8 @@ import com.smlos.core.mapper.MistakeBookMapper;
 import com.smlos.core.security.AuthenticatedUser;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -90,7 +92,9 @@ public class LearningDiagnosisService {
     public DashboardDtos.LearningDiagnosisResponse getLearningDiagnosis(AuthenticatedUser currentUser, int days) {
         int safeDays = Math.max(7, Math.min(180, days));
         Long userId = currentUser.userId();
-        LocalDateTime cutoff = LocalDateTime.now().minusDays(safeDays);
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime cutoff = now.minusDays(safeDays);
+        LocalDateTime prevCutoff = cutoff.minusDays(safeDays);
 
         // 1. 知识库体量（自有 + 共享给我）
         List<KnowledgeBase> ownedKbs = knowledgeBaseMapper.selectList(
@@ -140,14 +144,33 @@ public class LearningDiagnosisService {
                     return ts == null || !ts.isBefore(cutoff);
                 })
                 .toList();
+        List<ExamAttempt> prevGraded = gradedAttempts.stream()
+                .filter(a -> {
+                    LocalDateTime ts = a.getSubmittedAt() != null ? a.getSubmittedAt() : a.getUpdatedAt();
+                    return ts != null && ts.isBefore(cutoff) && !ts.isBefore(prevCutoff);
+                })
+                .toList();
 
         List<DashboardDtos.ScoreTrendPointDto> scoreTrend = new ArrayList<>();
         double accSum = 0.0;
         int accCount = 0;
+        int totalAnswered = 0;
+        long examFocusMinutes = 0L;
         for (ExamAttempt att : recentGraded) {
             double maxScore = att.getMaxScore() != null ? att.getMaxScore().doubleValue() : 0.0;
             double earned = att.getTotalScore() != null ? att.getTotalScore().doubleValue() : 0.0;
             double pct = maxScore > 0 ? round1((earned / maxScore) * 100.0) : 0.0;
+            int qCount = att.getAnsweredCount() != null && att.getAnsweredCount() > 0
+                    ? att.getAnsweredCount()
+                    : (att.getQuestionCount() != null ? att.getQuestionCount() : 0);
+            totalAnswered += qCount;
+            if (att.getStartedAt() != null && att.getSubmittedAt() != null && !att.getSubmittedAt().isBefore(att.getStartedAt())) {
+                long mins = Math.max(1L, Duration.between(att.getStartedAt(), att.getSubmittedAt()).toMinutes());
+                long cap = att.getDurationMinutes() != null && att.getDurationMinutes() > 0
+                        ? Math.min(180L, att.getDurationMinutes())
+                        : 120L;
+                examFocusMinutes += Math.min(mins, cap);
+            }
             LocalDateTime ts = att.getSubmittedAt() != null ? att.getSubmittedAt() : att.getUpdatedAt();
             scoreTrend.add(new DashboardDtos.ScoreTrendPointDto(
                     String.valueOf(att.getId()),
@@ -155,7 +178,8 @@ public class LearningDiagnosisService {
                     ts != null ? DATE_FMT.format(ts) : "--",
                     round1(earned),
                     round1(maxScore),
-                    pct
+                    pct,
+                    qCount
             ));
             if (maxScore > 0) {
                 accSum += pct;
@@ -166,6 +190,28 @@ public class LearningDiagnosisService {
             scoreTrend = scoreTrend.subList(scoreTrend.size() - 16, scoreTrend.size());
         }
         double avgAccuracy = accCount > 0 ? round1(accSum / accCount) : 0.0;
+
+        // 上周期环比（仅当上周期有真实测验数据时计算）
+        double prevAccSum = 0.0;
+        int prevAccCount = 0;
+        int prevAnswered = 0;
+        for (ExamAttempt att : prevGraded) {
+            double maxScore = att.getMaxScore() != null ? att.getMaxScore().doubleValue() : 0.0;
+            double earned = att.getTotalScore() != null ? att.getTotalScore().doubleValue() : 0.0;
+            if (maxScore > 0) {
+                prevAccSum += (earned / maxScore) * 100.0;
+                prevAccCount++;
+            }
+            prevAnswered += att.getAnsweredCount() != null && att.getAnsweredCount() > 0
+                    ? att.getAnsweredCount()
+                    : (att.getQuestionCount() != null ? att.getQuestionCount() : 0);
+        }
+        Double accuracyDelta = (accCount > 0 && prevAccCount > 0)
+                ? round1(avgAccuracy - (prevAccSum / prevAccCount))
+                : null;
+        Double answeredDelta = (totalAnswered > 0 && prevAnswered > 0)
+                ? round1(((totalAnswered - prevAnswered) * 100.0) / prevAnswered)
+                : null;
 
         // 3. 七大题型得分率分布
         List<DashboardDtos.QuestionTypeStatDto> typeStats = computeQuestionTypeStats(gradedAttempts);
@@ -206,13 +252,38 @@ public class LearningDiagnosisService {
         int totalMistakes = mistakes.size();
         double masteryPct = totalMistakes > 0 ? round1((mastered * 100.0) / totalMistakes) : 0.0;
 
-        // 5. 工作组与近期 AI 互动
+        // 5. 工作组、近期 AI 互动、专注时长与连续学习天数（100% 基于真实时间戳）
         int workgroupCount = kbPermissionService.listUserGroupIds(userId).size();
-        Long recentChats = chatSessionMapper.selectCount(
+        List<ChatSession> windowSessions = chatSessionMapper.selectList(
                 new LambdaQueryWrapper<ChatSession>()
                         .eq(ChatSession::getUserId, userId)
-                        .ge(ChatSession::getUpdatedAt, LocalDateTime.now().minusDays(7))
+                        .ge(ChatSession::getUpdatedAt, cutoff)
         );
+        LocalDateTime sevenDaysAgo = now.minusDays(7);
+        int recentChatsCount = (int) windowSessions.stream()
+                .filter(cs -> cs.getUpdatedAt() != null && !cs.getUpdatedAt().isBefore(sevenDaysAgo))
+                .count();
+        long chatFocusMinutes = 0L;
+        for (ChatSession cs : windowSessions) {
+            if (cs.getCreatedAt() != null && cs.getUpdatedAt() != null && !cs.getUpdatedAt().isBefore(cs.getCreatedAt())) {
+                long mins = Math.max(3L, Duration.between(cs.getCreatedAt(), cs.getUpdatedAt()).toMinutes());
+                chatFocusMinutes += Math.min(mins, 45L);
+            } else {
+                chatFocusMinutes += 5L;
+            }
+        }
+        double focusHours = round1((examFocusMinutes + chatFocusMinutes) / 60.0);
+
+        List<KbSourceFile> recentUploads = accessibleKbIds.isEmpty()
+                ? List.of()
+                : sourceFileMapper.selectList(
+                        new LambdaQueryWrapper<KbSourceFile>()
+                                .in(KbSourceFile::getKbId, accessibleKbIds)
+                                .eq(KbSourceFile::getUploaderUserId, userId)
+                                .orderByDesc(KbSourceFile::getCreatedAt)
+                                .last("LIMIT 30")
+                );
+        int studyStreakDays = computeStudyStreakDays(gradedAttempts, windowSessions, recentUploads, ownedKbs);
 
         DashboardDtos.KpiOverviewDto kpi = new DashboardDtos.KpiOverviewDto(
                 accessibleKbIds.size(),
@@ -222,14 +293,21 @@ public class LearningDiagnosisService {
                 nodeCount,
                 gradedAttempts.size(),
                 avgAccuracy,
+                totalAnswered,
+                accuracyDelta,
+                answeredDelta,
+                focusHours,
+                studyStreakDays,
                 totalMistakes,
                 mastered,
                 masteryPct,
                 workgroupCount,
-                recentChats != null ? recentChats.intValue() : 0
+                recentChatsCount
         );
 
-        List<DashboardDtos.RecentActivityDto> activities = buildRecentActivities(userId, gradedAttempts, ownedKbs);
+        List<DashboardDtos.RecentActivityDto> activities = buildRecentActivities(
+                userId, gradedAttempts, ownedKbs, recentUploads, kbMap
+        );
 
         return new DashboardDtos.LearningDiagnosisResponse(
                 kpi,
@@ -316,7 +394,9 @@ public class LearningDiagnosisService {
     private List<DashboardDtos.RecentActivityDto> buildRecentActivities(
             Long userId,
             List<ExamAttempt> gradedAttempts,
-            List<KnowledgeBase> ownedKbs
+            List<KnowledgeBase> ownedKbs,
+            List<KbSourceFile> recentUploads,
+            Map<Long, KnowledgeBase> kbMap
     ) {
         List<DashboardDtos.RecentActivityDto> items = new ArrayList<>();
 
@@ -329,12 +409,27 @@ public class LearningDiagnosisService {
                 .forEach(a -> {
                     double earned = a.getTotalScore() != null ? a.getTotalScore().doubleValue() : 0.0;
                     double max = a.getMaxScore() != null ? a.getMaxScore().doubleValue() : 0.0;
+                    double pct = max > 0 ? round1((earned / max) * 100.0) : 0.0;
                     items.add(new DashboardDtos.RecentActivityDto(
                             "EXAM",
-                            "完成测验：" + (a.getPaperTitle() != null ? a.getPaperTitle() : "在线自测"),
-                            String.format("得分 %.1f / %.1f", earned, max),
+                            "完成了《" + (a.getPaperTitle() != null ? a.getPaperTitle() : "在线自测") + "》",
+                            String.format("正确率 %.0f%% · 得分 %.1f / %.1f", pct, earned, max),
                             "/exams/attempts/" + a.getId() + "/report",
                             a.getSubmittedAt() != null ? a.getSubmittedAt() : a.getUpdatedAt()
+                    ));
+                });
+
+        recentUploads.stream()
+                .limit(3)
+                .forEach(f -> {
+                    KnowledgeBase kb = kbMap.get(f.getKbId());
+                    String kbTitle = kb != null ? kb.getName() : "课程知识库";
+                    items.add(new DashboardDtos.RecentActivityDto(
+                            "UPLOAD",
+                            "上传了资料《" + f.getOriginalFilename() + "》",
+                            "归属知识库：" + kbTitle,
+                            "/knowledge/" + f.getKbId(),
+                            f.getCreatedAt()
                     ));
                 });
 
@@ -358,7 +453,7 @@ public class LearningDiagnosisService {
         for (ChatSession cs : recentSessions) {
             items.add(new DashboardDtos.RecentActivityDto(
                     "CHAT",
-                    "AI 学习答疑：" + cs.getTitle(),
+                    "与 AI 助手对话：" + cs.getTitle(),
                     cs.getModelName() != null ? cs.getModelName() : "RAG 知识增强问答",
                     "/assistant?sessionId=" + cs.getId(),
                     cs.getUpdatedAt()
@@ -367,6 +462,44 @@ public class LearningDiagnosisService {
 
         items.sort(Comparator.comparing(DashboardDtos.RecentActivityDto::occurredAt, Comparator.nullsLast(Comparator.reverseOrder())));
         return items.size() > 8 ? items.subList(0, 8) : items;
+    }
+
+    private int computeStudyStreakDays(
+            List<ExamAttempt> attempts,
+            List<ChatSession> sessions,
+            List<KbSourceFile> uploads,
+            List<KnowledgeBase> ownedKbs
+    ) {
+        Set<LocalDate> activeDates = new HashSet<>();
+        for (ExamAttempt a : attempts) {
+            LocalDateTime ts = a.getSubmittedAt() != null ? a.getSubmittedAt() : a.getUpdatedAt();
+            if (ts != null) activeDates.add(ts.toLocalDate());
+        }
+        for (ChatSession cs : sessions) {
+            if (cs.getUpdatedAt() != null) activeDates.add(cs.getUpdatedAt().toLocalDate());
+        }
+        for (KbSourceFile f : uploads) {
+            if (f.getCreatedAt() != null) activeDates.add(f.getCreatedAt().toLocalDate());
+        }
+        for (KnowledgeBase kb : ownedKbs) {
+            if (kb.getLastModifiedAt() != null) activeDates.add(kb.getLastModifiedAt().toLocalDate());
+        }
+        if (activeDates.isEmpty()) {
+            return 0;
+        }
+        LocalDate cursor = LocalDate.now();
+        if (!activeDates.contains(cursor)) {
+            cursor = cursor.minusDays(1);
+            if (!activeDates.contains(cursor)) {
+                return 0;
+            }
+        }
+        int streak = 0;
+        while (activeDates.contains(cursor)) {
+            streak++;
+            cursor = cursor.minusDays(1);
+        }
+        return streak;
     }
 
     private List<Long> parseNodeIds(String rawJson) {

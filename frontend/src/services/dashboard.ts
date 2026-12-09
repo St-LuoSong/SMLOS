@@ -8,6 +8,11 @@ export interface DashboardKpiOverview {
   knowledgeNodeCount: number
   completedExamCount: number
   averageAccuracyPercent: number
+  totalAnsweredCount: number
+  accuracyDeltaPercent: number | null
+  answeredDeltaPercent: number | null
+  focusHours: number
+  studyStreakDays: number
   totalMistakeCount: number
   masteredMistakeCount: number
   mistakeMasteryPercent: number
@@ -22,6 +27,7 @@ export interface ScoreTrendPoint {
   earnedScore: number
   maxScore: number
   accuracyPercent: number
+  answeredCount: number
 }
 
 export interface QuestionTypeStat {
@@ -47,7 +53,7 @@ export interface WeakKnowledgeNode {
 }
 
 export interface RecentActivity {
-  kind: 'EXAM' | 'KB' | 'CHAT' | string
+  kind: 'EXAM' | 'KB' | 'CHAT' | 'UPLOAD' | string
   title: string
   subtitle: string
   targetRoute: string

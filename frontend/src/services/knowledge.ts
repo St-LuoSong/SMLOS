@@ -92,7 +92,7 @@ export interface VisionEnhanceTriggerPayload {
   pageStart?: number
   pageEnd?: number
   onlyComplex?: boolean
-  providerId?: number
+  providerId?: string | number
   customInstruction?: string
 }
 
@@ -326,7 +326,7 @@ export interface Stage2TriggerPayload {
 }
 
 export interface CreateKbNodePayload {
-  parentId?: number | null
+  parentId?: string | number | null
   nodeType?: 'CHAPTER' | 'CONCEPT' | 'NOTE_DOC'
   title: string
   summary?: string
@@ -342,13 +342,13 @@ export interface UpdateKbNodePayload {
 }
 
 export interface ReorderKbNodePayload {
-  nodeId: number
-  targetParentId?: number | null
+  nodeId: string | number
+  targetParentId?: string | number | null
   targetIndex?: number
 }
 
 export interface MergeKbNodesPayload {
-  nodeIds: number[]
+  nodeIds: Array<string | number>
   targetTitle?: string
   targetNodeType?: 'CHAPTER' | 'CONCEPT' | 'NOTE_DOC'
 }
@@ -368,7 +368,7 @@ export interface ReorganizeKbNodePayload {
   instruction?: string
   suggestChildren?: boolean
   applyImmediately?: boolean
-  providerId?: number | null
+  providerId?: string | number | null
 }
 
 export interface ReorganizeKbNodeResponse {
@@ -771,10 +771,10 @@ export async function previewPptxOutline(
   kbId: string,
   payload: {
     title?: string
-    nodeIds?: number[]
+    nodeIds?: Array<string | number>
     mode: 'DIRECT_MAP' | 'AI_OUTLINE'
     customInstruction?: string
-    providerId?: number | null
+    providerId?: string | number | null
   },
 ): Promise<PptxOutlineResponse> {
   const { data } = await http.post<ApiEnvelope<PptxOutlineResponse>>(
@@ -790,7 +790,7 @@ export async function createKbExportTask(
   payload: {
     title?: string
     format: ExportFormat
-    nodeIds?: number[]
+    nodeIds?: Array<string | number>
     options: ExportOptionsPayload
     customSlides?: PptxSlideOutlineItem[]
   },

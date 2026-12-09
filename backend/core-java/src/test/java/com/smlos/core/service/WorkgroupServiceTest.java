@@ -1,5 +1,6 @@
 package com.smlos.core.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smlos.core.common.BusinessException;
 import com.smlos.core.dto.WorkgroupDtos;
 import com.smlos.core.entity.Workgroup;
@@ -97,5 +98,16 @@ class WorkgroupServiceTest {
         assertThatThrownBy(() -> service.dissolveWorkgroup(member, 10L))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
+    void shareKbRequestDeserializes19DigitSnowflakeStringWithoutPrecisionLoss() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        WorkgroupDtos.ShareKbRequest req = mapper.readValue(
+                "{\"kbId\":\"2031234567890123457\",\"permission\":\"EDIT\"}",
+                WorkgroupDtos.ShareKbRequest.class
+        );
+        assertThat(req.kbId()).isEqualTo(2031234567890123457L);
+        assertThat(req.permission()).isEqualTo("EDIT");
     }
 }

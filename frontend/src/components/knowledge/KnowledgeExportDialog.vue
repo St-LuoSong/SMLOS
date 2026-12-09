@@ -227,42 +227,55 @@ const checkedNodeIds = computed<string[]>(() => {
   return Array.from(set)
 })
 
+function syncTreeSelectionFromProps() {
+  const targetPresetRoot =
+    props.presetRootNodeId || props.presetFileId
+      ? findMatchedRootNode(props.presetRootNodeId, props.presetFileId)
+      : null
+  const activeRoot =
+    targetPresetRoot ||
+    findMatchedRootNode(props.activeRootNodeId, props.activeFileId) ||
+    dedupedTree.value[0] ||
+    null
+
+  docTitle.value = props.presetTitle
+    ? `${props.presetTitle} · 整理讲义`
+    : `${props.kbName || '课程知识库'} · 知识整合讲义`
+
+  // 默认仅展开当前正在阅读的文件根节点，其他文件保持折叠
+  defaultExpandedKeys.value = activeRoot ? [activeRoot.id] : []
+
+  // 若是“导出当前文档”，仅勾选该文件子树；否则默认勾选全部去重节点
+  checkedDisplayIds.value = targetPresetRoot
+    ? collectSubtreeDisplayIds(targetPresetRoot)
+    : [...allNodeIds.value]
+
+  activeTask.value = null
+  pptxSlides.value = []
+  treeRenderKey.value += 1
+  void nextTick(() => {
+    window.setTimeout(() => {
+      treeRef.value?.setCheckedKeys(checkedDisplayIds.value)
+    }, 40)
+  })
+}
+
 watch(
   () => props.visible,
   (open) => {
     if (open) {
-      const targetPresetRoot =
-        props.presetRootNodeId || props.presetFileId
-          ? findMatchedRootNode(props.presetRootNodeId, props.presetFileId)
-          : null
-      const activeRoot =
-        targetPresetRoot ||
-        findMatchedRootNode(props.activeRootNodeId, props.activeFileId) ||
-        dedupedTree.value[0] ||
-        null
-
-      docTitle.value = props.presetTitle
-        ? `${props.presetTitle} · 整理讲义`
-        : `${props.kbName || '课程知识库'} · 知识整合讲义`
-
-      // 默认仅展开当前正在阅读的文件根节点，其他文件保持折叠
-      defaultExpandedKeys.value = activeRoot ? [activeRoot.id] : []
-
-      // 若是“导出当前文档”，仅勾选该文件子树；否则默认勾选全部去重节点
-      checkedDisplayIds.value = targetPresetRoot
-        ? collectSubtreeDisplayIds(targetPresetRoot)
-        : [...allNodeIds.value]
-
-      activeTask.value = null
-      pptxSlides.value = []
-      treeRenderKey.value += 1
-      void nextTick(() => {
-        window.setTimeout(() => {
-          treeRef.value?.setCheckedKeys(checkedDisplayIds.value)
-        }, 40)
-      })
+      syncTreeSelectionFromProps()
     } else {
       stopPolling()
+    }
+  },
+)
+
+watch(
+  () => props.outlineTree,
+  () => {
+    if (props.visible && checkedDisplayIds.value.length === 0 && allNodeIds.value.length > 0) {
+      syncTreeSelectionFromProps()
     }
   },
 )
@@ -274,7 +287,7 @@ watch(format, (fmt) => {
 })
 
 function handleCheckChange() {
-  const keys = (treeRef.value?.getCheckedKeys?.() || []) as string[]
+  const keys = (treeRef.value?.getCheckedKeys?.() || []).map((k: string | number) => String(k))
   checkedDisplayIds.value = keys
 }
 
@@ -297,7 +310,7 @@ async function handleGeneratePptxOutline() {
   try {
     const res = await previewPptxOutline(props.kbId, {
       title: docTitle.value.trim() || props.kbName,
-      nodeIds: checkedNodeIds.value.map((id) => Number(id)),
+      nodeIds: checkedNodeIds.value.map((id) => String(id)),
       mode: pptxMode.value,
       customInstruction: pptxInstruction.value.trim() || undefined,
     })
@@ -388,7 +401,7 @@ async function handleStartExport() {
     const created = await createKbExportTask(props.kbId, {
       title: docTitle.value.trim() || `${props.kbName} · 知识整合讲义`,
       format: format.value,
-      nodeIds: checkedNodeIds.value.map((id) => Number(id)),
+      nodeIds: checkedNodeIds.value.map((id) => String(id)),
       options: { ...options.value },
       customSlides: format.value === 'PPTX' && pptxSlides.value.length > 0 ? pptxSlides.value : undefined,
     })

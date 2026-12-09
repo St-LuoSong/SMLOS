@@ -139,6 +139,15 @@ class KnowledgeExportServiceTest {
         assertThat(dl.contentLength()).isEqualTo(42L);
     }
 
+    @Test
+    void createExportRequestDeserializes19DigitSnowflakeNodeIdsWithoutPrecisionLoss() throws Exception {
+        KnowledgeExportDtos.CreateExportRequest req = objectMapper.readValue(
+                "{\"title\":\"讲义\",\"format\":\"PDF\",\"nodeIds\":[\"2031234567890123457\",\"2031234567890123459\"]}",
+                KnowledgeExportDtos.CreateExportRequest.class
+        );
+        assertThat(req.nodeIds()).containsExactly(2031234567890123457L, 2031234567890123459L);
+    }
+
     private KbNode makeNode(Long id, Long parentId, String title, int sort) {
         KbNode n = new KbNode();
         n.setId(id);
