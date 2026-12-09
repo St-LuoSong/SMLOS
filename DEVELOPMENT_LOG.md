@@ -38,11 +38,24 @@
 | `TASK-014` | 阶段 2 知识深化管道与多级知识目录拖拽整理 | `REQ-003` | `ai-python` / `core-java` / `frontend` | `DONE` | 阶段 2 深化管道、智能分层自动/手动触发、多级目录拖拽/合并/拆分/AI 重整及双视图零冲突工作台（实测 10/10 通过） |
 | `TASK-015` | Tiptap + MathLive 在线知识文档编辑、版本管理与增量索引 | `REQ-003` | `frontend` / `core-java` / `ai-python` | `DONE` | 已落地 Flyway V6 版本快照、Tiptap+MathLive 编辑、乐观锁冲突快照、MinIO 授权图片与 Qdrant 增量同步（实测 9/9 通过） |
 | `TASK-016` | 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD） | `REQ-003` | `ai-python` / `core-java` / `frontend` | `DONE` | 4 套模板、Word 原生 OMML、Typst PDF、PPTX 双模式大纲与 MinIO 授权下载（实测 7/7 通过），并完成 4 项前端增强与样式模块化重构 |
-| `TASK-017` | 工作组 RBAC 协作授权、学习诊断看板与全链路集成测试 | `REQ-002`~`006` | `all` | `TODO` | M3 最终交付验收 |
+| `TASK-017` | 工作组 RBAC 协作授权、学习诊断看板与全链路集成测试 | `REQ-002`~`006` | `all` | `DONE` | **M3 最终里程碑验收达成**：Flyway V7、4 级 RBAC 权限矩阵、共享知识库/组内统考防泄露、ECharts 真实学习诊断看板（实测 7/7 全过） |
 
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **`TASK-017` 工作组 RBAC 协作授权、学习诊断看板与 M3 全链路集成测试（`REQ-002`~`006`，M3 最终交付达成）**
+  - **数据库迁移（Flyway `V7`）**：新增 `V7__workgroup_collaboration_schema.sql`，落地 `workgroup`（含唯一可刷新邀请码）、`workgroup_member`（`OWNER` / `ADMIN` / `EDITOR` / `VIEWER`）与 `workgroup_kb_share`（`READ` / `EDIT` / `MANAGE`）三张协作核心表。
+  - **统一 RBAC 权限服务与工作组协作后端（`backend/core-java/`）**：
+    - 新增 `KbPermissionService`（`OWNER > MANAGE > EDIT > READ > NONE`），按成员角色与知识库共享权限取有效能力，并将 `KnowledgeBaseService`、`KnowledgeDocumentService`、`KnowledgeNodeService`、`KnowledgeExportService`、`ChatService`、`ExamService`、`ExamAttemptService`、`ExamGradingService` 全链路接入统一 RBAC；`KbResponse` 透出 `accessRole` / `canEdit` / `canManage` / `canDelete` 供前端精细门控。
+    - 新增 `WorkgroupService` 与 `WorkgroupController`（`/api/v1/workgroups`）：支持创建/修改/解散工作组、邀请码刷新与加入、按用户名/邮箱邀人、角色调整、组长所有权转让、共享/撤销知识库（同步维护 `knowledge_base.shared_group_count`）、发布工作组统考（支持 `AFTER_DEADLINE` 截止前严格 `403/40344` 零答案泄露）与统考成绩单/管理员复核调分；并在 `UserProfileService.deleteAccount` 补齐“仍担任含其他成员工作组组长时 `409/40902` 阻断注销”的 `REQ-002` 强约束。
+    - 新增 `DashboardDtos`、`LearningDiagnosisService` 与 `DashboardController`（`GET /api/v1/dashboard/diagnosis`）：基于真实 MySQL 业务库聚合 KPI 总览、测验得分率趋势、七大题型得分率、错题掌握分布、薄弱知识点 Top 8 与近期学习动态（零假数据）。
+    - 新增 `KbPermissionServiceTest` 与 `WorkgroupServiceTest`，`mvn test -DskipITs` 全部 **57/57** 通过（`17.60s`）。
+  - **前端工作组协作中心与 ECharts 学习诊断工作台（`frontend/`）**：
+    - 引入 `echarts`，全面升级首页 `DashboardView.vue`（+ `styles/pages/dashboard.css`）为双主题自适应学习诊断工作台（4 张 KPI 卡片 + 3 个交互式 ECharts 图表：测验趋势面积图、七大题型柱状图、错题掌握环形图 + 薄弱知识点 Top 榜一键跳转 + 近期动态 + 可折叠基础设施探针）。
+    - 新增 `WorkgroupView.vue`（+ `styles/pages/workgroup.css`）替换 `/collaboration` 占位页并移除侧边栏 `M3` 徽标；在 `KnowledgeDetailView.vue` 落地基于 `canEdit`/`canManage` 的 UI 权限门控。`npm --prefix frontend run build` 零错误通过（`23.69s`）。
+  - **M3 全链路真机集成测试（`verify_task017.py`，7/7 断言全部通过，18s）**：
+    - 隔离拉起 `core-java`（`:18088`，自动完成 Flyway `V7` 迁移）与 `ai-python`（`:18008`）连接真实 MySQL/Valkey/MinIO/Qdrant，实测验证：工作组创建与邀请码加入 → `OWNER`/`EDITOR`/`VIEWER`/`OUTSIDER` 四角色完整 RBAC 矩阵（`VIEWER` 读 `200`/编辑 `403`/删库 `403`；`EDITOR` 编辑升 `v2` `200`/删库 `403`；`OUTSIDER` 全 `403`）→ 组长注销 `409` 阻断 → 组内统考 `AFTER_DEADLINE` 截止前 `403/40344` 防答案泄露、考生调分 `403`、组长查看成绩单并调分 `200` → 学习诊断接口返回真实均分与薄弱点 → 转让组长所有权、撤销共享后权限即时回收 `403`、新组长解散工作组。
+  - **交付文档同步**：更新根目录 `README.md` 全里程碑能力清单与技术栈说明。
 - **PDF 解析轻量化减法重构：清理本地重型 AI 依赖 + 极速规则初筛 + 按需 Vision LLM Token/费用透明预估确认（`ADR-013`）**
   - **彻底清理重型无关依赖**：从 `backend/ai-python/.venv` 卸载 `docling` 全家桶、`torch`、`torchvision`、`transformers`、`rapidocr`、`rapid-latex-ocr`、`onnxruntime`、`opencv-python-headless`、`scipy` 等 80 个无关重包，并精简 `pyproject.toml`，消除双后端过度堆叠。
   - **极速规则 PDF 引擎 + 按需 Vision LaTeX 还原（`backend/ai-python/`）**：

@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/layouts/AppShell.vue'
 import DashboardView from '@/views/dashboard/DashboardView.vue'
-import ModulePlaceholderView from '@/views/common/ModulePlaceholderView.vue'
+import WorkgroupView from '@/views/collaboration/WorkgroupView.vue'
 import LoginView from '@/views/auth/LoginView.vue'
 import RegisterView from '@/views/auth/RegisterView.vue'
 import ProfileView from '@/views/settings/ProfileView.vue'
@@ -98,8 +98,8 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'collaboration',
         name: 'collaboration',
-        component: ModulePlaceholderView,
-        meta: { title: '工作组与共享空间', group: '协作空间', milestone: 'M3', taskId: 'TASK-017' },
+        component: WorkgroupView,
+        meta: { title: '工作组与共享空间', group: '协作空间' },
       },
       {
         path: 'settings/providers',

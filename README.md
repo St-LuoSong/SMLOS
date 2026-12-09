@@ -17,16 +17,16 @@
 | **M1** | `TASK-008` | 已完成 | Python CPU 分级文档解析（PDF/Office/MD/Vision 兜底）、Taskiq + Valkey 异步队列、Qdrant 混合向量入库、幂等回调与前端 SSE 实时进度中心 |
 | **M1** | `TASK-009` | 已完成 | 知识库基础目录浏览（树形筛选+来源页码锚点）与带页码引用的 SSE 流式 RAG 问答（严格模式/通用兜底/思考级别自适应，M1 闭环已实机验收） |
 | **M2** | `TASK-010` | 已完成 | 基于知识节点的结构化 AI 出题（7 题型/4 难度/混合组卷）、确定性一致性校验、考前预览编辑/单题重生成与知识库题库沉淀 |
-| **M2** | `TASK-011` ~ `TASK-013` | 待开始 | 在线答题工作台（考前防答案泄露）、客观题自动判分 + 主观题 AI 按点批改、历史不可变快照与错题本 |
-| **M3** | `TASK-014` ~ `TASK-017` | 待开始 | 阶段 2 知识深化、Tiptap + MathLive 在线编辑、多格式导出（DOCX/PDF/PPTX/MD）与工作组 RBAC 协作 |
+| **M2** | `TASK-011` ~ `TASK-013` | 已完成 | 专注模式在线答题工作台（不可变快照/考前零答案泄露/断点恢复/手写演算图）、容错客观判分 + 主观题 AI 按点批改与调分隔离、错题本与薄弱点复盘 |
+| **M3** | `TASK-014` ~ `TASK-017` | 已完成 | 阶段 2 知识深化与多级树拖拽、Tiptap + MathLive 在线文档编辑与版本管理、多格式样式化导出（DOCX OMML/Typst PDF/PPTX/MD）、极速规则 + 按需 Vision 费用透明估算、工作组 4 级 RBAC 协作与 ECharts 学习诊断看板（**M0–M3 全部 17 项任务达成**） |
 
 ---
 
 ## 2. 技术栈与目录结构
 
-- **前端（`frontend/`）**：Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + Axios + Lucide Icons（内置日间浅色 / 夜间深色双主题，默认跟随系统）
-- **Java 主业务后端（`backend/core-java/`）**：JDK 21 + Spring Boot 3.4 + Spring Security + MyBatis-Plus + Flyway + jjwt + minio-java（MySQL 单一写入控制面）
-- **Python 智能处理服务（`backend/ai-python/`）**：Python 3.12 + FastAPI + Taskiq（Valkey 队列）+ Qdrant（无状态工具服务，仅经内部 Token 通信）
+- **前端（`frontend/`）**：Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + Axios + ECharts + Tiptap + MathLive + KaTeX + highlight.js + Lucide Icons（内置日间浅色 / 夜间深色双主题，默认跟随系统）
+- **Java 主业务后端（`backend/core-java/`）**：JDK 21 + Spring Boot 3.4 + Spring Security + MyBatis-Plus + Flyway（`V1`~`V7`）+ jjwt + minio-java（MySQL 单一写入控制面）
+- **Python 智能处理服务（`backend/ai-python/`）**：Python 3.12 + FastAPI + Taskiq（Valkey 队列）+ `pypdfium2`/`pdfplumber`/`python-docx`/`openpyxl`/`python-pptx` 轻量规则引擎 + 按需 LiteLLM Vision 并发增强 + `Typst` / `latex2mathml` 导出引擎 + Qdrant（无状态工具服务，仅经内部 Token 通信）
 - **基础设施（`deploy/`）**：MySQL 8.4、Valkey 8（Redis 兼容）、Qdrant、MinIO（`pgsty/minio` 兼容镜像）、LiteLLM Proxy（MIT 核心动态路由）、可选 Nginx
 
 ```text

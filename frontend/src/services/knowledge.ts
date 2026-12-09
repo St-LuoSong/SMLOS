@@ -18,6 +18,10 @@ export interface KnowledgeBaseItem {
   lastModifiedAt: string
   createdAt: string
   updatedAt: string
+  accessRole?: 'OWNER' | 'MANAGE' | 'EDIT' | 'READ'
+  canEdit?: boolean
+  canManage?: boolean
+  canDelete?: boolean
 }
 
 export interface UpsertKnowledgeBasePayload {

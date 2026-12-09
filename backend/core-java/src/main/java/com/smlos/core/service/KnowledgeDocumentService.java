@@ -17,6 +17,7 @@ import com.smlos.core.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,6 +64,9 @@ public class KnowledgeDocumentService {
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
     private final ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private KbPermissionService kbPermissionService;
+
     public KnowledgeDocumentService(
             KnowledgeBaseMapper knowledgeBaseMapper,
             KbNodeMapper kbNodeMapper,
@@ -92,7 +96,7 @@ public class KnowledgeDocumentService {
             Long kbId,
             Long nodeId
     ) {
-        requireOwnedKb(currentUser, kbId);
+        requireReadableKb(currentUser, kbId);
         KbNode node = requireNodeInKb(kbId, nodeId);
         List<KnowledgeDocumentDtos.ActiveEditorDto> activeEditors = listActiveEditors(nodeId, currentUser.userId());
         return toDocumentResponse(node, activeEditors, null, "READY");
@@ -197,7 +201,7 @@ public class KnowledgeDocumentService {
             Long kbId,
             Long nodeId
     ) {
-        requireOwnedKb(currentUser, kbId);
+        requireReadableKb(currentUser, kbId);
         requireNodeInKb(kbId, nodeId);
 
         List<KbNodeVersion> versions = kbNodeVersionMapper.selectList(
@@ -344,7 +348,7 @@ public class KnowledgeDocumentService {
             Long kbId,
             String imageId
     ) {
-        requireOwnedKb(currentUser, kbId);
+        requireReadableKb(currentUser, kbId);
         if (imageId == null || !SAFE_IMAGE_ID_PATTERN.matcher(imageId).matches()) {
             throw BusinessException.badRequest(40038, "非法的图片资源标识");
         }
@@ -363,7 +367,7 @@ public class KnowledgeDocumentService {
             Long fileId,
             String assetName
     ) {
-        requireOwnedKb(currentUser, kbId);
+        requireReadableKb(currentUser, kbId);
         if (fileId == null || fileId <= 0) {
             throw BusinessException.badRequest(40039, "非法的源文件标识");
         }
@@ -563,7 +567,17 @@ public class KnowledgeDocumentService {
         );
     }
 
+    private KnowledgeBase requireReadableKb(AuthenticatedUser currentUser, Long kbId) {
+        if (kbPermissionService != null) {
+            return kbPermissionService.requireReadAccess(currentUser, kbId);
+        }
+        return requireOwnedKb(currentUser, kbId);
+    }
+
     private KnowledgeBase requireOwnedKb(AuthenticatedUser currentUser, Long kbId) {
+        if (kbPermissionService != null) {
+            return kbPermissionService.requireEditAccess(currentUser, kbId);
+        }
         KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
         if (kb == null) {
             throw BusinessException.notFound(40420, "课程知识库不存在");

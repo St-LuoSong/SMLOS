@@ -18,6 +18,7 @@ import com.smlos.core.mapper.ExamPaperMapper;
 import com.smlos.core.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -61,6 +62,9 @@ public class ExamGradingService {
     private final MinioStorageService minioStorageService;
     private final MistakeBookService mistakeBookService;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private KbPermissionService kbPermissionService;
 
     public ExamGradingService(
             ExamAttemptMapper attemptMapper,
@@ -724,10 +728,12 @@ public class ExamGradingService {
         if (Objects.equals(attempt.getUserId(), currentUser.userId())) {
             return attempt;
         }
-        // M3 工作组统考允许出卷人或系统管理员查看批改报告
+        // M3 工作组统考允许出卷人、工作组组长/管理员或系统管理员查看批改报告
         if ("GROUP".equalsIgnoreCase(attempt.getExamScope())) {
             ExamPaper paper = paperMapper.selectById(attempt.getPaperId());
             if ((paper != null && Objects.equals(paper.getUserId(), currentUser.userId()))
+                    || (paper != null && paper.getTargetGroupId() != null && kbPermissionService != null
+                    && kbPermissionService.isGroupAdminOrOwner(currentUser.userId(), paper.getTargetGroupId()))
                     || "ADMIN".equalsIgnoreCase(currentUser.role())) {
                 return attempt;
             }
@@ -738,7 +744,7 @@ public class ExamGradingService {
     /**
      * 调分权限隔离（REQ-004 2.9）：
      * - 个人自测（PERSONAL）：作答者本人可调分
-     * - 工作组统考（GROUP）：仅出卷人或管理员可调分，禁止作答者自行改分
+     * - 工作组统考（GROUP）：仅出卷人、工作组 OWNER/ADMIN 或系统管理员可调分，禁止普通作答者自行改分
      */
     boolean canManualAdjust(AuthenticatedUser currentUser, ExamAttempt attempt) {
         if ("GROUP".equalsIgnoreCase(attempt.getExamScope())) {
@@ -746,7 +752,15 @@ public class ExamGradingService {
                 return true;
             }
             ExamPaper paper = paperMapper.selectById(attempt.getPaperId());
-            return paper != null && Objects.equals(paper.getUserId(), currentUser.userId());
+            if (paper == null) {
+                return false;
+            }
+            if (Objects.equals(paper.getUserId(), currentUser.userId())) {
+                return true;
+            }
+            return paper.getTargetGroupId() != null
+                    && kbPermissionService != null
+                    && kbPermissionService.isGroupAdminOrOwner(currentUser.userId(), paper.getTargetGroupId());
         }
         return Objects.equals(attempt.getUserId(), currentUser.userId());
     }

@@ -90,7 +90,7 @@ const navGroups = computed<NavGroup[]>(() => [
   },
   {
     title: '协作空间',
-    items: [{ label: '我的工作组', to: '/collaboration', icon: Users, badge: 'M3', badgeType: 'muted' }],
+    items: [{ label: '我的工作组', to: '/collaboration', icon: Users }],
   },
   {
     title: '系统设置',

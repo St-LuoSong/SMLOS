@@ -8,9 +8,14 @@ import com.smlos.core.dto.UserDtos;
 import com.smlos.core.entity.KnowledgeBase;
 import com.smlos.core.entity.SysUser;
 import com.smlos.core.entity.UserSession;
+import com.smlos.core.entity.Workgroup;
+import com.smlos.core.entity.WorkgroupMember;
 import com.smlos.core.mapper.KnowledgeBaseMapper;
 import com.smlos.core.mapper.SysUserMapper;
 import com.smlos.core.mapper.UserSessionMapper;
+import com.smlos.core.mapper.WorkgroupMapper;
+import com.smlos.core.mapper.WorkgroupMemberMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.smlos.core.security.AuthenticatedUser;
 import com.smlos.core.security.JwtTokenService;
 import com.smlos.core.security.TokenBlacklistService;
@@ -31,6 +36,12 @@ public class UserProfileService {
     private final PasswordEncoder passwordEncoder;
     private final TokenBlacklistService tokenBlacklistService;
     private final JwtTokenService jwtTokenService;
+
+    @Autowired(required = false)
+    private WorkgroupMapper workgroupMapper;
+
+    @Autowired(required = false)
+    private WorkgroupMemberMapper workgroupMemberMapper;
     private final ObjectMapper objectMapper;
 
     public UserProfileService(
@@ -204,6 +215,24 @@ public class UserProfileService {
                     40901,
                     "当前账号名下存在 " + sharedKbCount + " 个已共享给工作组的知识库，请先转让所有权或主动解散共享后再执行注销"
             );
+        }
+
+        // REQ-002 强约束：名下存在含其他成员的工作组组长身份时阻止直接注销（须先转让组长或解散工作组）
+        if (workgroupMapper != null && workgroupMemberMapper != null) {
+            List<Workgroup> ownedGroups = workgroupMapper.selectList(
+                    new LambdaQueryWrapper<Workgroup>().eq(Workgroup::getOwnerUserId, user.getId())
+            );
+            for (Workgroup grp : ownedGroups) {
+                Long memberCnt = workgroupMemberMapper.selectCount(
+                        new LambdaQueryWrapper<WorkgroupMember>().eq(WorkgroupMember::getGroupId, grp.getId())
+                );
+                if (memberCnt != null && memberCnt > 1) {
+                    throw BusinessException.conflict(
+                            40902,
+                            "当前账号仍是工作组「" + grp.getName() + "」的组长（含其他成员），请先转让组长所有权或解散该工作组后再执行注销"
+                    );
+                }
+            }
         }
 
         // 防止系统最后一名管理员误注销

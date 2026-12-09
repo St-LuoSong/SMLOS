@@ -57,8 +57,54 @@ public final class KnowledgeBaseDtos {
             String lastModifiedByName,
             LocalDateTime lastModifiedAt,
             LocalDateTime createdAt,
-            LocalDateTime updatedAt
-    ) {}
+            LocalDateTime updatedAt,
+            String accessRole,
+            boolean canEdit,
+            boolean canManage,
+            boolean canDelete
+    ) {
+        public KbResponse(
+                String id,
+                String ownerUserId,
+                String name,
+                String description,
+                String category,
+                List<String> tags,
+                boolean archived,
+                int sharedGroupCount,
+                long fileCount,
+                long nodeCount,
+                long totalSizeBytes,
+                String lastModifiedBy,
+                String lastModifiedByName,
+                LocalDateTime lastModifiedAt,
+                LocalDateTime createdAt,
+                LocalDateTime updatedAt
+        ) {
+            this(
+                    id,
+                    ownerUserId,
+                    name,
+                    description,
+                    category,
+                    tags,
+                    archived,
+                    sharedGroupCount,
+                    fileCount,
+                    nodeCount,
+                    totalSizeBytes,
+                    lastModifiedBy,
+                    lastModifiedByName,
+                    lastModifiedAt,
+                    createdAt,
+                    updatedAt,
+                    "OWNER",
+                    true,
+                    true,
+                    true
+            );
+        }
+    }
 
     public record KbSourceFileResponse(
             String id,

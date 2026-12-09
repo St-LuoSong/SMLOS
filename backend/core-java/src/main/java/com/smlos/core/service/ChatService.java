@@ -115,13 +115,13 @@ public class ChatService {
         KnowledgeBase kb = null;
         KbNode node = null;
         if (kbId != null) {
-            kb = knowledgeBaseService.requireOwnedKb(currentUser, kbId);
+            kb = knowledgeBaseService.requireReadableKb(currentUser, kbId);
         }
         if (kbNodeId != null) {
             node = requireOwnedNode(currentUser, kbId, kbNodeId);
             if (kbId == null) {
                 kbId = node.getKbId();
-                kb = knowledgeBaseService.requireOwnedKb(currentUser, kbId);
+                kb = knowledgeBaseService.requireReadableKb(currentUser, kbId);
             }
         }
 
@@ -175,7 +175,7 @@ public class ChatService {
         } else if (req.kbId() != null) {
             Long newKbId = parseOptionalId(req.kbId());
             if (newKbId != null) {
-                knowledgeBaseService.requireOwnedKb(currentUser, newKbId);
+                knowledgeBaseService.requireReadableKb(currentUser, newKbId);
                 session.setKbId(newKbId);
                 if (session.getKbNodeId() != null) {
                     KbNode existingNode = kbNodeMapper.selectById(session.getKbNodeId());
@@ -251,7 +251,7 @@ public class ChatService {
         // 1. 强校验关联知识库与节点归属权（防止跨用户越权）
         KbNode focusedNode = null;
         if (session.getKbId() != null) {
-            knowledgeBaseService.requireOwnedKb(currentUser, session.getKbId());
+            knowledgeBaseService.requireReadableKb(currentUser, session.getKbId());
         }
         if (session.getKbNodeId() != null) {
             focusedNode = requireOwnedNode(currentUser, session.getKbId(), session.getKbNodeId());
@@ -629,7 +629,7 @@ public class ChatService {
         if (expectedKbId != null && !expectedKbId.equals(node.getKbId())) {
             throw BusinessException.badRequest(40060, "所选知识节点不属于当前知识库");
         }
-        knowledgeBaseService.requireOwnedKb(currentUser, node.getKbId());
+        knowledgeBaseService.requireReadableKb(currentUser, node.getKbId());
         return node;
     }
 

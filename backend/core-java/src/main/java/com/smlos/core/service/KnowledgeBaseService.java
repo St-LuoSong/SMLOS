@@ -10,11 +10,14 @@ import com.smlos.core.entity.KbNode;
 import com.smlos.core.entity.KbSourceFile;
 import com.smlos.core.entity.KnowledgeBase;
 import com.smlos.core.entity.SysUser;
+import com.smlos.core.entity.WorkgroupKbShare;
 import com.smlos.core.mapper.KbNodeMapper;
 import com.smlos.core.mapper.KbSourceFileMapper;
 import com.smlos.core.mapper.KnowledgeBaseMapper;
 import com.smlos.core.mapper.SysUserMapper;
+import com.smlos.core.mapper.WorkgroupKbShareMapper;
 import com.smlos.core.security.AuthenticatedUser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,6 +64,12 @@ public class KnowledgeBaseService {
     private final ObjectProvider<AiPythonClient> aiPythonClientProvider;
     private final ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private KbPermissionService kbPermissionService;
+
+    @Autowired(required = false)
+    private WorkgroupKbShareMapper workgroupKbShareMapper;
+
     public KnowledgeBaseService(
             KnowledgeBaseMapper knowledgeBaseMapper,
             KbSourceFileMapper sourceFileMapper,
@@ -88,8 +97,18 @@ public class KnowledgeBaseService {
             String archivedMode,
             String sortBy
     ) {
-        LambdaQueryWrapper<KnowledgeBase> query = new LambdaQueryWrapper<KnowledgeBase>()
-                .eq(KnowledgeBase::getOwnerUserId, currentUser.userId());
+        Map<Long, KbPermissionService.AccessLevel> sharedMap = kbPermissionService != null
+                ? kbPermissionService.resolveSharedKbAccessMap(currentUser.userId())
+                : Collections.emptyMap();
+
+        LambdaQueryWrapper<KnowledgeBase> query = new LambdaQueryWrapper<KnowledgeBase>();
+        if (sharedMap.isEmpty()) {
+            query.eq(KnowledgeBase::getOwnerUserId, currentUser.userId());
+        } else {
+            query.and(w -> w.eq(KnowledgeBase::getOwnerUserId, currentUser.userId())
+                    .or()
+                    .in(KnowledgeBase::getId, sharedMap.keySet()));
+        }
 
         if ("active".equalsIgnoreCase(archivedMode)) {
             query.eq(KnowledgeBase::getIsArchived, 0);
@@ -118,14 +137,22 @@ public class KnowledgeBaseService {
 
         Map<Long, String> userNames = resolveUserDisplayNames(mutable);
         return mutable.stream()
-                .map(kb -> buildKbResponse(kb, userNames.getOrDefault(kb.getLastModifiedBy(), "未知用户")))
+                .map(kb -> {
+                    KbPermissionService.AccessLevel level = currentUser.userId().equals(kb.getOwnerUserId())
+                            ? KbPermissionService.AccessLevel.OWNER
+                            : sharedMap.getOrDefault(kb.getId(), KbPermissionService.AccessLevel.READ);
+                    return buildKbResponse(kb, userNames.getOrDefault(kb.getLastModifiedBy(), "未知用户"), level);
+                })
                 .toList();
     }
 
     public KnowledgeBaseDtos.KbResponse getKnowledgeBase(AuthenticatedUser currentUser, Long kbId) {
-        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        KnowledgeBase kb = requireReadableKb(currentUser, kbId);
+        KbPermissionService.AccessLevel level = kbPermissionService != null
+                ? kbPermissionService.resolveAccessLevel(currentUser, kb)
+                : KbPermissionService.AccessLevel.OWNER;
         Map<Long, String> names = resolveUserDisplayNames(List.of(kb));
-        return buildKbResponse(kb, names.getOrDefault(kb.getLastModifiedBy(), currentUser.username()));
+        return buildKbResponse(kb, names.getOrDefault(kb.getLastModifiedBy(), currentUser.username()), level);
     }
 
     @Transactional
@@ -157,7 +184,7 @@ public class KnowledgeBaseService {
             Long kbId,
             KnowledgeBaseDtos.UpdateKbRequest request
     ) {
-        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        KnowledgeBase kb = requireManageableKb(currentUser, kbId);
         kb.setName(request.name().trim());
         kb.setDescription(normalizeOptional(request.description()));
         kb.setCategory(normalizeOptional(request.category()));
@@ -167,26 +194,37 @@ public class KnowledgeBaseService {
         knowledgeBaseMapper.updateById(kb);
 
         KnowledgeBase saved = knowledgeBaseMapper.selectById(kbId);
+        KbPermissionService.AccessLevel level = kbPermissionService != null
+                ? kbPermissionService.resolveAccessLevel(currentUser, saved)
+                : KbPermissionService.AccessLevel.OWNER;
         Map<Long, String> names = resolveUserDisplayNames(List.of(saved));
-        return buildKbResponse(saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()));
+        return buildKbResponse(saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()), level);
     }
 
     @Transactional
     public KnowledgeBaseDtos.KbResponse toggleArchive(AuthenticatedUser currentUser, Long kbId) {
-        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        KnowledgeBase kb = requireManageableKb(currentUser, kbId);
         kb.setIsArchived(Integer.valueOf(1).equals(kb.getIsArchived()) ? 0 : 1);
         kb.setLastModifiedBy(currentUser.userId());
         kb.setLastModifiedAt(LocalDateTime.now());
         knowledgeBaseMapper.updateById(kb);
 
         KnowledgeBase saved = knowledgeBaseMapper.selectById(kbId);
+        KbPermissionService.AccessLevel level = kbPermissionService != null
+                ? kbPermissionService.resolveAccessLevel(currentUser, saved)
+                : KbPermissionService.AccessLevel.OWNER;
         Map<Long, String> names = resolveUserDisplayNames(List.of(saved));
-        return buildKbResponse(saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()));
+        return buildKbResponse(saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()), level);
     }
 
     @Transactional
     public void deleteKnowledgeBase(AuthenticatedUser currentUser, Long kbId) {
         KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        if (workgroupKbShareMapper != null) {
+            workgroupKbShareMapper.delete(
+                    new LambdaQueryWrapper<WorkgroupKbShare>().eq(WorkgroupKbShare::getKbId, kbId)
+            );
+        }
         List<KbSourceFile> files = sourceFileMapper.selectList(
                 new LambdaQueryWrapper<KbSourceFile>().eq(KbSourceFile::getKbId, kbId)
         );
@@ -203,7 +241,7 @@ public class KnowledgeBaseService {
     }
 
     public List<KnowledgeBaseDtos.KbSourceFileResponse> listSourceFiles(AuthenticatedUser currentUser, Long kbId) {
-        requireOwnedKb(currentUser, kbId);
+        requireReadableKb(currentUser, kbId);
         List<KbSourceFile> files = sourceFileMapper.selectList(
                 new LambdaQueryWrapper<KbSourceFile>()
                         .eq(KbSourceFile::getKbId, kbId)
@@ -225,7 +263,7 @@ public class KnowledgeBaseService {
             MultipartFile[] files,
             boolean autoStage2
     ) {
-        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        KnowledgeBase kb = requireEditableKb(currentUser, kbId);
         if (files == null || files.length == 0) {
             throw BusinessException.badRequest(40040, "请选择至少一个文件上传");
         }
@@ -273,7 +311,7 @@ public class KnowledgeBaseService {
             Long kbId,
             Long fileId
     ) {
-        requireOwnedKb(currentUser, kbId);
+        requireReadableKb(currentUser, kbId);
         KbSourceFile file = sourceFileMapper.selectById(fileId);
         if (file == null || !kbId.equals(file.getKbId())) {
             throw BusinessException.notFound(40421, "未找到该原始资料文件");
@@ -301,7 +339,7 @@ public class KnowledgeBaseService {
             Long fileId,
             boolean deleteUneditedNodes
     ) {
-        KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
+        KnowledgeBase kb = requireManageableKb(currentUser, kbId);
         KbSourceFile file = sourceFileMapper.selectById(fileId);
         if (file == null || !kbId.equals(file.getKbId())) {
             throw BusinessException.notFound(40421, "未找到该原始资料文件");
@@ -361,7 +399,7 @@ public class KnowledgeBaseService {
             Long kbId,
             String keyword
     ) {
-        requireOwnedKb(currentUser, kbId);
+        requireReadableKb(currentUser, kbId);
         List<KbNode> allNodes = kbNodeMapper.selectList(
                 new LambdaQueryWrapper<KbNode>()
                         .eq(KbNode::getKbId, kbId)
@@ -417,7 +455,7 @@ public class KnowledgeBaseService {
             Long kbId,
             Long nodeId
     ) {
-        requireOwnedKb(currentUser, kbId);
+        requireReadableKb(currentUser, kbId);
         KbNode node = kbNodeMapper.selectOne(
                 new LambdaQueryWrapper<KbNode>()
                         .eq(KbNode::getId, nodeId)
@@ -439,7 +477,7 @@ public class KnowledgeBaseService {
             Long kbId,
             Long fileId
     ) {
-        requireOwnedKb(currentUser, kbId);
+        requireReadableKb(currentUser, kbId);
         KbSourceFile file = sourceFileMapper.selectById(fileId);
         if (file == null || !kbId.equals(file.getKbId())) {
             throw BusinessException.notFound(40421, "未找到该原始资料文件");
@@ -568,6 +606,27 @@ public class KnowledgeBaseService {
         );
     }
 
+    public KnowledgeBase requireReadableKb(AuthenticatedUser currentUser, Long kbId) {
+        if (kbPermissionService != null) {
+            return kbPermissionService.requireReadAccess(currentUser, kbId);
+        }
+        return requireOwnedKb(currentUser, kbId);
+    }
+
+    public KnowledgeBase requireEditableKb(AuthenticatedUser currentUser, Long kbId) {
+        if (kbPermissionService != null) {
+            return kbPermissionService.requireEditAccess(currentUser, kbId);
+        }
+        return requireOwnedKb(currentUser, kbId);
+    }
+
+    public KnowledgeBase requireManageableKb(AuthenticatedUser currentUser, Long kbId) {
+        if (kbPermissionService != null) {
+            return kbPermissionService.requireManageAccess(currentUser, kbId);
+        }
+        return requireOwnedKb(currentUser, kbId);
+    }
+
     public KnowledgeBase requireOwnedKb(AuthenticatedUser currentUser, Long kbId) {
         KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
         if (kb == null) {
@@ -645,6 +704,14 @@ public class KnowledgeBaseService {
     }
 
     private KnowledgeBaseDtos.KbResponse buildKbResponse(KnowledgeBase kb, String modifierName) {
+        return buildKbResponse(kb, modifierName, KbPermissionService.AccessLevel.OWNER);
+    }
+
+    private KnowledgeBaseDtos.KbResponse buildKbResponse(
+            KnowledgeBase kb,
+            String modifierName,
+            KbPermissionService.AccessLevel level
+    ) {
         List<KbSourceFile> files = sourceFileMapper.selectList(
                 new LambdaQueryWrapper<KbSourceFile>()
                         .select(KbSourceFile::getId, KbSourceFile::getFileSizeBytes)
@@ -657,6 +724,7 @@ public class KnowledgeBaseService {
         Long nodeCount = kbNodeMapper.selectCount(
                 new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kb.getId())
         );
+        KbPermissionService.AccessLevel eff = level != null ? level : KbPermissionService.AccessLevel.OWNER;
 
         return new KnowledgeBaseDtos.KbResponse(
                 String.valueOf(kb.getId()),
@@ -674,7 +742,11 @@ public class KnowledgeBaseService {
                 modifierName,
                 kb.getLastModifiedAt(),
                 kb.getCreatedAt(),
-                kb.getUpdatedAt()
+                kb.getUpdatedAt(),
+                eff.name(),
+                eff.atLeast(KbPermissionService.AccessLevel.EDIT),
+                eff.atLeast(KbPermissionService.AccessLevel.MANAGE),
+                eff.atLeast(KbPermissionService.AccessLevel.OWNER)
         );
     }
 

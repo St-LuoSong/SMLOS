@@ -115,7 +115,7 @@ public class ExamService {
             ExamDtos.GenerateExamRequest req
     ) {
         Long kbId = parseRequiredId(req.kbId(), "知识库 ID 无效");
-        KnowledgeBase kb = knowledgeBaseService.requireOwnedKb(currentUser, kbId);
+        KnowledgeBase kb = knowledgeBaseService.requireReadableKb(currentUser, kbId);
 
         if (req.openAt() != null && req.deadlineAt() != null && !req.deadlineAt().isAfter(req.openAt())) {
             throw BusinessException.badRequest(40071, "考试截止时间必须晚于开放时间");
@@ -400,7 +400,7 @@ public class ExamService {
     ) {
         ExamPaper paper = requireOwnedPaper(currentUser, paperId);
         ExamPaperQuestion question = requirePaperQuestion(paper.getId(), questionId);
-        KnowledgeBase kb = knowledgeBaseService.requireOwnedKb(currentUser, paper.getKbId());
+        KnowledgeBase kb = knowledgeBaseService.requireReadableKb(currentUser, paper.getKbId());
 
         String difficulty = req.difficulty() != null && !req.difficulty().isBlank()
                 ? normalizeEnum(req.difficulty(), VALID_DIFFICULTIES, question.getDifficulty(), "不支持的难度")
@@ -590,7 +590,7 @@ public class ExamService {
             String keyword
     ) {
         if (kbId != null) {
-            knowledgeBaseService.requireOwnedKb(currentUser, kbId);
+            knowledgeBaseService.requireReadableKb(currentUser, kbId);
         }
         LambdaQueryWrapper<KbQuestionBank> query = new LambdaQueryWrapper<KbQuestionBank>()
                 .eq(KbQuestionBank::getOwnerUserId, currentUser.userId())

@@ -105,6 +105,8 @@ const isDark = computed(() => themeStore.resolvedTheme === 'dark')
 const kbId = computed(() => String(route.params.kbId || ''))
 const loading = ref(false)
 const kb = ref<KnowledgeBaseItem | null>(null)
+const canEditKb = computed(() => kb.value?.canEdit !== false)
+const canManageKb = computed(() => kb.value?.canManage !== false)
 const files = ref<KbSourceFileItem[]>([])
 const outlineTree = ref<KbNodeItem[]>([])
 const outlineLoading = ref(false)
@@ -1305,6 +1307,9 @@ onBeforeUnmount(() => {
           <div class="hero-title-row">
             <h2>{{ kb.name }}</h2>
             <span v-if="kb.category" class="hero-cat-pill">{{ kb.category }}</span>
+            <span v-if="kb.accessRole && kb.accessRole !== 'OWNER'" class="hero-cat-pill">
+              共享权限 · {{ kb.accessRole }}
+            </span>
             <span v-if="kb.archived" class="hero-archived-pill">已归档</span>
           </div>
           <p class="hero-desc">
@@ -1330,7 +1335,7 @@ onBeforeUnmount(() => {
             <Sparkles :size="14" />
             <span>基于本库提问</span>
           </button>
-          <button type="button" class="hero-sec-btn" @click="openUploadTab">
+          <button v-if="canEditKb" type="button" class="hero-sec-btn" @click="openUploadTab">
             <Plus :size="14" />
             <span>上传资料</span>
           </button>
@@ -1558,6 +1563,7 @@ onBeforeUnmount(() => {
                 已掌握
               </button>
               <button
+                v-if="canManageKb"
                 type="button"
                 class="sf-delete-trigger"
                 title="批量删除文档"
@@ -1838,7 +1844,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="doc-header-actions">
-                  <button type="button" class="doc-act-btn" @click="enterEditMode(false)">
+                  <button v-if="canEditKb" type="button" class="doc-act-btn" @click="enterEditMode(false)">
                     <Pencil :size="13" />
                     <span>编辑文档</span>
                   </button>

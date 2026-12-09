@@ -12,6 +12,7 @@ import com.smlos.core.mapper.KbNodeMapper;
 import com.smlos.core.mapper.KnowledgeBaseMapper;
 import com.smlos.core.security.AuthenticatedUser;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +44,9 @@ public class KnowledgeNodeService {
     private final AiProviderService aiProviderService;
     private final ObjectProvider<AiPythonClient> aiPythonClientProvider;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private KbPermissionService kbPermissionService;
 
     public KnowledgeNodeService(
             KnowledgeBaseMapper knowledgeBaseMapper,
@@ -677,6 +681,9 @@ public class KnowledgeNodeService {
     }
 
     private KnowledgeBase requireOwnedKb(AuthenticatedUser currentUser, Long kbId) {
+        if (kbPermissionService != null) {
+            return kbPermissionService.requireEditAccess(currentUser, kbId);
+        }
         KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
         if (kb == null) {
             throw BusinessException.notFound(40420, "课程知识库不存在");

@@ -16,6 +16,7 @@ import com.smlos.core.mapper.KnowledgeBaseMapper;
 import com.smlos.core.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -53,6 +54,9 @@ public class KnowledgeExportService {
     private final AiPythonClient aiPythonClient;
     private final TaskSseHub taskSseHub;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private KbPermissionService kbPermissionService;
 
     public KnowledgeExportService(
             KnowledgeBaseMapper knowledgeBaseMapper,
@@ -407,6 +411,9 @@ public class KnowledgeExportService {
     }
 
     private KnowledgeBase requireOwnedKb(AuthenticatedUser currentUser, Long kbId) {
+        if (kbPermissionService != null) {
+            return kbPermissionService.requireReadAccess(currentUser, kbId);
+        }
         KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
         if (kb == null) {
             throw BusinessException.notFound(40420, "课程知识库不存在");

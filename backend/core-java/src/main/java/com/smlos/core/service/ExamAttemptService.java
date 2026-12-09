@@ -68,6 +68,9 @@ public class ExamAttemptService {
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
+    @Autowired(required = false)
+    private KbPermissionService kbPermissionService;
+
     @Autowired
     public ExamAttemptService(
             ExamPaperMapper paperMapper,
@@ -634,10 +637,16 @@ public class ExamAttemptService {
         if (paper == null) {
             throw BusinessException.notFound(40440, "试卷不存在或已删除");
         }
-        if (!Objects.equals(paper.getUserId(), currentUser.userId())) {
-            throw BusinessException.forbidden(40340, "无权访问他人试卷");
+        if (Objects.equals(paper.getUserId(), currentUser.userId())) {
+            return paper;
         }
-        return paper;
+        if ("GROUP".equalsIgnoreCase(paper.getExamScope())
+                && paper.getTargetGroupId() != null
+                && kbPermissionService != null
+                && kbPermissionService.isGroupMember(currentUser.userId(), paper.getTargetGroupId())) {
+            return paper;
+        }
+        throw BusinessException.forbidden(40340, "无权访问他人试卷");
     }
 
     private ExamAttempt requireAttemptOwnership(AuthenticatedUser currentUser, Long attemptId) {

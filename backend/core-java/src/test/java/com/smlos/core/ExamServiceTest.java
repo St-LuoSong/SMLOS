@@ -154,7 +154,7 @@ class ExamServiceTest {
         KnowledgeBase kb = new KnowledgeBase();
         kb.setId(500L);
         kb.setOwnerUserId(101L);
-        when(knowledgeBaseService.requireOwnedKb(alice, 500L)).thenReturn(kb);
+        when(knowledgeBaseService.requireReadableKb(alice, 500L)).thenReturn(kb);
 
         LocalDateTime now = LocalDateTime.now();
         ExamDtos.GenerateExamRequest badReq = new ExamDtos.GenerateExamRequest(
