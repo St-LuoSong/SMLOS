@@ -84,8 +84,8 @@ def chunk_parsed_document(
     return chunks
 
 
-def extract_basic_outline(doc: ParsedDocument, max_nodes: int = 24) -> list[OutlineNode]:
-    """从阶段 1 解析结果中提炼轻量基础目录节点，供 M1 浏览与原文页码锚点跳转。"""
+def extract_basic_outline(doc: ParsedDocument, max_nodes: int = 2000) -> list[OutlineNode]:
+    """从阶段 1 解析结果中提炼全量基础目录节点（移除 24 节点硬截断，保留完整分段文本供连续阅读）。"""
     nodes: list[OutlineNode] = []
     seen_titles: set[str] = set()
 
@@ -93,17 +93,19 @@ def extract_basic_outline(doc: ParsedDocument, max_nodes: int = 24) -> list[Outl
         if len(nodes) >= max_nodes:
             break
         raw_title = (seg.section_title or seg.location_label or f"片段 {seg.page_no}").strip()
-        title = raw_title.lstrip("#").strip()[:120] or seg.location_label
+        title = raw_title.lstrip("#").strip()[:180] or seg.location_label
         dedup_key = f"{title}:{seg.page_no}"
         if dedup_key in seen_titles:
             continue
         seen_titles.add(dedup_key)
 
-        snippet = " ".join(seg.text.split())[:220]
+        cleaned_text = seg.text.strip()
+        if len(cleaned_text) > 8000:
+            cleaned_text = cleaned_text[:8000]
         nodes.append(
             OutlineNode(
                 title=title,
-                summary=snippet,
+                summary=cleaned_text,
                 page_no=seg.page_no,
                 location_label=seg.location_label,
             )

@@ -355,3 +355,58 @@ async def search_kb_chunks(
 
     ranked = sorted(hits_by_id.values(), key=lambda item: item["score"], reverse=True)
     return ranked[:top_k]
+
+
+def list_file_chunks(kb_id: str, file_id: str) -> list[dict[str, Any]]:
+    """按 kb_id + file_id 从 Qdrant 循环 scroll 拉取指定文档的全量切片（不限 20/24 条），按 chunk_index 升序返回。"""
+    settings = get_settings()
+    prefix = f"{settings.qdrant_collection}_"
+    client = create_qdrant_client()
+    chunks_by_index: dict[int, dict[str, Any]] = {}
+    try:
+        collections = [
+            c.name for c in client.get_collections().collections if c.name.startswith(prefix)
+        ]
+        if not collections:
+            return []
+
+        file_filter = models.Filter(
+            must=[
+                models.FieldCondition(key="kb_id", match=models.MatchValue(value=str(kb_id))),
+                models.FieldCondition(key="file_id", match=models.MatchValue(value=str(file_id))),
+            ]
+        )
+
+        for col_name in collections:
+            offset: Any = None
+            while True:
+                points, next_offset = client.scroll(
+                    collection_name=col_name,
+                    scroll_filter=file_filter,
+                    limit=256,
+                    offset=offset,
+                    with_payload=True,
+                    with_vectors=False,
+                )
+                for pt in points:
+                    payload = pt.payload or {}
+                    idx = int(payload.get("chunk_index", 0))
+                    if idx not in chunks_by_index:
+                        chunks_by_index[idx] = {
+                            "chunk_id": str(pt.id),
+                            "chunk_index": idx,
+                            "kb_id": str(payload.get("kb_id") or kb_id),
+                            "file_id": str(payload.get("file_id") or file_id),
+                            "filename": str(payload.get("filename") or ""),
+                            "page_no": payload.get("page_no"),
+                            "location_label": str(payload.get("location_label") or ""),
+                            "section_title": str(payload.get("section_title") or ""),
+                            "text": str(payload.get("text") or ""),
+                        }
+                if next_offset is None or not points:
+                    break
+                offset = next_offset
+    finally:
+        client.close()
+
+    return [chunks_by_index[k] for k in sorted(chunks_by_index.keys())]

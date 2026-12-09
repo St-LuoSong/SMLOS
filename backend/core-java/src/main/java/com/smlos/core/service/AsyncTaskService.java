@@ -324,6 +324,23 @@ public class AsyncTaskService {
         return resp;
     }
 
+    @Transactional
+    public void deleteTask(AuthenticatedUser currentUser, String taskUuid) {
+        AsyncTask task = requireOwnedTask(currentUser, taskUuid);
+        // 若任务仍处于排队或运行态，先写入取消标志避免 Worker 继续回写
+        if ("QUEUED".equals(task.getStatus()) || "RUNNING".equals(task.getStatus())) {
+            StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+            if (redis != null) {
+                try {
+                    redis.opsForValue().set(CANCEL_KEY_PREFIX + taskUuid, "1", Duration.ofHours(1));
+                } catch (Exception ex) {
+                    log.warn("Failed to set cancel flag before deleting task {}: {}", taskUuid, ex.getMessage());
+                }
+            }
+        }
+        asyncTaskMapper.deleteById(task.getId());
+    }
+
     private void syncBasicOutlineNodes(
             Long userId,
             KbSourceFile file,
@@ -364,7 +381,7 @@ public class AsyncTaskService {
             child.setParentId(rootNode.getId());
             child.setNodeType("CONCEPT");
             child.setTitle(truncate(item.title() != null ? item.title() : "知识点 " + sort, 240));
-            child.setSummary(item.summary());
+            child.setSummary(truncate(item.summary(), 500));
             child.setContentMarkdown(item.summary());
             child.setSourceAnchorsJson(buildAnchorJson(
                     file.getId(),

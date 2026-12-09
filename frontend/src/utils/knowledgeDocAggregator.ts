@@ -7,7 +7,7 @@
  * 4. 保留每个切片的 chunkId / pageNo / locationLabel 锚点用于 RAG 溯源与段落级 AI 交互；
  * 5. 支持编辑态 Markdown 标题实时同步大纲、学习状态与重点本本地持久化。
  */
-import type { KbNodeItem, KbSourceFileItem } from '@/services/knowledge'
+import type { FileChunkItem, KbNodeItem, KbSourceFileItem } from '@/services/knowledge'
 
 export type SectionStudyStatus = 'UNREAD' | 'READING' | 'MASTERED'
 
@@ -87,6 +87,7 @@ export interface KbHighlightBookmark {
 
 export interface LocalDocDraft {
   markdown: string
+  html?: string
   updatedAt: string
 }
 
@@ -138,55 +139,42 @@ export function formatWordCount(count: number): string {
 }
 
 /**
- * 识别 PDF 原始目录页 / 索引页噪声切片：
- * - 包含密集点线（连续 6 个以上 `.` / `·` / `…` / `_` 或间隔点 `. . . . .`）
- * - 或高比例行以页码数字结尾且标题含「目录 / Contents / 索引」
+ * 精准识别 PDF 原始目录页 / 索引页噪声切片：
+ * 严格要求包含连续点线（如 ...... 182 / ······ 24 / . . . . .），绝不误伤正常章节正文。
  */
 export function isTocNoiseChunk(title: string, content: string): boolean {
   const raw = (content || '').trim()
-  const normTitle = normalizeSectionTitle(title)
-  const titleLooksLikeToc = /^(目录|目\s*录|contents|table of contents|图目录|表目录|索引|index)$/.test(
-    normTitle,
-  )
+  if (!raw) return false
 
-  if (!raw) {
-    return titleLooksLikeToc
-  }
-
-  // 1. 强信号：密集点线（...... 182 / ······ 24 / . . . . . . 15）
+  // 1. 强信号：密集点线（至少出现 2 处连续点线，如 ...... / ······ / ……… / . . . . .）
   const dotLeaderMatches =
-    raw.match(/(\.{6,}|·{6,}|…{3,}|_{6,}|(?:\.\s){5,}|(?:·\s){5,})/g) || []
+    raw.match(/(\.{5,}|·{5,}|…{3,}|_{8,}|(?:\.\s){4,}|(?:·\s){4,})/g) || []
   if (dotLeaderMatches.length >= 2) {
     return true
   }
 
-  // 2. 单条点线 + 页码模式（如 "1.2 工具调用 ...... 42"）
+  // 2. 单条及以上「点线 + 页码」目录行占比检查
   const lines = raw
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
-  if (lines.length === 0) return titleLooksLikeToc
+  if (lines.length === 0) return false
 
-  let tocLineCount = 0
+  let leaderPageLines = 0
   for (const line of lines) {
-    const hasLeaderAndPage =
-      /(\.{4,}|·{4,}|…{2,}|(?:\.\s){4,})\s*[ivxlcdm\d]{1,5}$/i.test(line)
-    const isShortPageIndex =
-      line.length <= 72 &&
-      /^(\d+(\.\d+)*|第[一二三四五六七八九十百\d]+[章节讲篇])\s+.+\s+\d{1,4}$/.test(line)
-    if (hasLeaderAndPage || isShortPageIndex) {
-      tocLineCount++
+    if (/(\.{4,}|·{4,}|…{2,}|(?:\.\s){4,})\s*[ivxlcdm\d]{1,5}$/i.test(line)) {
+      leaderPageLines++
     }
   }
+  if (leaderPageLines >= 2 && leaderPageLines / lines.length >= 0.3) {
+    return true
+  }
 
-  const ratio = tocLineCount / lines.length
-  if (tocLineCount >= 3 && ratio >= 0.4) {
-    return true
-  }
-  if (titleLooksLikeToc && (dotLeaderMatches.length >= 1 || ratio >= 0.25 || lines.length <= 12)) {
-    return true
-  }
-  return false
+  const normTitle = normalizeSectionTitle(title)
+  const titleLooksLikeToc = /^(目录|目\s*录|contents|table of contents|图目录|表目录)$/.test(
+    normTitle,
+  )
+  return titleLooksLikeToc && dotLeaderMatches.length >= 1
 }
 
 /**
@@ -513,6 +501,128 @@ export function aggregateKbDocuments(
   }
 
   return docs
+}
+
+/**
+ * 使用后端 /api/v1/knowledge-bases/{kbId}/files/{fileId}/chunks 拉取到的全量 Qdrant 切片
+ * 升级单个文档对象（彻底解决 300+ 页大 PDF 仅显示前 24 个摘要节点的历史截断问题）。
+ */
+export function applyFullChunksToDoc(
+  baseDoc: AggregatedDoc,
+  fullChunks: FileChunkItem[],
+): AggregatedDoc {
+  if (!fullChunks || fullChunks.length === 0) {
+    return baseDoc
+  }
+
+  const sorted = [...fullChunks].sort((a, b) => a.chunkIndex - b.chunkIndex)
+  const tocChunks: DocChunkItem[] = []
+  const contentChunks: DocChunkItem[] = []
+  const fileIdStr = baseDoc.fileId || ''
+  const idSeed = baseDoc.fileId || baseDoc.rootNodeId || 'doc'
+
+  for (let i = 0; i < sorted.length; i++) {
+    const raw = sorted[i]
+    const rawText = (raw.text || '').trim()
+    if (!rawText) continue
+    const displayTitle = cleanDisplayTitle(
+      raw.sectionTitle || raw.locationLabel || (raw.pageNo ? `第 ${raw.pageNo} 页` : `片段 ${i + 1}`),
+    )
+    const pageNo = raw.pageNo ?? null
+    const locationLabel = raw.locationLabel || (pageNo ? `第 ${pageNo} 页` : `片段 ${i + 1}`)
+    const item: DocChunkItem = {
+      chunkId: raw.chunkId || `${idSeed}-c-${raw.chunkIndex}`,
+      nodeId: baseDoc.rootNodeId || raw.chunkId || `${idSeed}-c-${raw.chunkIndex}`,
+      chunkIndex: raw.chunkIndex,
+      title: displayTitle,
+      rawMarkdown: rawText,
+      cleanedMarkdown: rawText,
+      fileId: fileIdStr,
+      filename: baseDoc.filename,
+      pageNo,
+      locationLabel,
+      wordCount: countReadableWords(rawText),
+      userEdited: false,
+      sourceFileRemoved: baseDoc.sourceFileRemoved,
+    }
+    if (isTocNoiseChunk(displayTitle, rawText)) {
+      tocChunks.push(item)
+    } else {
+      contentChunks.push(item)
+    }
+  }
+
+  if (contentChunks.length === 0 && tocChunks.length > 0) {
+    while (tocChunks.length > 0) {
+      contentChunks.push(tocChunks.shift()!)
+    }
+  }
+
+  const sections: DocSection[] = []
+  for (const chunk of contentChunks) {
+    const normTitle = normalizeSectionTitle(chunk.title)
+    const cleanedBody = stripDuplicateLeadingHeading(chunk.title, chunk.rawMarkdown)
+    const normalizedChunk: DocChunkItem = {
+      ...chunk,
+      cleanedMarkdown: cleanedBody || chunk.rawMarkdown,
+      wordCount: countReadableWords(cleanedBody || chunk.rawMarkdown),
+    }
+    const prev = sections[sections.length - 1]
+    if (prev && prev.normalizedTitle === normTitle) {
+      prev.chunks.push(normalizedChunk)
+      prev.wordCount += normalizedChunk.wordCount
+      if (normalizedChunk.pageNo !== null) {
+        prev.pageStart =
+          prev.pageStart === null
+            ? normalizedChunk.pageNo
+            : Math.min(prev.pageStart, normalizedChunk.pageNo)
+        prev.pageEnd =
+          prev.pageEnd === null
+            ? normalizedChunk.pageNo
+            : Math.max(prev.pageEnd, normalizedChunk.pageNo)
+        prev.pageRangeLabel =
+          prev.pageStart === prev.pageEnd
+            ? `第 ${prev.pageStart} 页`
+            : `第 ${prev.pageStart}–${prev.pageEnd} 页`
+      }
+    } else {
+      const pageNo = normalizedChunk.pageNo
+      sections.push({
+        id: `doc-sec-${idSeed}-full-${sections.length}`,
+        anchorChunkId: normalizedChunk.chunkId,
+        title: chunk.title,
+        normalizedTitle: normTitle,
+        level: inferHeadingLevel(chunk.title, 1),
+        chunks: [normalizedChunk],
+        pageStart: pageNo,
+        pageEnd: pageNo,
+        pageRangeLabel: pageNo ? `第 ${pageNo} 页` : normalizedChunk.locationLabel,
+        wordCount: normalizedChunk.wordCount,
+        userEdited: false,
+        sourceFileRemoved: baseDoc.sourceFileRemoved,
+      })
+    }
+  }
+
+  const tocPageSet = new Set(
+    tocChunks.map((c) => c.pageNo).filter((p): p is number => p !== null),
+  )
+  const filteredTocPageCount = tocPageSet.size > 0 ? tocPageSet.size : tocChunks.length
+  const totalWordCount = sections.reduce((sum, s) => sum + s.wordCount, 0)
+  const { coreTheme, takeaways } = extractDocDigest(baseDoc.filename, sections)
+
+  return {
+    ...baseDoc,
+    sections,
+    filteredTocChunks: tocChunks,
+    filteredTocPageCount,
+    totalChunks: contentChunks.length + tocChunks.length,
+    deduplicatedSectionCount: sections.length,
+    wordCount: totalWordCount,
+    readingMinutes: Math.max(1, Math.ceil(totalWordCount / 380)),
+    coreTheme,
+    takeaways,
+  }
 }
 
 /** 将聚合后的整篇文档序列化为连贯 Markdown，供飞书式内联编辑器使用 */

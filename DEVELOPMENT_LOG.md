@@ -43,6 +43,18 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **知识库详情页与任务管理页 5 项功能升级及 300+ 页大 PDF 截断修复（`TASK-008` / `TASK-009` 全栈完善，`TASK-014` 前置）**
+  - **修复大体积 PDF（11MB / 316 页 / 1082 切片）预览仅显示 4 个节点的问题**：
+    - 定位并移除 `backend/ai-python/app/services/chunker.py` 中 `extract_basic_outline()` 的 `max_nodes=24` 与 `[:220]` 硬截断，保留完整分段文本。
+    - 新增 Qdrant 循环 `scroll` 全量切片拉取接口 `POST /internal/v1/vectors/file-chunks`（`vector_store.list_file_chunks`）与 Java 鉴权代理接口 `GET /api/v1/knowledge-bases/{kbId}/files/{fileId}/chunks`，让已入库 1082 切片的 316 页大文档无需重传即可立即拉取全量正文。
+    - 收紧 `knowledgeDocAggregator.ts` 的 PDF 目录页过滤规则（仅严格识别含连续点线 `......` / `····` 的目录索引页，零误伤正常章节），并落地 `applyFullChunksToDoc` 聚合升级与 `IntersectionObserver` 底部分块懒加载 + `content-visibility: auto` 渲染优化（1082 切片实测 20ms 完成聚合）。
+  - **知识目录侧边栏「批量删除文件」**：在左侧筛选胶囊行最右侧新增 `删除` 入口，切换至多选操作条（`已选 N 项`、`全选`、`确认删除`、`取消`）与文件勾选框，二次确认后调用 `DELETE /api/v1/knowledge-bases/{kbId}/files/{fileId}?deleteUneditedNodes=true` 同步清理 MinIO 原件、MySQL 切片与 Qdrant 向量并刷新统计。
+  - **「解析与异步任务」操作列新增「删除」按钮**：Java 新增 `DELETE /api/v1/tasks/{taskUuid}`（校验归属权，运行态任务先写 Valkey 取消标记再删除记录），前端 `TaskCenterView.vue` 新增红色警示悬停删除按钮与二次确认弹窗，删除后实时更新列表与顶部统计计数。
+  - **可视化富文本编辑器全面升级（`KnowledgeDocEditor.vue`、`ImageEditorModal.vue`）**：
+    - 吸顶单行分组工具栏新增：字体预览下拉（含宋体/黑体/微软雅黑/楷体/仿宋/Arial/Times New Roman）、中文标准字号（一号~五号）+ `12px~36px` 字号选择、四向对齐（左/中/右/两端）、自定义行列数表格插入与光标聚焦浮现的**表格可视化编辑工具条**（增删行列、向右/向下合并单元格、拆分单元格、5 色表头底色与实线/虚线/极简边框）。
+    - 新增图片上传（按钮、拖拽、`Ctrl+V` 粘贴）及 HTML5 Canvas **内置轻量图片编辑器弹窗**（自由/`16:9`/`4:3`/`1:1` 裁剪、左右 90° 旋转、展示宽度缩放、亮度/对比度微调与图片说明文字）。
+  - **新增「沉浸式阅读模式」（`ImmersiveReaderOverlay.vue`）**：文档右上角一键进入全屏专注阅读（隐藏侧栏、面包屑与目录树，最佳阅读宽 `790px`、行高 `1.8`），底部自动半透明弱化悬浮胶囊栏支持 **洁白模式（`#FFFFFF`）**、**护眼暖纸（`#F6F1E7`）**、**护眼豆沙绿（`#E3EDCD`）**、夜间模式、字号 `A-/A+`、一键滑出左侧浮动目录抽屉及 `Esc` 退出。
+  - **全端验证结果**：Python `pytest -v` **20/20** 通过；Java `mvn package -DskipITs` **43/43** 通过；前端 `vue-tsc --noEmit && vite build` 零错误通过（`11.27s`）；1082 切片大 PDF 聚合压测 20ms 通过。
 - **知识库详情页「知识目录浏览」飞书云文档式前端架构与 UI 重构（`TASK-009` 前端体验升级，`TASK-014` 前置优化）**
   - **数据清洗、PDF 目录过滤与整文聚合引擎（`frontend/src/utils/knowledgeDocAggregator.ts`、`markdown.ts`）**：
     - 无需改动后端接口，前端按文档分组将碎片切片拼接为连续阅读流，同时在每个切片段落 DOM 节点保留 `data-chunk-id` 与 `data-page` 锚点以保持 RAG 溯源能力。

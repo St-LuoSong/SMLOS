@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -24,6 +24,7 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  Maximize2,
   MessageSquareText,
   Pencil,
   Plus,
@@ -37,7 +38,10 @@ import {
   UploadCloud,
   Wand2,
 } from 'lucide-vue-next'
-import KnowledgeDocEditor from '@/components/knowledge/KnowledgeDocEditor.vue'
+import ImmersiveReaderOverlay from '@/components/knowledge/ImmersiveReaderOverlay.vue'
+import KnowledgeDocEditor, {
+  type EditorSavePayload,
+} from '@/components/knowledge/KnowledgeDocEditor.vue'
 import KnowledgeMindmapDialog from '@/components/knowledge/KnowledgeMindmapDialog.vue'
 import { createChatSession, streamChatMessage } from '@/services/chat'
 import { generateExamPaper } from '@/services/exams'
@@ -45,10 +49,12 @@ import { extractApiError } from '@/services/http'
 import {
   deleteKbSourceFile,
   downloadKbSourceFile,
+  fetchKbFileChunks,
   fetchKbOutline,
   fetchKbSourceFiles,
   fetchKnowledgeBaseDetail,
   uploadKbSourceFiles,
+  type FileChunkItem,
   type KbNodeItem,
   type KbSourceFileItem,
   type KnowledgeBaseItem,
@@ -62,6 +68,7 @@ import {
 import { useThemeStore } from '@/stores/theme'
 import {
   aggregateKbDocuments,
+  applyFullChunksToDoc,
   formatWordCount,
   loadAiDigestCache,
   loadKbHighlights,
@@ -105,14 +112,29 @@ const expandedDocKeys = ref<Record<string, boolean>>({})
 const expandedTocKeys = ref<Record<string, boolean>>({})
 const showFilteredTocDrawer = ref(false)
 
-// 双向 ScrollSpy 与高亮反馈状态
+// 双向 ScrollSpy 与长文分块懒加载状态
 const readerScrollRef = ref<HTMLElement | null>(null)
 const sidebarScrollRef = ref<HTMLElement | null>(null)
+const loadMoreSentinelRef = ref<HTMLElement | null>(null)
 const activeSectionId = ref<string | null>(null)
 const flashSectionId = ref<string | null>(null)
+const visibleSectionLimit = ref(28)
 let scrollSpyObserver: IntersectionObserver | null = null
+let sentinelObserver: IntersectionObserver | null = null
 let flashTimer: number | null = null
 let suppressScrollSpyUntil = 0
+
+// 左侧批量删除文件模式
+const batchDeleteMode = ref(false)
+const selectedDeleteFileIds = ref<string[]>([])
+const batchDeleting = ref(false)
+
+// 全量 Qdrant 切片缓存（解决 300+ 页大 PDF 仅显示前 24 个摘要节点问题）
+const fullChunksCache = ref<Record<string, FileChunkItem[]>>({})
+const loadingFullChunksId = ref<string | null>(null)
+
+// 沉浸式阅读模式
+const immersiveOpen = ref(false)
 
 // AI 导读卡片状态
 const aiDigestExpanded = ref(true)
@@ -161,7 +183,29 @@ const acceptAttr =
  * ============================================================================ */
 
 const aggregatedDocs = computed<AggregatedDoc[]>(() =>
-  aggregateKbDocuments(outlineTree.value, files.value),
+  aggregateKbDocuments(outlineTree.value, files.value).map((doc) => {
+    if (doc.fileId && fullChunksCache.value[doc.fileId]?.length) {
+      return applyFullChunksToDoc(doc, fullChunksCache.value[doc.fileId])
+    }
+    return doc
+  }),
+)
+
+const deletableDocs = computed(() => aggregatedDocs.value.filter((d) => Boolean(d.fileId)))
+
+const allDeletableSelected = computed(
+  () =>
+    deletableDocs.value.length > 0 &&
+    deletableDocs.value.every((d) => d.fileId && selectedDeleteFileIds.value.includes(d.fileId)),
+)
+
+const visibleActiveSections = computed<DocSection[]>(() => {
+  if (!activeDoc.value) return []
+  return activeDoc.value.sections.slice(0, visibleSectionLimit.value)
+})
+
+const hasMoreVisibleSections = computed(() =>
+  Boolean(activeDoc.value && visibleSectionLimit.value < activeDoc.value.sections.length),
 )
 
 const totalDeduplicatedNodes = computed(() =>
@@ -398,18 +442,135 @@ function syncActiveDocSelection() {
   const target = existing || docs.find((d) => d.sections.length > 0) || docs[0]
   activeDocKey.value = target.docKey
   expandedDocKeys.value = { [target.docKey]: true }
+  visibleSectionLimit.value = 28
   if (
     !activeSectionId.value ||
     !target.sections.some((s) => s.id === activeSectionId.value)
   ) {
     activeSectionId.value = target.sections[0]?.id || null
   }
+  void ensureFullChunksLoaded(target)
   void nextTick(() => {
     setupScrollSpy()
   })
 }
 
+async function ensureFullChunksLoaded(doc: AggregatedDoc | null) {
+  if (!doc || !doc.fileId || !kbId.value) return
+  if (doc.stage1Status !== 'COMPLETED') return
+  if (fullChunksCache.value[doc.fileId] !== undefined) return
+  loadingFullChunksId.value = doc.fileId
+  try {
+    const res = await fetchKbFileChunks(kbId.value, doc.fileId)
+    fullChunksCache.value = {
+      ...fullChunksCache.value,
+      [doc.fileId]: res.chunks || [],
+    }
+    void nextTick(() => {
+      const refreshed = activeDoc.value
+      if (
+        refreshed &&
+        refreshed.fileId === doc.fileId &&
+        refreshed.sections.length > 0 &&
+        (!activeSectionId.value || !refreshed.sections.some((s) => s.id === activeSectionId.value))
+      ) {
+        activeSectionId.value = refreshed.sections[0].id
+      }
+      setupScrollSpy()
+    })
+  } catch {
+    // 若 Qdrant 无数据或服务离线则静默降级使用现有 kb_node 目录树
+    fullChunksCache.value = {
+      ...fullChunksCache.value,
+      [doc.fileId]: [],
+    }
+  } finally {
+    if (loadingFullChunksId.value === doc.fileId) {
+      loadingFullChunksId.value = null
+    }
+  }
+}
+
+function toggleBatchDeleteMode() {
+  batchDeleteMode.value = !batchDeleteMode.value
+  selectedDeleteFileIds.value = []
+}
+
+function toggleSelectDeleteFile(fileId: string | null) {
+  if (!fileId) return
+  if (selectedDeleteFileIds.value.includes(fileId)) {
+    selectedDeleteFileIds.value = selectedDeleteFileIds.value.filter((id) => id !== fileId)
+  } else {
+    selectedDeleteFileIds.value = [...selectedDeleteFileIds.value, fileId]
+  }
+}
+
+function toggleSelectAllDeleteFiles() {
+  if (allDeletableSelected.value) {
+    selectedDeleteFileIds.value = []
+  } else {
+    selectedDeleteFileIds.value = deletableDocs.value
+      .map((d) => d.fileId)
+      .filter((id): id is string => Boolean(id))
+  }
+}
+
+async function confirmBatchDeleteFiles() {
+  const ids = [...selectedDeleteFileIds.value]
+  if (ids.length === 0 || batchDeleting.value) return
+  try {
+    await ElMessageBox.confirm(
+      '确定要从当前课程知识库中彻底删除所选文档吗？该操作将同步清除对应的所有知识切片与向量检索数据，且不可恢复',
+      `确认批量删除 ${ids.length} 份文档`,
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+  } catch {
+    return
+  }
+
+  batchDeleting.value = true
+  let okCount = 0
+  let failMsg = ''
+  try {
+    for (const fid of ids) {
+      try {
+        await deleteKbSourceFile(kbId.value, fid, true)
+        okCount++
+        const nextCache = { ...fullChunksCache.value }
+        delete nextCache[fid]
+        fullChunksCache.value = nextCache
+        const draftCopy = { ...localDrafts.value }
+        delete draftCopy[`file:${fid}`]
+        localDrafts.value = draftCopy
+      } catch (err) {
+        failMsg = extractApiError(err, '部分文档删除失败')
+      }
+    }
+    saveLocalDocDrafts(kbId.value, localDrafts.value)
+    batchDeleteMode.value = false
+    selectedDeleteFileIds.value = []
+    if (okCount > 0) {
+      ElMessage.success(`已彻底删除 ${okCount} 份文档及其关联切片与向量数据`)
+    }
+    if (failMsg) {
+      ElMessage.warning(failMsg)
+    }
+    await loadData()
+  } finally {
+    batchDeleting.value = false
+  }
+}
+
 function selectAccordionDoc(doc: AggregatedDoc) {
+  if (batchDeleteMode.value) {
+    toggleSelectDeleteFile(doc.fileId)
+    return
+  }
   if (isEditing.value && activeDocKey.value !== doc.docKey) {
     isEditing.value = false
   }
@@ -423,8 +584,10 @@ function selectAccordionDoc(doc: AggregatedDoc) {
   } else {
     // 手风琴效果：平滑展开当前点击文件并收起其他文件
     expandedDocKeys.value = { [doc.docKey]: true }
+    visibleSectionLimit.value = 28
     activeSectionId.value = doc.sections[0]?.id || null
     showFilteredTocDrawer.value = false
+    void ensureFullChunksLoaded(doc)
     void nextTick(() => {
       readerScrollRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
       setupScrollSpy()
@@ -435,9 +598,28 @@ function selectAccordionDoc(doc: AggregatedDoc) {
 function setupScrollSpy() {
   scrollSpyObserver?.disconnect()
   scrollSpyObserver = null
+  sentinelObserver?.disconnect()
+  sentinelObserver = null
   if (isEditing.value || activeTab.value !== 'outline') return
   const rootEl = readerScrollRef.value
   if (!rootEl) return
+
+  // 长文档底部分块懒加载哨兵（每次平滑追加 24 节，防止 1000+ 切片卡顿）
+  if (loadMoreSentinelRef.value && activeDoc.value) {
+    sentinelObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && activeDoc.value) {
+          visibleSectionLimit.value = Math.min(
+            activeDoc.value.sections.length,
+            visibleSectionLimit.value + 24,
+          )
+        }
+      },
+      { root: rootEl, rootMargin: '360px 0px' },
+    )
+    sentinelObserver.observe(loadMoreSentinelRef.value)
+  }
+
   const targets = rootEl.querySelectorAll<HTMLElement>('[data-section-anchor]')
   if (targets.length === 0) return
 
@@ -483,9 +665,20 @@ function jumpToSection(sectionId: string, docKey?: string) {
     activeDocKey.value = docKey
     expandedDocKeys.value = { [docKey]: true }
     viewingDraftMode.value = false
+    visibleSectionLimit.value = 28
   } else if (activeDocDraft.value && viewingDraftMode.value) {
-    // 若当前在查看本地纯文本草稿视图，则切回带锚点的原切片连续流以便精准定位
+    // 若当前在查看本地修订草稿视图，则切回带锚点的原切片连续流以便精准定位
     viewingDraftMode.value = false
+  }
+
+  // 若目标章节位于懒加载窗口之后，立即扩展窗口以便平滑跳转至任意页码
+  const targetDoc =
+    (docKey ? aggregatedDocs.value.find((d) => d.docKey === docKey) : activeDoc.value) || null
+  if (targetDoc) {
+    const idx = targetDoc.sections.findIndex((s) => s.id === sectionId)
+    if (idx >= 0 && idx + 8 > visibleSectionLimit.value) {
+      visibleSectionLimit.value = Math.min(targetDoc.sections.length, idx + 14)
+    }
   }
 
   activeSectionId.value = sectionId
@@ -499,6 +692,7 @@ function jumpToSection(sectionId: string, docKey?: string) {
       triggerHeadingFlash(sectionId)
     }
     scrollSidebarActiveIntoView(sectionId)
+    setupScrollSpy()
   })
 }
 
@@ -744,20 +938,20 @@ function enterEditMode(appendNewSection = false) {
   scrollSpyObserver?.disconnect()
 }
 
-function handleEditorAutoSave(markdown: string) {
+function handleEditorAutoSave(payload: EditorSavePayload) {
   const doc = activeDoc.value
   if (!doc) return
   const now = new Date()
   const stamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
   localDrafts.value = {
     ...localDrafts.value,
-    [doc.docKey]: { markdown, updatedAt: stamp },
+    [doc.docKey]: { markdown: payload.markdown, html: payload.html, updatedAt: stamp },
   }
   saveLocalDocDrafts(kbId.value, localDrafts.value)
 }
 
-function handleEditorSaveAndExit(markdown: string) {
-  handleEditorAutoSave(markdown)
+function handleEditorSaveAndExit(payload: EditorSavePayload) {
+  handleEditorAutoSave(payload)
   isEditing.value = false
   viewingDraftMode.value = true
   ElMessage.success('文档修改已保存至本地工作区，退出编辑模式')
@@ -907,7 +1101,7 @@ async function handleTriggerReparse(file: KbSourceFileItem) {
   }
 }
 
-watch([activeTab, isEditing, viewingDraftMode, activeDocKey], () => {
+watch([activeTab, isEditing, viewingDraftMode, activeDocKey, visibleSectionLimit], () => {
   void nextTick(() => setupScrollSpy())
 })
 
@@ -921,6 +1115,11 @@ onMounted(() => {
       task.status === 'FAILED' ||
       task.status === 'CANCELLED'
     ) {
+      if (task.fileId && fullChunksCache.value[task.fileId] !== undefined) {
+        const copy = { ...fullChunksCache.value }
+        delete copy[task.fileId]
+        fullChunksCache.value = copy
+      }
       void loadData()
     }
   })
@@ -929,6 +1128,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unsubscribeTasks?.()
   scrollSpyObserver?.disconnect()
+  sentinelObserver?.disconnect()
   if (flashTimer) window.clearTimeout(flashTimer)
 })
 </script>
@@ -1076,7 +1276,30 @@ onBeforeUnmount(() => {
               />
             </div>
 
-            <div class="status-filter-pills">
+            <!-- 多选批量删除操作条 vs 常规筛选胶囊行 -->
+            <div v-if="batchDeleteMode" class="batch-delete-bar">
+              <div class="batch-bar-left">
+                <span class="batch-count-text">已选 {{ selectedDeleteFileIds.length }} 项</span>
+                <button type="button" class="batch-link-btn" @click="toggleSelectAllDeleteFiles">
+                  {{ allDeletableSelected ? '取消全选' : '全选' }}
+                </button>
+              </div>
+              <div class="batch-bar-right">
+                <button
+                  type="button"
+                  class="batch-confirm-btn"
+                  :disabled="selectedDeleteFileIds.length === 0 || batchDeleting"
+                  @click="confirmBatchDeleteFiles"
+                >
+                  {{ batchDeleting ? '删除中...' : '确认删除' }}
+                </button>
+                <button type="button" class="batch-cancel-btn" @click="toggleBatchDeleteMode">
+                  取消
+                </button>
+              </div>
+            </div>
+
+            <div v-else class="status-filter-pills">
               <button
                 type="button"
                 class="sf-pill"
@@ -1100,6 +1323,16 @@ onBeforeUnmount(() => {
                 @click="statusFilter = 'MASTERED'"
               >
                 已掌握
+              </button>
+              <button
+                type="button"
+                class="sf-delete-trigger"
+                title="批量删除文档"
+                :disabled="deletableDocs.length === 0"
+                @click="toggleBatchDeleteMode"
+              >
+                <Trash2 :size="12" />
+                <span>删除</span>
               </button>
             </div>
           </div>
@@ -1128,7 +1361,14 @@ onBeforeUnmount(() => {
                   class="acc-file-header"
                   @click="selectAccordionDoc(doc)"
                 >
-                  <span class="acc-chevron">
+                  <input
+                    v-if="batchDeleteMode && doc.fileId"
+                    type="checkbox"
+                    class="batch-file-checkbox"
+                    :checked="selectedDeleteFileIds.includes(doc.fileId)"
+                    @click.stop="toggleSelectDeleteFile(doc.fileId)"
+                  />
+                  <span v-else class="acc-chevron">
                     <ChevronDown v-if="expandedDocKeys[doc.docKey]" :size="14" />
                     <ChevronRight v-else :size="14" />
                   </span>
@@ -1280,6 +1520,7 @@ onBeforeUnmount(() => {
               ref="editorCompRef"
               :doc="activeDoc"
               :initial-markdown="editInitialMarkdown"
+              :initial-html="activeDocDraft?.html || null"
               :kb-id="kbId"
               :kb-name="kb?.name || ''"
               :is-dark="isDark"
@@ -1343,6 +1584,15 @@ onBeforeUnmount(() => {
                   >
                     <Layers :size="13" />
                     <span>{{ viewingDraftMode ? '查看原解析流' : '查看修订版' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="doc-act-btn"
+                    :disabled="activeDoc.sections.length === 0 && !activeDocDraft"
+                    @click="immersiveOpen = true"
+                  >
+                    <Maximize2 :size="13" />
+                    <span>进入沉浸式阅读</span>
                   </button>
                   <button type="button" class="doc-act-btn" @click="enterEditMode(false)">
                     <Pencil :size="13" />
@@ -1450,17 +1700,25 @@ onBeforeUnmount(() => {
                   </div>
                   <div
                     class="feishu-prose markdown-prose"
-                    v-html="renderSafeMarkdown(activeDocDraft.markdown, false)"
+                    v-html="activeDocDraft.html || renderSafeMarkdown(activeDocDraft.markdown, false)"
                   />
                 </article>
 
-                <!-- 连续整文切片流（保留 data-chunk-id & data-page 与段落 Hover 悬浮菜单） -->
+                <!-- 连续整文切片流（保留 data-chunk-id & data-page + 长文分块懒加载防卡顿） -->
                 <article
                   v-else-if="activeDoc.sections.length > 0"
                   class="continuous-article-wrap"
                 >
+                  <div
+                    v-if="loadingFullChunksId && loadingFullChunksId === activeDoc.fileId"
+                    class="full-chunks-loading-bar"
+                  >
+                    <Loader2 :size="14" class="spin-ic" />
+                    <span>正在加载该文档全部解析切片与完整章节内容...</span>
+                  </div>
+
                   <section
-                    v-for="sec in activeDoc.sections"
+                    v-for="sec in visibleActiveSections"
                     :key="sec.id"
                     :id="sec.id"
                     :data-section-anchor="sec.id"
@@ -1541,6 +1799,27 @@ onBeforeUnmount(() => {
                       />
                     </div>
                   </section>
+
+                  <!-- 超长文档分块渐进加载哨兵 -->
+                  <div
+                    v-if="hasMoreVisibleSections"
+                    ref="loadMoreSentinelRef"
+                    class="lazy-load-sentinel"
+                  >
+                    <button
+                      type="button"
+                      class="lazy-load-btn"
+                      @click="
+                        visibleSectionLimit = Math.min(
+                          activeDoc.sections.length,
+                          visibleSectionLimit + 30,
+                        )
+                      "
+                    >
+                      加载更多章节（已渲染 {{ visibleActiveSections.length }} /
+                      {{ activeDoc.sections.length }} 节 · 共 {{ activeDoc.totalChunks }} 切片）
+                    </button>
+                  </div>
 
                   <!-- 被过滤的 PDF 原始目录页可选展开区 -->
                   <section
@@ -1797,6 +2076,17 @@ onBeforeUnmount(() => {
       :is-dark="isDark"
       @jump-section="jumpToSection($event)"
       @ask-ai-mindmap="handleAskAiMindmap"
+    />
+
+    <!-- 沉浸式专注阅读模式全屏层 -->
+    <ImmersiveReaderOverlay
+      :visible="immersiveOpen"
+      :doc="activeDoc"
+      :draft="activeDocDraft"
+      :viewing-draft-mode="viewingDraftMode"
+      :initial-section-id="activeSectionId"
+      @close="immersiveOpen = false"
+      @section-change="activeSectionId = $event"
     />
 
     <!-- 课程重点本侧边抽屉 -->
@@ -3895,6 +4185,185 @@ onBeforeUnmount(() => {
 
 .delete-opt-check {
   white-space: normal;
+}
+
+/* 左侧批量删除模式条与复选框 */
+.sf-delete-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+
+.sf-delete-trigger:hover:not(:disabled) {
+  border-color: #ef4444;
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.sf-delete-trigger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.batch-delete-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+}
+
+.batch-bar-left,
+.batch-bar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.batch-count-text {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #dc2626;
+  white-space: nowrap;
+}
+
+.kb-detail-page.is-dark .batch-count-text {
+  color: #fca5a5;
+}
+
+.batch-link-btn {
+  border: none;
+  background: transparent;
+  color: #4f6ef7;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+.batch-confirm-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: none;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.batch-confirm-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.batch-cancel-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.batch-file-checkbox {
+  width: 15px;
+  height: 15px;
+  accent-color: #ef4444;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* 长文档全量切片加载提示与分块懒加载哨兵 */
+.full-chunks-loading-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(79, 110, 247, 0.08);
+  border: 1px solid rgba(79, 110, 247, 0.24);
+  font-size: 12.5px;
+  color: var(--color-primary);
+}
+
+.doc-section-block {
+  content-visibility: auto;
+  contain-intrinsic-size: 260px;
+}
+
+.lazy-load-sentinel {
+  padding: 18px 0 8px;
+  text-align: center;
+}
+
+.lazy-load-btn {
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-soft);
+  color: var(--color-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.lazy-load-btn:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.feishu-prose :deep(.editor-img-figure) {
+  margin: 16px auto;
+  text-align: center;
+}
+
+.feishu-prose :deep(.editor-img-figure img) {
+  max-width: 100%;
+  border-radius: 10px;
+}
+
+.feishu-prose :deep(.editor-img-figure figcaption) {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+.feishu-prose :deep(table.border-dashed th),
+.feishu-prose :deep(table.border-dashed td) {
+  border: 1px dashed rgba(99, 102, 241, 0.45);
+  padding: 8px 10px;
+}
+
+.feishu-prose :deep(table.border-minimal th),
+.feishu-prose :deep(table.border-minimal td) {
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  padding: 8px 10px;
 }
 
 .spin-ic {

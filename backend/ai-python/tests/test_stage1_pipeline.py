@@ -110,3 +110,28 @@ def test_stage1_dispatch_requires_internal_token():
         },
     )
     assert resp.status_code == 401
+
+
+def test_extract_basic_outline_supports_large_documents_without_24_cap():
+    from app.services.chunker import extract_basic_outline
+    from app.services.parser import ParsedDocument, ParsedSegment
+
+    segments = [
+        ParsedSegment(
+            page_no=i,
+            location_label=f"第 {i} 页",
+            section_title=f"第 {i} 章 深度主题",
+            text=f"第 {i} 页完整正文内容\n" + ("核心知识点详解与推导。" * 25),
+        )
+        for i in range(1, 61)
+    ]
+    doc = ParsedDocument(parser_used="pdfplumber", page_count=60, segments=segments)
+    outline = extract_basic_outline(doc)
+    assert len(outline) == 60
+    assert len(outline[59].summary) > 250
+
+
+def test_file_chunks_endpoint_requires_internal_token():
+    client = TestClient(app)
+    resp = client.post("/internal/v1/vectors/file-chunks", json={"kb_id": "1", "file_id": "2"})
+    assert resp.status_code == 401

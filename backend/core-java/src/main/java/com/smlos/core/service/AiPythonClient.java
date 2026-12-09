@@ -94,6 +94,16 @@ public class AiPythonClient {
     }
 
     /**
+     * 拉取指定原件在 Qdrant 中已入库的全部切片（用于 300+ 页大文档连续阅读，不限分页截断）。
+     */
+    public JsonNode fetchFileChunks(Long kbId, Long fileId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("kb_id", String.valueOf(kbId));
+        body.put("file_id", String.valueOf(fileId));
+        return postInternalJson("/internal/v1/vectors/file-chunks", body, Duration.ofSeconds(30));
+    }
+
+    /**
      * 调用 ai-python 内部流式 RAG 问答接口并逐条解析 SSE 事件回调，保持零缓冲透传。
      */
     public void streamRagChat(

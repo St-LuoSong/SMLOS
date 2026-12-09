@@ -15,7 +15,12 @@ from app.services.exam_gen import generate_exam_questions, regenerate_single_que
 from app.services.exam_grade import grade_exam_items
 from app.services.parser import ProviderRuntime
 from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
-from app.services.vector_store import delete_vectors_by_file, delete_vectors_by_kb, search_kb_chunks
+from app.services.vector_store import (
+    delete_vectors_by_file,
+    delete_vectors_by_kb,
+    list_file_chunks,
+    search_kb_chunks,
+)
 from app.worker.broker import broker
 from app.worker.tasks import ping_worker, process_stage1_document
 
@@ -159,6 +164,11 @@ class VectorSearchRequest(BaseModel):
     embedding_provider: ProviderRuntimePayload | None = None
 
 
+class FileChunksRequest(BaseModel):
+    kb_id: str
+    file_id: str
+
+
 class ChatHistoryItem(BaseModel):
     role: str
     content: str
@@ -292,6 +302,17 @@ async def internal_search_vectors(payload: VectorSearchRequest) -> dict[str, Any
         embedding_provider=emb,
     )
     return {"kb_id": payload.kb_id, "hits": hits}
+
+
+@app.post("/internal/v1/vectors/file-chunks", dependencies=[Depends(verify_internal_token)])
+async def internal_list_file_chunks(payload: FileChunksRequest) -> dict[str, Any]:
+    chunks = list_file_chunks(kb_id=payload.kb_id, file_id=payload.file_id)
+    return {
+        "kb_id": payload.kb_id,
+        "file_id": payload.file_id,
+        "total_chunks": len(chunks),
+        "chunks": chunks,
+    }
 
 
 @app.post("/internal/v1/rag/chat/stream", dependencies=[Depends(verify_internal_token)])

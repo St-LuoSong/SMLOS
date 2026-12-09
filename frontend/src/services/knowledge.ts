@@ -90,6 +90,23 @@ export interface KbOutlineResponse {
   tree: KbNodeItem[]
 }
 
+export interface FileChunkItem {
+  chunkId: string
+  chunkIndex: number
+  pageNo: number | null
+  locationLabel: string
+  sectionTitle: string
+  text: string
+}
+
+export interface FileChunksResponse {
+  kbId: string
+  fileId: string
+  filename: string
+  totalChunks: number
+  chunks: FileChunkItem[]
+}
+
 export async function fetchKnowledgeBases(params?: {
   keyword?: string
   category?: string
@@ -230,6 +247,17 @@ export async function fetchKbNodeDetail(
 ): Promise<KbNodeItem> {
   const { data } = await http.get<ApiEnvelope<KbNodeItem>>(
     `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}`,
+  )
+  return data.data
+}
+
+export async function fetchKbFileChunks(
+  kbId: string,
+  fileId: string,
+): Promise<FileChunksResponse> {
+  const { data } = await http.get<ApiEnvelope<FileChunksResponse>>(
+    `/api/v1/knowledge-bases/${kbId}/files/${fileId}/chunks`,
+    { timeout: 45000 },
   )
   return data.data
 }

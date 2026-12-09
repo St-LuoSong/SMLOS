@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   AlertCircle,
   Clock,
@@ -16,11 +16,13 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  Trash2,
   TrendingUp,
 } from 'lucide-vue-next'
 import { extractApiError } from '@/services/http'
 import {
   cancelAsyncTask,
+  deleteAsyncTask,
   fetchAsyncTasks,
   retryAsyncTask,
   subscribeTaskStream,
@@ -263,6 +265,39 @@ async function handleCancel(item: AsyncTaskItem) {
     ElMessage.success('已取消解析任务')
   } catch (error) {
     ElMessage.error(extractApiError(error, '取消任务失败'))
+  } finally {
+    busyTaskUuid.value = null
+  }
+}
+
+async function handleDeleteTask(item: AsyncTaskItem) {
+  try {
+    await ElMessageBox.confirm(
+      `确定要删除「${item.filename || item.taskUuid}」的解析任务记录吗？${
+        item.status === 'QUEUED' || item.status === 'RUNNING'
+          ? '该任务仍在执行中，删除前将自动终止队列处理。'
+          : '删除后该条记录将从任务列表中移除且不可恢复。'
+      }`,
+      '确认删除任务记录',
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+  } catch {
+    return
+  }
+
+  busyTaskUuid.value = item.taskUuid
+  try {
+    await deleteAsyncTask(item.taskUuid)
+    tasks.value = tasks.value.filter((t) => t.taskUuid !== item.taskUuid)
+    markSyncNow()
+    ElMessage.success('已删除该条解析任务记录')
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '删除任务记录失败'))
   } finally {
     busyTaskUuid.value = null
   }
@@ -564,7 +599,7 @@ onBeforeUnmount(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="195" align="right">
+        <el-table-column label="操作" width="248" align="right">
           <template #default="{ row }">
             <div class="row-action-btns">
               <template v-if="row.status === 'QUEUED' || row.status === 'RUNNING'">
@@ -620,6 +655,17 @@ onBeforeUnmount(() => {
                   详情
                 </button>
               </template>
+
+              <button
+                type="button"
+                class="outline-mini-btn is-delete-hover"
+                title="删除任务记录"
+                :disabled="busyTaskUuid === row.taskUuid"
+                @click="handleDeleteTask(row)"
+              >
+                <Trash2 :size="12" />
+                删除
+              </button>
             </div>
           </template>
         </el-table-column>
@@ -1233,6 +1279,16 @@ onBeforeUnmount(() => {
   border-color: #ef4444;
   color: #ef4444;
   background-color: rgba(239, 68, 68, 0.08);
+}
+
+.outline-mini-btn.is-delete-hover {
+  color: var(--color-text-secondary);
+}
+
+.outline-mini-btn.is-delete-hover:hover:not(:disabled) {
+  border-color: #ef4444;
+  color: #ef4444;
+  background-color: rgba(239, 68, 68, 0.1);
 }
 
 .outline-mini-btn:disabled {

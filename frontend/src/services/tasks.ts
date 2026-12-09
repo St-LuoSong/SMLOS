@@ -46,6 +46,10 @@ export async function cancelAsyncTask(taskUuid: string): Promise<AsyncTaskItem> 
   return data.data
 }
 
+export async function deleteAsyncTask(taskUuid: string): Promise<void> {
+  await http.delete(`/api/v1/tasks/${taskUuid}`)
+}
+
 /**
  * 基于 fetch + ReadableStream 的带 JWT 鉴权 SSE 订阅客户端（避免把 Token 放进 URL query）。
  */

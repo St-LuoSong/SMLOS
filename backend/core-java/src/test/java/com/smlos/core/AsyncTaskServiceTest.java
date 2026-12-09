@@ -172,4 +172,25 @@ class AsyncTaskServiceTest {
         assertThat(resp.status()).isEqualTo("CANCELLED");
         assertThat(file.getStage1Status()).isEqualTo("CANCELLED");
     }
+
+    @Test
+    void deleteTaskRemovesOwnedTaskAndRejectsOtherUsers() {
+        AsyncTask task = new AsyncTask();
+        task.setId(19L);
+        task.setTaskUuid("uuid-del-1");
+        task.setUserId(101L);
+        task.setKbId(301L);
+        task.setStatus("COMPLETED");
+
+        when(asyncTaskMapper.selectOne(any())).thenReturn(task);
+
+        AuthenticatedUser alice = new AuthenticatedUser(101L, "alice", "USER", 1L, "j1", Instant.now().plusSeconds(3600));
+        AuthenticatedUser bob = new AuthenticatedUser(202L, "bob", "USER", 2L, "j2", Instant.now().plusSeconds(3600));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> asyncTaskService.deleteTask(bob, "uuid-del-1"))
+                .hasMessageContaining("无权操作");
+
+        asyncTaskService.deleteTask(alice, "uuid-del-1");
+        org.mockito.Mockito.verify(asyncTaskMapper).deleteById(19L);
+    }
 }

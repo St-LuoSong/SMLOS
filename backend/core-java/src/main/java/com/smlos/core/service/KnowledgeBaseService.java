@@ -419,6 +419,67 @@ public class KnowledgeBaseService {
         return toNodeResponse(node, List.of());
     }
 
+    /**
+     * 拉取指定原件的全量解析切片（来自 Qdrant scroll，不限 20/24 条分页截断），
+     * 解决 300+ 页大 PDF 仅显示前几个摘要节点的问题。
+     */
+    public KnowledgeBaseDtos.FileChunksResponse listSourceFileChunks(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            Long fileId
+    ) {
+        requireOwnedKb(currentUser, kbId);
+        KbSourceFile file = sourceFileMapper.selectById(fileId);
+        if (file == null || !kbId.equals(file.getKbId())) {
+            throw BusinessException.notFound(40421, "未找到该原始资料文件");
+        }
+        AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
+        if (pyClient == null) {
+            return new KnowledgeBaseDtos.FileChunksResponse(
+                    String.valueOf(kbId),
+                    String.valueOf(fileId),
+                    file.getOriginalFilename(),
+                    0,
+                    List.of()
+            );
+        }
+        try {
+            JsonNode resp = pyClient.fetchFileChunks(kbId, fileId);
+            List<KnowledgeBaseDtos.FileChunkItemDto> chunks = new ArrayList<>();
+            JsonNode arr = resp != null ? resp.path("chunks") : null;
+            if (arr != null && arr.isArray()) {
+                for (JsonNode item : arr) {
+                    Integer pageNo = item.has("page_no") && !item.get("page_no").isNull()
+                            ? item.get("page_no").asInt()
+                            : null;
+                    chunks.add(new KnowledgeBaseDtos.FileChunkItemDto(
+                            item.path("chunk_id").asText(""),
+                            item.path("chunk_index").asInt(chunks.size()),
+                            pageNo,
+                            item.path("location_label").asText(""),
+                            item.path("section_title").asText(""),
+                            item.path("text").asText("")
+                    ));
+                }
+            }
+            return new KnowledgeBaseDtos.FileChunksResponse(
+                    String.valueOf(kbId),
+                    String.valueOf(fileId),
+                    file.getOriginalFilename(),
+                    chunks.size(),
+                    chunks
+            );
+        } catch (Exception ex) {
+            return new KnowledgeBaseDtos.FileChunksResponse(
+                    String.valueOf(kbId),
+                    String.valueOf(fileId),
+                    file.getOriginalFilename(),
+                    0,
+                    List.of()
+            );
+        }
+    }
+
     public List<KnowledgeBaseDtos.SourceAnchorDto> parseSourceAnchors(String anchorsJson) {
         if (anchorsJson == null || anchorsJson.isBlank()) {
             return List.of();

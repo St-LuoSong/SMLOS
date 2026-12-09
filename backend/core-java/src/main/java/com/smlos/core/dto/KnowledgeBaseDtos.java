@@ -123,4 +123,21 @@ public final class KnowledgeBaseDtos {
             int totalNodes,
             List<KbNodeResponse> tree
     ) {}
+
+    public record FileChunkItemDto(
+            String chunkId,
+            int chunkIndex,
+            Integer pageNo,
+            String locationLabel,
+            String sectionTitle,
+            String text
+    ) {}
+
+    public record FileChunksResponse(
+            String kbId,
+            String fileId,
+            String filename,
+            int totalChunks,
+            List<FileChunkItemDto> chunks
+    ) {}
 }

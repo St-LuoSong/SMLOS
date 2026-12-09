@@ -3,11 +3,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
   Bold,
   Check,
   Code,
   Columns2,
   Highlighter,
+  ImagePlus,
   Italic,
   Languages,
   Lightbulb,
@@ -19,14 +24,17 @@ import {
   Sigma,
   Sparkles,
   Table2,
+  Trash2,
   Wand2,
   X,
 } from 'lucide-vue-next'
+import ImageEditorModal, {
+  type ImageEditResult,
+} from '@/components/knowledge/ImageEditorModal.vue'
 import { createChatSession, streamChatMessage } from '@/services/chat'
 import { extractApiError } from '@/services/http'
 import {
   countReadableWords,
-  parseOutlineFromMarkdown,
   type AggregatedDoc,
   type EditableOutlineHeading,
 } from '@/utils/knowledgeDocAggregator'
@@ -40,9 +48,55 @@ interface SlashCommandItem {
   kind: 'template' | 'ai'
 }
 
+export interface EditorSavePayload {
+  markdown: string
+  html: string
+}
+
+const FONT_FAMILIES = [
+  { label: '默认字体', value: 'inherit' },
+  { label: '宋体 (SimSun)', value: '"SimSun", "Songti SC", serif' },
+  { label: '黑体 (SimHei)', value: '"SimHei", "Heiti SC", sans-serif' },
+  { label: '微软雅黑 (Microsoft YaHei)', value: '"Microsoft YaHei", "PingFang SC", sans-serif' },
+  { label: '楷体 (KaiTi)', value: '"KaiTi", "Kaiti SC", serif' },
+  { label: '仿宋 (FangSong)', value: '"FangSong", "STFangsong", serif' },
+  { label: 'Arial', value: 'Arial, Helvetica, sans-serif' },
+  { label: 'Times New Roman', value: '"Times New Roman", Times, serif' },
+]
+
+const FONT_SIZES = [
+  { label: '一号 (26pt)', value: '26pt' },
+  { label: '小一 (24pt)', value: '24pt' },
+  { label: '二号 (22pt)', value: '22pt' },
+  { label: '小二 (18pt)', value: '18pt' },
+  { label: '三号 (16pt)', value: '16pt' },
+  { label: '小三 (15pt)', value: '15pt' },
+  { label: '四号 (14pt)', value: '14pt' },
+  { label: '小四 (12pt)', value: '12pt' },
+  { label: '五号 (10.5pt)', value: '10.5pt' },
+  { label: '12px', value: '12px' },
+  { label: '14px', value: '14px' },
+  { label: '16px', value: '16px' },
+  { label: '18px', value: '18px' },
+  { label: '20px', value: '20px' },
+  { label: '24px', value: '24px' },
+  { label: '28px', value: '28px' },
+  { label: '32px', value: '32px' },
+  { label: '36px', value: '36px' },
+]
+
+const HEADER_BG_SWATCHES = [
+  { label: '蓝紫', value: 'rgba(79, 110, 247, 0.16)' },
+  { label: '浅灰', value: 'rgba(148, 163, 184, 0.18)' },
+  { label: '翠绿', value: 'rgba(16, 185, 129, 0.16)' },
+  { label: '暖琥珀', value: 'rgba(245, 158, 11, 0.16)' },
+  { label: '透明', value: 'transparent' },
+]
+
 const props = defineProps<{
   doc: AggregatedDoc
   initialMarkdown: string
+  initialHtml?: string | null
   kbId: string
   kbName: string
   isDark: boolean
@@ -53,35 +107,56 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'outline-sync', headings: EditableOutlineHeading[]): void
   (e: 'cursor-section-change', headingId: string | null): void
-  (e: 'auto-save', markdown: string): void
-  (e: 'save-and-exit', markdown: string): void
+  (e: 'auto-save', payload: EditorSavePayload): void
+  (e: 'save-and-exit', payload: EditorSavePayload): void
   (e: 'cancel'): void
   (e: 'restore-original'): void
 }>()
 
 const router = useRouter()
 
-const content = ref(props.initialMarkdown)
-const editorRef = ref<HTMLTextAreaElement | null>(null)
+const canvasRef = ref<HTMLElement | null>(null)
+const imageInputRef = ref<HTMLInputElement | null>(null)
+const currentHtml = ref('')
+const currentPlainText = ref('')
 const splitPreview = ref(false)
 const showAiCallout = ref(true)
+const selectedFontFamily = ref('inherit')
+const selectedFontSize = ref('16px')
 const autoSavedLabel = ref(
   props.draftSavedAt ? `已自动保存 ${props.draftSavedAt}` : '编辑中 · 自动保存已开启',
 )
 
+// 表格插入 Popover 参数
+const tablePopoverOpen = ref(false)
+const newTableRows = ref(3)
+const newTableCols = ref(3)
+
+// 表格悬浮编辑工具条状态
+const activeTableEl = ref<HTMLTableElement | null>(null)
+const activeCellEl = ref<HTMLTableCellElement | null>(null)
+const tableToolbarVisible = ref(false)
+const tableToolbarPos = ref<{ top: number; left: number }>({ top: 0, left: 0 })
+
+// 图片编辑器弹窗状态
+const imageEditorVisible = ref(false)
+const editingImgEl = ref<HTMLImageElement | null>(null)
+const editingImgSrc = ref('')
+const editingImgWidthPct = ref(85)
+const editingImgCaption = ref('')
+const isDragOverImage = ref(false)
+
 // 划词悬浮菜单状态
 const selectionMenuVisible = ref(false)
 const selectionText = ref('')
-const selectionRange = ref<{ start: number; end: number }>({ start: 0, end: 0 })
 const selectionPos = ref<{ top: number; left: number }>({ top: 12, left: 24 })
+let savedRange: Range | null = null
 
 // `/` 斜杠命令面板状态
 const slashOpen = ref(false)
-const slashFilter = ref('')
-const slashTriggerIndex = ref(-1)
 const slashActiveIdx = ref(0)
 
-// 流式 AI 辅助状态（真实调用 Chat Session SSE）
+// 流式 AI 辅助状态
 const aiAssistOpen = ref(false)
 const aiAssistTitle = ref('')
 const aiAssistLoading = ref(false)
@@ -92,314 +167,720 @@ let aiAbortController: AbortController | null = null
 let autoSaveTimer: number | null = null
 
 const SLASH_COMMANDS: SlashCommandItem[] = [
-  {
-    id: 'ai-compare-table',
-    label: 'AI 生成对照表',
-    desc: '基于当前章节自动提炼概念对比 Markdown 表格',
-    tag: 'AI',
-    kind: 'ai',
-  },
-  {
-    id: 'ai-extract-points',
-    label: 'AI 自动提取要点',
-    desc: '总结当前段落的 3~5 条考试核心要点清单',
-    tag: 'AI',
-    kind: 'ai',
-  },
-  {
-    id: 'ai-polish-paragraph',
-    label: 'AI 智能润色当前段',
-    desc: '优化学术表达、理顺逻辑并补充关键术语',
-    tag: 'AI',
-    kind: 'ai',
-  },
-  {
-    id: 'tpl-table',
-    label: '插入 Markdown 对照表',
-    desc: '快速插入 3 列结构化对比表格模板',
-    tag: '排版',
-    kind: 'template',
-  },
-  {
-    id: 'tpl-math',
-    label: '插入 LaTeX 公式块',
-    desc: '插入多行块级公式容器（支持实时渲染）',
-    tag: '公式',
-    kind: 'template',
-  },
-  {
-    id: 'tpl-code',
-    label: '插入代码块',
-    desc: '插入带语言标识的围栏代码块',
-    tag: '代码',
-    kind: 'template',
-  },
-  {
-    id: 'tpl-callout',
-    label: '插入重点批注引用',
-    desc: '插入高亮复习提示或易错点说明区块',
-    tag: '批注',
-    kind: 'template',
-  },
+  { id: 'ai-compare-table', label: 'AI 生成对照表', desc: '基于当前章节自动提炼概念对比表格', tag: 'AI', kind: 'ai' },
+  { id: 'ai-extract-points', label: 'AI 自动提取要点', desc: '总结当前内容的 3~5 条核心考点', tag: 'AI', kind: 'ai' },
+  { id: 'ai-polish-paragraph', label: 'AI 智能润色当前段', desc: '优化学术表达与结构逻辑', tag: 'AI', kind: 'ai' },
+  { id: 'tpl-table', label: '插入 3×3 富文本表格', desc: '支持表头配色、行列增删与单元格合并', tag: '表格', kind: 'template' },
+  { id: 'tpl-image', label: '上传并插入图片', desc: '支持裁剪、旋转、亮度对比度与说明文字', tag: '图片', kind: 'template' },
+  { id: 'tpl-math', label: '插入 LaTeX 公式块', desc: '插入结构化公式卡片', tag: '公式', kind: 'template' },
+  { id: 'tpl-code', label: '插入代码块', desc: '插入等宽代码展示区块', tag: '代码', kind: 'template' },
+  { id: 'tpl-callout', label: '插入重点批注引用', desc: '插入高亮复习提示区块', tag: '批注', kind: 'template' },
 ]
 
-const filteredSlashCommands = computed(() => {
-  const kw = slashFilter.value.trim().toLowerCase()
-  if (!kw) return SLASH_COMMANDS
-  return SLASH_COMMANDS.filter(
-    (cmd) =>
-      cmd.label.toLowerCase().includes(kw) ||
-      cmd.desc.toLowerCase().includes(kw) ||
-      cmd.id.toLowerCase().includes(kw),
-  )
-})
+const wordCount = computed(() => countReadableWords(currentPlainText.value))
+const liveHeadings = ref<EditableOutlineHeading[]>([])
 
-const wordCount = computed(() => countReadableWords(content.value))
-const liveHeadings = computed(() => parseOutlineFromMarkdown(content.value))
-const previewHtml = computed(() => renderSafeMarkdown(content.value, false))
-
-watch(
-  () => props.initialMarkdown,
-  (nextVal) => {
-    content.value = nextVal
-    emitOutlineAndCursor()
-  },
-)
-
-watch(content, (nextVal) => {
-  emitOutlineAndCursor()
-  if (autoSaveTimer) {
-    window.clearTimeout(autoSaveTimer)
+function initCanvasContent() {
+  const html =
+    props.initialHtml && props.initialHtml.trim()
+      ? props.initialHtml
+      : renderSafeMarkdown(props.initialMarkdown, false) || '<p><br></p>'
+  currentHtml.value = html
+  if (canvasRef.value) {
+    canvasRef.value.innerHTML = html
+    currentPlainText.value = canvasRef.value.innerText || ''
+    syncHeadingsFromDom()
   }
+}
+
+function buildSavePayload(): EditorSavePayload {
+  const html = canvasRef.value?.innerHTML || currentHtml.value
+  const text = canvasRef.value?.innerText || currentPlainText.value
+  return {
+    markdown: text,
+    html,
+  }
+}
+
+function scheduleAutoSave() {
+  if (!canvasRef.value) return
+  currentHtml.value = canvasRef.value.innerHTML
+  currentPlainText.value = canvasRef.value.innerText || ''
+  syncHeadingsFromDom()
+
+  if (autoSaveTimer) window.clearTimeout(autoSaveTimer)
   autoSavedLabel.value = '正在自动保存...'
   autoSaveTimer = window.setTimeout(() => {
     const now = new Date()
-    const hh = String(now.getHours()).padStart(2, '0')
-    const mm = String(now.getMinutes()).padStart(2, '0')
-    const ss = String(now.getSeconds()).padStart(2, '0')
-    autoSavedLabel.value = `已自动保存 ${hh}:${mm}:${ss}`
-    emit('auto-save', nextVal)
+    const stamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
+    autoSavedLabel.value = `已自动保存 ${stamp}`
+    emit('auto-save', buildSavePayload())
   }, 650)
-})
-
-function emitOutlineAndCursor() {
-  const headings = liveHeadings.value
-  emit('outline-sync', headings)
-  updateCursorHeading(headings)
 }
 
-function updateCursorHeading(headings = liveHeadings.value) {
-  const el = editorRef.value
-  if (!el || headings.length === 0) {
-    emit('cursor-section-change', headings[0]?.id ?? null)
+function syncHeadingsFromDom() {
+  const el = canvasRef.value
+  if (!el) return
+  const nodes = el.querySelectorAll<HTMLElement>('h1, h2, h3')
+  const list: EditableOutlineHeading[] = []
+  nodes.forEach((h, idx) => {
+    const tag = h.tagName.toLowerCase()
+    const level = (tag === 'h1' ? 1 : tag === 'h2' ? 2 : 3) as 1 | 2 | 3
+    const hid = `rich-h-${idx}`
+    h.setAttribute('data-edit-heading-id', hid)
+    const title = (h.textContent || '').trim() || `未命名标题 ${idx + 1}`
+    list.push({ id: hid, title, level, lineIndex: idx })
+  })
+  liveHeadings.value = list
+  emit('outline-sync', list)
+  updateActiveHeadingFromSelection()
+}
+
+function updateActiveHeadingFromSelection() {
+  const el = canvasRef.value
+  if (!el || liveHeadings.value.length === 0) {
+    emit('cursor-section-change', null)
     return
   }
-  const pos = el.selectionStart || 0
-  const currentLine = content.value.slice(0, pos).split('\n').length - 1
-  let activeId: string | null = headings[0]?.id ?? null
+  const sel = window.getSelection()
+  if (!sel || sel.rangeCount === 0) {
+    emit('cursor-section-change', liveHeadings.value[0]?.id ?? null)
+    return
+  }
+  let node: Node | null = sel.anchorNode
+  while (node && node !== el) {
+    if (node instanceof HTMLElement && node.hasAttribute('data-edit-heading-id')) {
+      emit('cursor-section-change', node.getAttribute('data-edit-heading-id'))
+      return
+    }
+    node = node.parentNode
+  }
+  // 找选区之前最近的标题元素
+  const headings = Array.from(el.querySelectorAll<HTMLElement>('[data-edit-heading-id]'))
+  const anchorEl =
+    sel.anchorNode instanceof HTMLElement ? sel.anchorNode : sel.anchorNode?.parentElement
+  if (!anchorEl) return
+  const anchorRect = anchorEl.getBoundingClientRect()
+  let bestId = liveHeadings.value[0]?.id ?? null
   for (const h of headings) {
-    if (h.lineIndex <= currentLine) {
-      activeId = h.id
-    } else {
-      break
+    if (h.getBoundingClientRect().top <= anchorRect.top + 8) {
+      bestId = h.getAttribute('data-edit-heading-id') || bestId
     }
   }
-  emit('cursor-section-change', activeId)
+  emit('cursor-section-change', bestId)
 }
 
-/** 供父组件点击左侧大纲时精准跳转到编辑器对应行 */
-function scrollToLine(lineIndex: number) {
-  const el = editorRef.value
+function scrollToLine(headingIndex: number) {
+  const el = canvasRef.value
   if (!el) return
-  const lines = content.value.split('\n')
-  let charOffset = 0
-  for (let i = 0; i < Math.min(lineIndex, lines.length); i++) {
-    charOffset += lines[i].length + 1
+  const target = el.querySelector<HTMLElement>(`[data-edit-heading-id="rich-h-${headingIndex}"]`)
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const range = document.createRange()
+    range.selectNodeContents(target)
+    range.collapse(false)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(range)
+    emit('cursor-section-change', `rich-h-${headingIndex}`)
   }
-  el.focus()
-  el.setSelectionRange(charOffset, charOffset)
-  // 估算滚动位置（单行约 27px）
-  const approxTop = Math.max(0, lineIndex * 27 - 80)
-  el.scrollTo({ top: approxTop, behavior: 'smooth' })
-  updateCursorHeading()
 }
 
-defineExpose({
-  scrollToLine,
-})
+defineExpose({ scrollToLine })
 
-function applyWrap(prefix: string, suffix = '', placeholder = '文本') {
-  const el = editorRef.value
-  if (!el) return
-  const start = el.selectionStart
-  const end = el.selectionEnd
-  const selected = content.value.slice(start, end) || placeholder
-  const next =
-    content.value.slice(0, start) + prefix + selected + suffix + content.value.slice(end)
-  content.value = next
+/* ============================================================================
+ * 富文本格式化命令（字体 / 字号 / 对齐 / 标题 / 粗斜高亮 / 列表 / 引用 / 公式）
+ * ============================================================================ */
+
+function saveCurrentSelection() {
+  const sel = window.getSelection()
+  if (sel && sel.rangeCount > 0 && canvasRef.value?.contains(sel.anchorNode)) {
+    savedRange = sel.getRangeAt(0).cloneRange()
+  }
+}
+
+function restoreSavedSelection() {
+  if (!savedRange) return
+  const sel = window.getSelection()
+  if (!sel) return
+  sel.removeAllRanges()
+  sel.addRange(savedRange)
+}
+
+function runExec(cmd: string, value?: string) {
+  canvasRef.value?.focus()
+  restoreSavedSelection()
+  document.execCommand(cmd, false, value)
+  scheduleAutoSave()
+}
+
+function applyHeadingBlock(tag: 'h1' | 'h2' | 'h3' | 'p') {
+  runExec('formatBlock', tag)
+}
+
+function applyInlineStyle(styleProp: 'fontFamily' | 'fontSize', styleVal: string) {
+  canvasRef.value?.focus()
+  restoreSavedSelection()
+  const sel = window.getSelection()
+  if (!sel || sel.rangeCount === 0) return
+  const range = sel.getRangeAt(0)
+
+  if (range.collapsed) {
+    // 若未选中文本，直接应用到当前块元素
+    let block: Node | null = range.startContainer
+    while (block && block !== canvasRef.value && !(block instanceof HTMLElement && /^(P|DIV|H1|H2|H3|LI|TD|TH|BLOCKQUOTE)$/.test(block.tagName))) {
+      block = block.parentNode
+    }
+    if (block instanceof HTMLElement && block !== canvasRef.value) {
+      block.style[styleProp] = styleVal
+    } else if (canvasRef.value) {
+      canvasRef.value.style[styleProp] = styleVal
+    }
+  } else {
+    const span = document.createElement('span')
+    span.style[styleProp] = styleVal
+    try {
+      const fragment = range.extractContents()
+      span.appendChild(fragment)
+      range.insertNode(span)
+      range.selectNodeContents(span)
+      sel.removeAllRanges()
+      sel.addRange(range)
+    } catch {
+      if (styleProp === 'fontFamily') {
+        document.execCommand('fontName', false, styleVal)
+      }
+    }
+  }
+  saveCurrentSelection()
+  scheduleAutoSave()
+}
+
+function handleFontFamilyChange(val: string) {
+  selectedFontFamily.value = val
+  applyInlineStyle('fontFamily', val)
+}
+
+function handleFontSizeChange(val: string) {
+  selectedFontSize.value = val
+  applyInlineStyle('fontSize', val)
+}
+
+function applyHighlightMark() {
+  canvasRef.value?.focus()
+  restoreSavedSelection()
+  const sel = window.getSelection()
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+    ElMessage.info('请先选中需要高亮标记的文本')
+    return
+  }
+  const range = sel.getRangeAt(0)
+  const mark = document.createElement('mark')
+  mark.className = 'md-highlight'
+  try {
+    mark.appendChild(range.extractContents())
+    range.insertNode(mark)
+  } catch {
+    document.execCommand('hiliteColor', false, 'rgba(250, 204, 21, 0.35)')
+  }
   selectionMenuVisible.value = false
-  void nextTick(() => {
-    el.focus()
-    const newStart = start + prefix.length
-    el.setSelectionRange(newStart, newStart + selected.length)
+  scheduleAutoSave()
+}
+
+function insertHtmlSnippet(html: string) {
+  canvasRef.value?.focus()
+  restoreSavedSelection()
+  document.execCommand('insertHTML', false, html)
+  scheduleAutoSave()
+}
+
+function insertFormulaBlock() {
+  insertHtmlSnippet(
+    `<div class="md-math-card" contenteditable="true"><span class="md-math-badge" contenteditable="false">Formula</span><div class="md-math-formula">Agent = LLM + Planning + Memory + Tool Use</div></div><p><br></p>`,
+  )
+}
+
+function insertCodeBlock() {
+  insertHtmlSnippet(
+    `<pre class="md-code-block"><code>// 在此编写代码或伪代码\nfunction solve(x) {\n  return x;\n}</code></pre><p><br></p>`,
+  )
+}
+
+/* ============================================================================
+ * 表格插入与可视化悬浮编辑（增删行列 / 合并拆分 / 表头底色 / 边框样式）
+ * ============================================================================ */
+
+function insertCustomTable(rows = newTableRows.value, cols = newTableCols.value) {
+  const rCount = Math.max(2, Math.min(12, rows))
+  const cCount = Math.max(2, Math.min(10, cols))
+  const headerCells = Array.from({ length: cCount }, (_, idx) => `<th>列标题 ${idx + 1}</th>`).join('')
+  const bodyRows = Array.from({ length: rCount - 1 }, () => {
+    const tds = Array.from({ length: cCount }, () => '<td>待填写</td>').join('')
+    return `<tr>${tds}</tr>`
+  }).join('')
+  const html = `<div class="editor-table-wrap"><table class="editor-rich-table border-solid"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table></div><p><br></p>`
+  tablePopoverOpen.value = false
+  insertHtmlSnippet(html)
+}
+
+function syncTableToolbarPosition() {
+  const sel = window.getSelection()
+  const canvas = canvasRef.value
+  if (!sel || sel.rangeCount === 0 || !canvas) {
+    tableToolbarVisible.value = false
+    return
+  }
+  let node: Node | null = sel.anchorNode
+  let cell: HTMLTableCellElement | null = null
+  let table: HTMLTableElement | null = null
+  while (node && node !== canvas) {
+    if (!cell && node instanceof HTMLTableCellElement) cell = node
+    if (!table && node instanceof HTMLTableElement) table = node
+    node = node.parentNode
+  }
+  if (cell && table) {
+    activeCellEl.value = cell
+    activeTableEl.value = table
+    const stageRect = canvas.parentElement?.getBoundingClientRect()
+    const tblRect = table.getBoundingClientRect()
+    if (stageRect) {
+      tableToolbarPos.value = {
+        top: Math.max(6, tblRect.top - stageRect.top - 44),
+        left: Math.max(8, tblRect.left - stageRect.left),
+      }
+    }
+    tableToolbarVisible.value = true
+  } else {
+    activeCellEl.value = null
+    activeTableEl.value = null
+    tableToolbarVisible.value = false
+  }
+}
+
+function tableAddRow(position: 'above' | 'below') {
+  const cell = activeCellEl.value
+  const table = activeTableEl.value
+  if (!cell || !table) return
+  const tr = cell.closest('tr')
+  if (!tr || !tr.parentElement) return
+  const colCount = Array.from(tr.cells).reduce((sum, c) => sum + (c.colSpan || 1), 0)
+  const newTr = document.createElement('tr')
+  const cellTag = tr.parentElement.tagName === 'THEAD' && position === 'above' ? 'th' : 'td'
+  for (let i = 0; i < colCount; i++) {
+    const c = document.createElement(cellTag)
+    c.textContent = '新内容'
+    newTr.appendChild(c)
+  }
+  if (position === 'above') {
+    tr.parentElement.insertBefore(newTr, tr)
+  } else if (tr.parentElement.tagName === 'THEAD') {
+    const tbody = table.tBodies[0] || table.appendChild(document.createElement('tbody'))
+    tbody.insertBefore(newTr, tbody.firstChild)
+  } else {
+    tr.parentElement.insertBefore(newTr, tr.nextSibling)
+  }
+  scheduleAutoSave()
+}
+
+function tableDeleteRow() {
+  const cell = activeCellEl.value
+  const table = activeTableEl.value
+  if (!cell || !table) return
+  if (table.rows.length <= 1) {
+    table.closest('.editor-table-wrap')?.remove()
+    tableToolbarVisible.value = false
+  } else {
+    cell.closest('tr')?.remove()
+  }
+  scheduleAutoSave()
+}
+
+function tableAddCol(position: 'left' | 'right') {
+  const cell = activeCellEl.value
+  const table = activeTableEl.value
+  if (!cell || !table) return
+  const colIdx = cell.cellIndex
+  Array.from(table.rows).forEach((row) => {
+    const isHead = row.parentElement?.tagName === 'THEAD'
+    const newCell = document.createElement(isHead ? 'th' : 'td')
+    newCell.textContent = isHead ? '新列' : '待填写'
+    const targetIdx = position === 'left' ? colIdx : colIdx + 1
+    if (targetIdx >= row.cells.length) {
+      row.appendChild(newCell)
+    } else {
+      row.insertBefore(newCell, row.cells[targetIdx])
+    }
+  })
+  scheduleAutoSave()
+}
+
+function tableDeleteCol() {
+  const cell = activeCellEl.value
+  const table = activeTableEl.value
+  if (!cell || !table) return
+  const colIdx = cell.cellIndex
+  const firstRowCols = table.rows[0]?.cells.length || 0
+  if (firstRowCols <= 1) {
+    table.closest('.editor-table-wrap')?.remove()
+    tableToolbarVisible.value = false
+  } else {
+    Array.from(table.rows).forEach((row) => {
+      if (row.cells[colIdx]) row.deleteCell(colIdx)
+    })
+  }
+  scheduleAutoSave()
+}
+
+function tableMergeRight() {
+  const cell = activeCellEl.value
+  if (!cell) return
+  const next = cell.nextElementSibling as HTMLTableCellElement | null
+  if (!next) {
+    ElMessage.info('右侧没有可合并的相邻单元格')
+    return
+  }
+  cell.colSpan = (cell.colSpan || 1) + (next.colSpan || 1)
+  if (next.textContent?.trim()) {
+    cell.innerHTML = `${cell.innerHTML} ${next.innerHTML}`
+  }
+  next.remove()
+  scheduleAutoSave()
+}
+
+function tableMergeDown() {
+  const cell = activeCellEl.value
+  if (!cell) return
+  const tr = cell.closest('tr')
+  const nextTr = tr?.nextElementSibling as HTMLTableRowElement | null
+  if (!nextTr) {
+    ElMessage.info('下方没有可合并的相邻行')
+    return
+  }
+  const belowCell = nextTr.cells[cell.cellIndex]
+  if (!belowCell) {
+    ElMessage.info('下方无对齐单元格可合并')
+    return
+  }
+  cell.rowSpan = (cell.rowSpan || 1) + (belowCell.rowSpan || 1)
+  if (belowCell.textContent?.trim()) {
+    cell.innerHTML = `${cell.innerHTML}<br>${belowCell.innerHTML}`
+  }
+  belowCell.remove()
+  scheduleAutoSave()
+}
+
+function tableSplitCell() {
+  const cell = activeCellEl.value
+  if (!cell) return
+  const cs = cell.colSpan || 1
+  const rs = cell.rowSpan || 1
+  if (cs <= 1 && rs <= 1) {
+    ElMessage.info('当前单元格未被合并，无需拆分')
+    return
+  }
+  const tr = cell.closest('tr')
+  cell.colSpan = 1
+  cell.rowSpan = 1
+  if (cs > 1 && tr) {
+    for (let i = 1; i < cs; i++) {
+      const td = document.createElement(cell.tagName.toLowerCase())
+      td.textContent = ''
+      tr.insertBefore(td, cell.nextSibling)
+    }
+  }
+  if (rs > 1 && tr) {
+    let curRow = tr.nextElementSibling as HTMLTableRowElement | null
+    for (let r = 1; r < rs && curRow; r++) {
+      for (let c = 0; c < cs; c++) {
+        const td = document.createElement('td')
+        td.textContent = ''
+        const refCell = curRow.cells[cell.cellIndex] || null
+        curRow.insertBefore(td, refCell)
+      }
+      curRow = curRow.nextElementSibling as HTMLTableRowElement | null
+    }
+  }
+  scheduleAutoSave()
+}
+
+function tableSetHeaderBg(color: string) {
+  const table = activeTableEl.value
+  if (!table) return
+  const headerCells = table.querySelectorAll<HTMLElement>('thead th, thead td')
+  const targets =
+    headerCells.length > 0
+      ? Array.from(headerCells)
+      : Array.from(table.rows[0]?.cells || [])
+  targets.forEach((el) => {
+    el.style.backgroundColor = color
+  })
+  scheduleAutoSave()
+}
+
+function tableSetBorderStyle(mode: 'border-solid' | 'border-dashed' | 'border-minimal') {
+  const table = activeTableEl.value
+  if (!table) return
+  table.classList.remove('border-solid', 'border-dashed', 'border-minimal')
+  table.classList.add(mode)
+  scheduleAutoSave()
+}
+
+function tableDeleteWhole() {
+  const table = activeTableEl.value
+  if (!table) return
+  const wrap = table.closest('.editor-table-wrap')
+  if (wrap) wrap.remove()
+  else table.remove()
+  tableToolbarVisible.value = false
+  scheduleAutoSave()
+}
+
+/* ============================================================================
+ * 图片上传（按钮 / 拖拽 / Ctrl+V 粘贴）与内置图片编辑器联动
+ * ============================================================================ */
+
+function triggerImagePicker() {
+  saveCurrentSelection()
+  imageInputRef.value?.click()
+}
+
+function readImageFileAsCompressedDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('读取图片失败'))
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '')
+      const img = new Image()
+      img.onload = () => {
+        const maxSide = 1280
+        const scale =
+          Math.max(img.width, img.height) > maxSide
+            ? maxSide / Math.max(img.width, img.height)
+            : 1
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(img.width * scale))
+        canvas.height = Math.max(1, Math.round(img.height * scale))
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(rawUrl)
+          return
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        resolve(canvas.toDataURL('image/jpeg', 0.88))
+      }
+      img.onerror = () => resolve(rawUrl)
+      img.src = rawUrl
+    }
+    reader.readAsDataURL(file)
   })
 }
 
-function applyLinePrefix(prefix: string) {
-  const el = editorRef.value
-  if (!el) return
-  const start = el.selectionStart
-  const lineStart = content.value.lastIndexOf('\n', start - 1) + 1
-  const lineEndIdx = content.value.indexOf('\n', start)
-  const lineEnd = lineEndIdx === -1 ? content.value.length : lineEndIdx
-  const lineText = content.value.slice(lineStart, lineEnd)
-  // 若已有标题前缀，先移除再替换
-  const stripped = /^#{1,4}\s+/.test(prefix)
-    ? lineText.replace(/^#{1,6}\s+/, '')
-    : lineText
-  const next =
-    content.value.slice(0, lineStart) + prefix + stripped + content.value.slice(lineEnd)
-  content.value = next
-  void nextTick(() => {
-    el.focus()
-    const cursorPos = lineStart + prefix.length + stripped.length
-    el.setSelectionRange(cursorPos, cursorPos)
-    updateCursorHeading()
-  })
+async function insertImageFiles(files: File[]) {
+  const imageFiles = files.filter((f) => f.type.startsWith('image/'))
+  if (imageFiles.length === 0) return
+  for (const file of imageFiles) {
+    try {
+      const dataUrl = await readImageFileAsCompressedDataUrl(file)
+      const safeName = file.name.replace(/[<>"'&]/g, '')
+      insertHtmlSnippet(
+        `<figure class="editor-img-figure"><img src="${dataUrl}" alt="${safeName}" style="width: 82%;" data-width-pct="82" /><figcaption>${safeName || '点击图片可进行裁剪、旋转与亮度调节'}</figcaption></figure><p><br></p>`,
+      )
+      ElMessage.success(`已插入图片「${file.name}」（点击图片可打开内置编辑器）`)
+    } catch {
+      ElMessage.error(`插入图片「${file.name}」失败`)
+    }
+  }
 }
 
-function insertBlockAtCursor(blockText: string) {
-  const el = editorRef.value
-  const pos = el ? el.selectionEnd : content.value.length
-  const prefix = pos > 0 && content.value[pos - 1] !== '\n' ? '\n\n' : '\n'
-  const next = content.value.slice(0, pos) + prefix + blockText + '\n' + content.value.slice(pos)
-  content.value = next
-  void nextTick(() => {
-    if (!el) return
-    const nextPos = pos + prefix.length + blockText.length + 1
-    el.focus()
-    el.setSelectionRange(nextPos, nextPos)
-    updateCursorHeading()
-  })
+function handleImageFileInput(evt: Event) {
+  const input = evt.target as HTMLInputElement
+  const files = input.files ? Array.from(input.files) : []
+  input.value = ''
+  if (files.length > 0) {
+    void insertImageFiles(files)
+  }
 }
 
-function getCurrentParagraphContext(): string {
-  const el = editorRef.value
-  const pos = el ? el.selectionStart : 0
-  const before = content.value.slice(0, pos)
-  const after = content.value.slice(pos)
-  const paraStart = before.lastIndexOf('\n\n')
-  const paraEndRel = after.indexOf('\n\n')
-  const start = paraStart === -1 ? 0 : paraStart + 2
-  const end = paraEndRel === -1 ? content.value.length : pos + paraEndRel
-  const para = content.value.slice(start, end).trim()
-  return para || content.value.slice(0, 800).trim()
+function handleCanvasPaste(evt: ClipboardEvent) {
+  const items = evt.clipboardData?.items
+  if (!items) return
+  const pastedImages: File[] = []
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].type.startsWith('image/')) {
+      const f = items[i].getAsFile()
+      if (f) pastedImages.push(f)
+    }
+  }
+  if (pastedImages.length > 0) {
+    evt.preventDefault()
+    saveCurrentSelection()
+    void insertImageFiles(pastedImages)
+  }
 }
 
-function handleEditorMouseUp(evt: MouseEvent) {
-  const el = editorRef.value
-  if (!el) return
-  updateCursorHeading()
-  const start = el.selectionStart
-  const end = el.selectionEnd
-  const selected = content.value.slice(start, end).trim()
-  if (selected.length >= 2) {
-    selectionText.value = selected
-    selectionRange.value = { start, end }
-    const rect = el.getBoundingClientRect()
-    const relX = Math.max(12, Math.min(rect.width - 330, evt.clientX - rect.left - 120))
-    const relY = Math.max(8, evt.clientY - rect.top - 52)
-    selectionPos.value = { top: relY, left: relX }
+function handleCanvasDrop(evt: DragEvent) {
+  isDragOverImage.value = false
+  const dropped = evt.dataTransfer?.files ? Array.from(evt.dataTransfer.files) : []
+  const imgs = dropped.filter((f) => f.type.startsWith('image/'))
+  if (imgs.length > 0) {
+    evt.preventDefault()
+    saveCurrentSelection()
+    void insertImageFiles(imgs)
+  }
+}
+
+function handleCanvasClick(evt: MouseEvent) {
+  saveCurrentSelection()
+  updateActiveHeadingFromSelection()
+  syncTableToolbarPosition()
+
+  const target = evt.target as HTMLElement | null
+  if (target && target.tagName === 'IMG') {
+    openImageEditor(target as HTMLImageElement)
+  }
+}
+
+function openImageEditor(imgEl: HTMLImageElement) {
+  editingImgEl.value = imgEl
+  editingImgSrc.value = imgEl.src
+  editingImgWidthPct.value = Number(imgEl.getAttribute('data-width-pct') || 82)
+  const fig = imgEl.closest('figure')
+  editingImgCaption.value = fig?.querySelector('figcaption')?.textContent?.trim() || ''
+  imageEditorVisible.value = true
+}
+
+function handleApplyImageEdit(res: ImageEditResult) {
+  const imgEl = editingImgEl.value
+  if (!imgEl) return
+  imgEl.src = res.src
+  imgEl.style.width = `${res.widthPercent}%`
+  imgEl.setAttribute('data-width-pct', String(res.widthPercent))
+  const fig = imgEl.closest('figure')
+  if (fig) {
+    let cap = fig.querySelector('figcaption')
+    if (res.caption) {
+      if (!cap) {
+        cap = document.createElement('figcaption')
+        fig.appendChild(cap)
+      }
+      cap.textContent = res.caption
+    } else if (cap) {
+      cap.textContent = ''
+    }
+  }
+  scheduleAutoSave()
+  ElMessage.success('图片编辑已应用到正文')
+}
+
+/* ============================================================================
+ * 划词悬浮菜单、`/` 斜杠指令与真实 SSE AI 辅助
+ * ============================================================================ */
+
+function handleCanvasMouseUp(evt: MouseEvent) {
+  saveCurrentSelection()
+  updateActiveHeadingFromSelection()
+  syncTableToolbarPosition()
+
+  const sel = window.getSelection()
+  const text = sel ? sel.toString().trim() : ''
+  const stage = canvasRef.value?.parentElement
+  if (text.length >= 2 && stage) {
+    selectionText.value = text
+    const rect = stage.getBoundingClientRect()
+    selectionPos.value = {
+      top: Math.max(8, evt.clientY - rect.top - 48),
+      left: Math.max(12, Math.min(rect.width - 330, evt.clientX - rect.left - 120)),
+    }
     selectionMenuVisible.value = true
   } else {
     selectionMenuVisible.value = false
   }
 }
 
-function handleEditorInput() {
-  const el = editorRef.value
-  if (!el) return
-  const pos = el.selectionStart
-  const lineStart = content.value.lastIndexOf('\n', pos - 1) + 1
-  const currentLineBeforeCursor = content.value.slice(lineStart, pos)
-
-  // 检测空行开头或空格后输入 `/`
-  const slashMatch = currentLineBeforeCursor.match(/(?:^|\s)\/([^\s/]*)$/)
-  if (slashMatch) {
-    slashOpen.value = true
-    slashFilter.value = slashMatch[1] || ''
-    slashTriggerIndex.value = pos - slashMatch[1].length - 1
-    slashActiveIdx.value = 0
-  } else {
-    slashOpen.value = false
-    slashFilter.value = ''
-    slashTriggerIndex.value = -1
+function handleCanvasInput() {
+  scheduleAutoSave()
+  const sel = window.getSelection()
+  if (sel && sel.rangeCount > 0) {
+    const textBefore = sel.anchorNode?.textContent?.slice(0, sel.anchorOffset) || ''
+    if (/(?:^|\s)\/$/.test(textBefore)) {
+      slashOpen.value = true
+      slashActiveIdx.value = 0
+    } else if (slashOpen.value && !textBefore.includes('/')) {
+      slashOpen.value = false
+    }
   }
 }
 
-function removeSlashTriggerText() {
-  const el = editorRef.value
-  if (!el || slashTriggerIndex.value < 0) return
-  const pos = el.selectionStart
-  content.value = content.value.slice(0, slashTriggerIndex.value) + content.value.slice(pos)
-  const targetPos = slashTriggerIndex.value
-  slashOpen.value = false
-  slashTriggerIndex.value = -1
-  slashFilter.value = ''
-  void nextTick(() => {
-    el.setSelectionRange(targetPos, targetPos)
-  })
+function removeTrailingSlashFromSelection() {
+  const sel = window.getSelection()
+  if (!sel || sel.rangeCount === 0) return
+  const node = sel.anchorNode
+  const offset = sel.anchorOffset
+  if (node && node.nodeType === Node.TEXT_NODE && offset > 0) {
+    const val = node.textContent || ''
+    if (val[offset - 1] === '/') {
+      node.textContent = val.slice(0, offset - 1) + val.slice(offset)
+      const range = document.createRange()
+      range.setStart(node, offset - 1)
+      range.collapse(true)
+      sel.removeAllRanges()
+      sel.addRange(range)
+      savedRange = range.cloneRange()
+    }
+  }
 }
 
 function executeSlashCommand(cmd: SlashCommandItem) {
-  removeSlashTriggerText()
+  slashOpen.value = false
+  removeTrailingSlashFromSelection()
   if (cmd.id === 'tpl-table') {
-    insertBlockAtCursor(
-      '| 核心维度 | 概念 A | 概念 B |\n| --- | --- | --- |\n| 核心机制 | 待补充 | 待补充 |\n| 适用场景 | 待补充 | 待补充 |',
-    )
+    insertCustomTable(3, 3)
+    return
+  }
+  if (cmd.id === 'tpl-image') {
+    triggerImagePicker()
     return
   }
   if (cmd.id === 'tpl-math') {
-    insertBlockAtCursor('$$\n\\text{Agent} = \\text{LLM} + \\text{Planning} + \\text{Memory} + \\text{Tool Use}\n$$')
+    insertFormulaBlock()
     return
   }
   if (cmd.id === 'tpl-code') {
-    insertBlockAtCursor('```python\n# 在此编写示例代码或伪代码\ndef solve():\n    pass\n```')
+    insertCodeBlock()
     return
   }
   if (cmd.id === 'tpl-callout') {
-    insertBlockAtCursor('> **复习重点**：在此记录易错点、推导关键条件或助记口诀。')
+    insertHtmlSnippet(
+      `<blockquote><p><strong>复习重点：</strong>在此记录易错点、推导关键条件或助记口诀。</p></blockquote><p><br></p>`,
+    )
     return
   }
+  const snippet = (selectionText.value || currentPlainText.value).slice(0, 1400)
   if (cmd.id === 'ai-compare-table') {
     void runAiAssistantAction(
       'AI 生成知识对照表',
-      `请针对课程文档《${props.doc.filename}》中的以下内容，提炼一份结构清晰的 Markdown 对比表格（仅输出 Markdown 表格及简短说明，不要多余寒暄）：\n\n${getCurrentParagraphContext().slice(0, 1200)}`,
+      `请针对课程文档《${props.doc.filename}》中的以下内容，提炼一份结构清晰的 Markdown 对比表格：\n\n${snippet}`,
       'insert',
     )
-    return
-  }
-  if (cmd.id === 'ai-extract-points') {
+  } else if (cmd.id === 'ai-extract-points') {
     void runAiAssistantAction(
       'AI 自动提取核心要点',
-      `请将以下课程文档片段提炼为 3~5 条适合期末复习的 Markdown 要点清单（使用无序列表，突出关键术语与公式）：\n\n${getCurrentParagraphContext().slice(0, 1400)}`,
+      `请将以下课程文档片段提炼为 3~5 条适合期末复习的 Markdown 核心要点列表：\n\n${snippet}`,
       'insert',
     )
-    return
-  }
-  if (cmd.id === 'ai-polish-paragraph') {
+  } else if (cmd.id === 'ai-polish-paragraph') {
     void runAiAssistantAction(
       'AI 智能润色当前段落',
-      `请对以下课程学习笔记做学术表达润色与逻辑梳理，保留原意并采用规范 Markdown 排版输出：\n\n${getCurrentParagraphContext().slice(0, 1400)}`,
+      `请对以下课程笔记做学术表达润色与逻辑梳理，保留原意并采用规范 Markdown 输出：\n\n${snippet}`,
       'insert',
     )
   }
 }
 
-function handleEditorKeydown(evt: KeyboardEvent) {
+function handleCanvasKeydown(evt: KeyboardEvent) {
   if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === 's') {
     evt.preventDefault()
-    emit('save-and-exit', content.value)
+    emit('save-and-exit', buildSavePayload())
     return
   }
   if (evt.key === 'Escape') {
@@ -414,25 +895,24 @@ function handleEditorKeydown(evt: KeyboardEvent) {
       return
     }
     evt.preventDefault()
-    emit('save-and-exit', content.value)
+    emit('save-and-exit', buildSavePayload())
     return
   }
-  if (slashOpen.value && filteredSlashCommands.value.length > 0) {
+  if (slashOpen.value) {
     if (evt.key === 'ArrowDown') {
       evt.preventDefault()
-      slashActiveIdx.value = (slashActiveIdx.value + 1) % filteredSlashCommands.value.length
+      slashActiveIdx.value = (slashActiveIdx.value + 1) % SLASH_COMMANDS.length
       return
     }
     if (evt.key === 'ArrowUp') {
       evt.preventDefault()
       slashActiveIdx.value =
-        (slashActiveIdx.value - 1 + filteredSlashCommands.value.length) %
-        filteredSlashCommands.value.length
+        (slashActiveIdx.value - 1 + SLASH_COMMANDS.length) % SLASH_COMMANDS.length
       return
     }
     if (evt.key === 'Enter') {
       evt.preventDefault()
-      executeSlashCommand(filteredSlashCommands.value[slashActiveIdx.value])
+      executeSlashCommand(SLASH_COMMANDS[slashActiveIdx.value])
     }
   }
 }
@@ -466,14 +946,10 @@ async function runAiAssistantAction(
       {
         signal: aiAbortController.signal,
         onDelta: (delta) => {
-          if (delta.content) {
-            aiAssistOutput.value += delta.content
-          }
+          if (delta.content) aiAssistOutput.value += delta.content
         },
         onDone: (done) => {
-          if (done.content && !aiAssistOutput.value) {
-            aiAssistOutput.value = done.content
-          }
+          if (done.content && !aiAssistOutput.value) aiAssistOutput.value = done.content
           aiAssistLoading.value = false
         },
         onError: (msg) => {
@@ -487,41 +963,38 @@ async function runAiAssistantAction(
     if ((error as Error)?.name === 'AbortError') return
     aiAssistError.value = extractApiError(
       error,
-      '调用 AI 辅助失败，请确认已在「AI 模型配置」中添加可用的对话模型。',
+      '调用 AI 辅助失败，请确认已在「AI 模型配置」中添加可用模型。',
     )
     aiAssistLoading.value = false
   }
 }
 
 function handleSelectionAi(action: 'expand' | 'summarize' | 'translate' | 'polish') {
-  const snippet = selectionText.value || getCurrentParagraphContext()
+  const snippet = (selectionText.value || currentPlainText.value).slice(0, 1400)
   if (!snippet) {
     ElMessage.warning('请先选中需要处理的文本段落')
     return
   }
-  const map: Record<
-    typeof action,
-    { title: string; prompt: string; mode: 'replace' | 'insert' }
-  > = {
+  const map = {
     expand: {
       title: 'AI 扩写与原理解析',
-      prompt: `请基于课程知识背景对以下选中段落进行清晰扩写，补充原理解释与直觉案例（直接输出扩写后的 Markdown 正文）：\n\n${snippet}`,
-      mode: 'replace',
+      prompt: `请对以下选中课程段落进行清晰扩写，补充原理解释与直觉案例（直接输出 Markdown 正文）：\n\n${snippet}`,
+      mode: 'replace' as const,
     },
     summarize: {
       title: 'AI 总结核心摘要',
-      prompt: `请将以下选中内容提炼为精炼的 2~3 条核心要点（直接输出 Markdown 列表）：\n\n${snippet}`,
-      mode: 'insert',
+      prompt: `请将以下选中内容提炼为 2~3 条核心复习要点（Markdown 列表）：\n\n${snippet}`,
+      mode: 'insert' as const,
     },
     translate: {
       title: 'AI 专业学术翻译',
-      prompt: `请对以下课程内容进行中英互译（若是中文则译为地道学术英文，若是英文则译为流畅准确的中文专业表述），保留公式与术语：\n\n${snippet}`,
-      mode: 'insert',
+      prompt: `请对以下内容进行中英互译（中文译地道学术英文，英文译流畅中文），保留专业术语与公式：\n\n${snippet}`,
+      mode: 'insert' as const,
     },
     polish: {
       title: 'AI 智能润色',
-      prompt: `请润色优化以下笔记文本，使其结构更紧凑、表述更清晰专业，直接输出润色后的 Markdown：\n\n${snippet}`,
-      mode: 'replace',
+      prompt: `请润色优化以下笔记文本，使逻辑更紧凑、学术表述更专业，直接输出 Markdown：\n\n${snippet}`,
+      mode: 'replace' as const,
     },
   }
   const cfg = map[action]
@@ -529,54 +1002,70 @@ function handleSelectionAi(action: 'expand' | 'summarize' | 'translate' | 'polis
 }
 
 function applyAiOutput(mode: 'replace' | 'insert') {
-  const text = aiAssistOutput.value.trim()
-  if (!text) return
-  if (mode === 'replace' && selectionRange.value.end > selectionRange.value.start) {
-    const { start, end } = selectionRange.value
-    content.value = content.value.slice(0, start) + text + content.value.slice(end)
-    ElMessage.success('已将 AI 生成结果替换至选中区域')
-  } else {
-    insertBlockAtCursor(text)
-    ElMessage.success('已将 AI 生成内容插入正文')
+  const rendered = renderSafeMarkdown(aiAssistOutput.value.trim(), false)
+  if (!rendered) return
+  canvasRef.value?.focus()
+  restoreSavedSelection()
+  if (mode === 'insert' && savedRange) {
+    savedRange.collapse(false)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(savedRange)
   }
+  document.execCommand('insertHTML', false, `${rendered}<p><br></p>`)
+  scheduleAutoSave()
   aiAssistOpen.value = false
+  ElMessage.success(mode === 'replace' ? '已替换选中文本' : '已插入至正文')
 }
 
 function handleAiDropdownCommand(command: string) {
-  if (command === 'polish') {
-    handleSelectionAi('polish')
-  } else if (command === 'points') {
+  if (command === 'polish') handleSelectionAi('polish')
+  else if (command === 'points') {
     void runAiAssistantAction(
       'AI 自动提取要点',
-      `请针对文档《${props.doc.filename}》当前正文提炼 5 条复习核心要点（Markdown 列表）：\n\n${content.value.slice(0, 2200)}`,
+      `请针对文档《${props.doc.filename}》当前正文提炼 5 条复习核心要点（Markdown 列表）：\n\n${currentPlainText.value.slice(0, 2200)}`,
       'insert',
     )
   } else if (command === 'table') {
     void runAiAssistantAction(
       'AI 生成知识对照表',
-      `请针对文档《${props.doc.filename}》中的核心概念生成一张 Markdown 对比总结表：\n\n${content.value.slice(0, 2200)}`,
+      `请针对文档《${props.doc.filename}》核心概念生成一张 Markdown 对比总结表：\n\n${currentPlainText.value.slice(0, 2200)}`,
       'insert',
     )
   }
 }
 
+watch(
+  () => [props.initialMarkdown, props.initialHtml],
+  () => {
+    void nextTick(() => initCanvasContent())
+  },
+)
+
 onMounted(() => {
-  emitOutlineAndCursor()
   void nextTick(() => {
-    editorRef.value?.focus()
+    initCanvasContent()
+    canvasRef.value?.focus()
   })
 })
 
 onBeforeUnmount(() => {
   aiAbortController?.abort()
-  if (autoSaveTimer) {
-    window.clearTimeout(autoSaveTimer)
-  }
+  if (autoSaveTimer) window.clearTimeout(autoSaveTimer)
 })
 </script>
 
 <template>
   <div class="doc-editor-shell" :class="{ 'is-dark': isDark }">
+    <input
+      ref="imageInputRef"
+      type="file"
+      accept="image/*"
+      multiple
+      class="hidden-file-input"
+      @change="handleImageFileInput"
+    />
+
     <!-- 顶部编辑状态头 -->
     <div class="editor-top-header">
       <div class="editor-status-left">
@@ -597,11 +1086,7 @@ onBeforeUnmount(() => {
           <RotateCcw :size="13" />
           <span>还原原文</span>
         </button>
-        <button
-          type="button"
-          class="ed-ai-soft-btn"
-          @click="handleSelectionAi('polish')"
-        >
+        <button type="button" class="ed-ai-soft-btn" @click="handleSelectionAi('polish')">
           <Sparkles :size="13" />
           <span>AI 智能润色</span>
         </button>
@@ -611,7 +1096,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="ed-primary-btn"
-          @click="emit('save-and-exit', content)"
+          @click="emit('save-and-exit', buildSavePayload())"
         >
           <Save :size="13" />
           <span>保存更改</span>
@@ -619,132 +1104,206 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 吸顶玻璃态格式化工具栏 -->
+    <!-- 吸顶单行分组玻璃态工具栏（竖线分隔，字体/字号/对齐/表格/图片/AI） -->
     <div class="editor-sticky-toolbar">
-      <div class="toolbar-group">
-        <button type="button" class="tb-btn" title="一级标题" @click="applyLinePrefix('# ')">
-          H1
-        </button>
-        <button type="button" class="tb-btn" title="二级标题" @click="applyLinePrefix('## ')">
-          H2
-        </button>
-        <button type="button" class="tb-btn" title="三级标题" @click="applyLinePrefix('### ')">
-          H3
-        </button>
+      <div class="toolbar-scroll-row">
+        <!-- 组 1: 标题层级 -->
+        <div class="tb-group">
+          <button type="button" class="tb-btn" title="一级标题" @mousedown.prevent="applyHeadingBlock('h1')">H1</button>
+          <button type="button" class="tb-btn" title="二级标题" @mousedown.prevent="applyHeadingBlock('h2')">H2</button>
+          <button type="button" class="tb-btn" title="三级标题" @mousedown.prevent="applyHeadingBlock('h3')">H3</button>
+        </div>
+
         <span class="tb-divider" />
-        <button type="button" class="tb-btn" title="加粗" @click="applyWrap('**', '**', '加粗文本')">
-          <Bold :size="14" />
-        </button>
-        <button type="button" class="tb-btn" title="斜体" @click="applyWrap('*', '*', '斜体文本')">
-          <Italic :size="14" />
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="高亮标记"
-          @click="applyWrap('==', '==', '重点内容')"
-        >
-          <Highlighter :size="14" />
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="代码块"
-          @click="insertBlockAtCursor('```\n// 代码片段\n```')"
-        >
-          <Code :size="14" />
-        </button>
-        <button type="button" class="tb-btn" title="无序列表" @click="applyLinePrefix('- ')">
-          <List :size="14" />
-        </button>
-        <button type="button" class="tb-btn" title="引用块" @click="applyLinePrefix('> ')">
-          <Quote :size="14" />
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="插入公式"
-          @click="insertBlockAtCursor('$$\nf(x) = \\sum_{i=1}^{n} w_i x_i\n$$')"
-        >
-          <Sigma :size="14" />
-        </button>
-        <button
-          type="button"
-          class="tb-btn"
-          title="插入表格"
-          @click="
-            insertBlockAtCursor(
-              '| 维度 | 说明 |\n| --- | --- |\n| 核心定义 | 待补充 |\n| 应用场景 | 待补充 |',
-            )
-          "
-        >
-          <Table2 :size="14" />
-        </button>
-      </div>
 
-      <div class="toolbar-right-group">
-        <el-dropdown trigger="click" @command="handleAiDropdownCommand">
-          <button type="button" class="tb-ai-dropdown-btn">
-            <Sparkles :size="13" />
-            <span>AI 助手 ▾</span>
+        <!-- 组 2: 字体与字号选择器 -->
+        <div class="tb-group">
+          <el-select
+            :model-value="selectedFontFamily"
+            size="small"
+            class="tb-font-select"
+            placeholder="字体"
+            @change="handleFontFamilyChange"
+          >
+            <el-option
+              v-for="f in FONT_FAMILIES"
+              :key="f.value"
+              :label="f.label"
+              :value="f.value"
+            >
+              <span :style="{ fontFamily: f.value }">{{ f.label }}</span>
+            </el-option>
+          </el-select>
+
+          <el-select
+            :model-value="selectedFontSize"
+            size="small"
+            class="tb-size-select"
+            placeholder="字号"
+            @change="handleFontSizeChange"
+          >
+            <el-option
+              v-for="sz in FONT_SIZES"
+              :key="sz.value"
+              :label="sz.label"
+              :value="sz.value"
+            />
+          </el-select>
+        </div>
+
+        <span class="tb-divider" />
+
+        <!-- 组 3: 基础文本格式 -->
+        <div class="tb-group">
+          <button type="button" class="tb-btn" title="加粗 (Ctrl+B)" @mousedown.prevent="runExec('bold')">
+            <Bold :size="14" />
           </button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="polish">✦ AI 润色 / 扩写当前段</el-dropdown-item>
-              <el-dropdown-item command="points">✦ 自动提取复习要点</el-dropdown-item>
-              <el-dropdown-item command="table">✦ 生成知识对照表</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+          <button type="button" class="tb-btn" title="斜体 (Ctrl+I)" @mousedown.prevent="runExec('italic')">
+            <Italic :size="14" />
+          </button>
+          <button type="button" class="tb-btn" title="高亮标记" @mousedown.prevent="applyHighlightMark">
+            <Highlighter :size="14" />
+          </button>
+          <button type="button" class="tb-btn" title="无序列表" @mousedown.prevent="runExec('insertUnorderedList')">
+            <List :size="14" />
+          </button>
+          <button type="button" class="tb-btn" title="引用块" @mousedown.prevent="runExec('formatBlock', 'blockquote')">
+            <Quote :size="14" />
+          </button>
+          <button type="button" class="tb-btn" title="代码块" @mousedown.prevent="insertCodeBlock">
+            <Code :size="14" />
+          </button>
+          <button type="button" class="tb-btn" title="插入公式块" @mousedown.prevent="insertFormulaBlock">
+            <Sigma :size="14" />
+          </button>
+        </div>
 
-        <button
-          type="button"
-          class="tb-mode-btn"
-          :class="{ 'is-active': splitPreview }"
-          @click="splitPreview = !splitPreview"
-        >
-          <Columns2 :size="13" />
-          <span>预览对照</span>
-        </button>
+        <span class="tb-divider" />
 
-        <button
-          type="button"
-          class="tb-finish-btn"
-          @click="emit('save-and-exit', content)"
-        >
-          <Check :size="13" />
-          <span>完成编辑</span>
-        </button>
+        <!-- 组 4: 四向对齐 -->
+        <div class="tb-group">
+          <button type="button" class="tb-btn" title="左对齐" @mousedown.prevent="runExec('justifyLeft')">
+            <AlignLeft :size="14" />
+          </button>
+          <button type="button" class="tb-btn" title="居中对齐" @mousedown.prevent="runExec('justifyCenter')">
+            <AlignCenter :size="14" />
+          </button>
+          <button type="button" class="tb-btn" title="右对齐" @mousedown.prevent="runExec('justifyRight')">
+            <AlignRight :size="14" />
+          </button>
+          <button type="button" class="tb-btn" title="两端对齐" @mousedown.prevent="runExec('justifyFull')">
+            <AlignJustify :size="14" />
+          </button>
+        </div>
+
+        <span class="tb-divider" />
+
+        <!-- 组 5: 表格插入与图片上传 -->
+        <div class="tb-group">
+          <el-popover
+            v-model:visible="tablePopoverOpen"
+            trigger="click"
+            width="230"
+            placement="bottom-start"
+          >
+            <template #reference>
+              <button
+                type="button"
+                class="tb-btn"
+                title="插入自定义表格"
+                @mousedown="saveCurrentSelection"
+              >
+                <Table2 :size="14" />
+              </button>
+            </template>
+            <div class="table-insert-pop">
+              <div class="tip-title">插入可视化表格</div>
+              <div class="tip-row">
+                <span>行数</span>
+                <el-input-number v-model="newTableRows" :min="2" :max="12" size="small" />
+              </div>
+              <div class="tip-row">
+                <span>列数</span>
+                <el-input-number v-model="newTableCols" :min="2" :max="10" size="small" />
+              </div>
+              <el-button
+                type="primary"
+                size="small"
+                style="width: 100%; margin-top: 6px"
+                @click="insertCustomTable()"
+              >
+                插入 {{ newTableRows }} × {{ newTableCols }} 表格
+              </el-button>
+            </div>
+          </el-popover>
+
+          <button
+            type="button"
+            class="tb-btn"
+            title="上传图片（亦支持拖拽或 Ctrl+V 粘贴）"
+            @mousedown.prevent="triggerImagePicker"
+          >
+            <ImagePlus :size="14" />
+          </button>
+        </div>
+
+        <span class="tb-divider" />
+
+        <!-- 组 6: AI 助手、预览与完成 -->
+        <div class="tb-group tb-group-right">
+          <el-dropdown trigger="click" @command="handleAiDropdownCommand">
+            <button type="button" class="tb-ai-dropdown-btn" @mousedown="saveCurrentSelection">
+              <Sparkles :size="13" />
+              <span>AI 助手 ▾</span>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="polish">✦ AI 润色 / 扩写</el-dropdown-item>
+                <el-dropdown-item command="points">✦ 自动提取复习要点</el-dropdown-item>
+                <el-dropdown-item command="table">✦ 生成知识对照表</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+
+          <button
+            type="button"
+            class="tb-mode-btn"
+            :class="{ 'is-active': splitPreview }"
+            @click="splitPreview = !splitPreview"
+          >
+            <Columns2 :size="13" />
+            <span>大纲对照</span>
+          </button>
+
+          <button
+            type="button"
+            class="tb-finish-btn"
+            @click="emit('save-and-exit', buildSavePayload())"
+          >
+            <Check :size="13" />
+            <span>完成编辑</span>
+          </button>
+        </div>
       </div>
     </div>
 
     <!-- 内联 AI 批注建议卡片 -->
     <div v-if="showAiCallout" class="editor-ai-callout">
       <div class="callout-left">
-        <span class="callout-ic">
-          <Lightbulb :size="15" />
-        </span>
+        <span class="callout-ic"><Lightbulb :size="15" /></span>
         <div class="callout-text">
-          <strong>AI 批注建议</strong>
+          <strong>富文本编辑提示</strong>
           <span>
-            正在编辑《{{ doc.filename }}》，在空行输入 <code>/</code> 可快速唤起斜杠命令，或选中任意文本触发划词 AI 扩写与翻译。
+            支持直接拖入或 <code>Ctrl+V</code> 粘贴图片（点击图片打开裁剪/旋转/亮度编辑器）；点击表格单元格将浮现表格编辑工具条；空行输入 <code>/</code> 唤起 AI 指令。
           </span>
         </div>
       </div>
       <div class="callout-actions">
-        <button
-          type="button"
-          class="callout-chip-btn"
-          @click="handleAiDropdownCommand('table')"
-        >
+        <button type="button" class="callout-chip-btn" @click="handleAiDropdownCommand('table')">
           <Table2 :size="12" />
-          <span>生成对照表</span>
+          <span>AI 对照表</span>
         </button>
-        <button
-          type="button"
-          class="callout-chip-btn"
-          @click="handleAiDropdownCommand('points')"
-        >
+        <button type="button" class="callout-chip-btn" @click="handleAiDropdownCommand('points')">
           <Wand2 :size="12" />
           <span>提取要点</span>
         </button>
@@ -784,11 +1343,15 @@ onBeforeUnmount(() => {
           前往配置 AI 模型
         </button>
       </div>
-      <div v-else class="ai-stream-body markdown-prose" v-html="renderSafeMarkdown(aiAssistOutput || '正在结合知识库上下文生成...', false)" />
+      <div
+        v-else
+        class="ai-stream-body"
+        v-html="renderSafeMarkdown(aiAssistOutput || '正在结合知识库上下文生成...', false)"
+      />
 
       <div v-if="!aiAssistLoading && aiAssistOutput && !aiAssistError" class="ai-stream-footer">
         <button
-          v-if="aiTargetMode === 'replace' && selectionRange.end > selectionRange.start"
+          v-if="aiTargetMode === 'replace'"
           type="button"
           class="ed-primary-btn"
           @click="applyAiOutput('replace')"
@@ -797,7 +1360,7 @@ onBeforeUnmount(() => {
           <span>替换选中文本</span>
         </button>
         <button type="button" class="ed-ai-soft-btn" @click="applyAiOutput('insert')">
-          <span>插入到光标下方</span>
+          <span>插入到光标处</span>
         </button>
         <button type="button" class="ed-ghost-btn" @click="aiAssistOpen = false">
           <span>放弃</span>
@@ -805,10 +1368,55 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 主编辑画布（支持单栏专注 / 双栏预览对照） -->
+    <!-- 主编辑画布 -->
     <div class="editor-canvas-grid" :class="{ 'is-split': splitPreview }">
-      <div class="editor-input-stage">
-        <!-- 划词悬浮操作菜单 -->
+      <div
+        class="editor-input-stage"
+        :class="{ 'is-drag-image': isDragOverImage }"
+        @dragover.prevent="isDragOverImage = true"
+        @dragleave.prevent="isDragOverImage = false"
+        @drop="handleCanvasDrop"
+      >
+        <!-- 表格可视化编辑悬浮工具条（光标聚焦表格单元格时自动浮现） -->
+        <div
+          v-if="tableToolbarVisible"
+          class="table-floating-toolbar"
+          :style="{ top: `${tableToolbarPos.top}px`, left: `${tableToolbarPos.left}px` }"
+          @mousedown.prevent
+        >
+          <button type="button" class="tft-btn" @click="tableAddRow('above')">+上行</button>
+          <button type="button" class="tft-btn" @click="tableAddRow('below')">+下行</button>
+          <button type="button" class="tft-btn is-warn" @click="tableDeleteRow">删行</button>
+          <span class="tft-sep" />
+          <button type="button" class="tft-btn" @click="tableAddCol('left')">+左列</button>
+          <button type="button" class="tft-btn" @click="tableAddCol('right')">+右列</button>
+          <button type="button" class="tft-btn is-warn" @click="tableDeleteCol">删列</button>
+          <span class="tft-sep" />
+          <button type="button" class="tft-btn" @click="tableMergeRight">右合并</button>
+          <button type="button" class="tft-btn" @click="tableMergeDown">下合并</button>
+          <button type="button" class="tft-btn" @click="tableSplitCell">拆分</button>
+          <span class="tft-sep" />
+          <span class="tft-label">表头:</span>
+          <button
+            v-for="sw in HEADER_BG_SWATCHES"
+            :key="sw.label"
+            type="button"
+            class="tft-swatch"
+            :title="`表头底色：${sw.label}`"
+            :style="{ backgroundColor: sw.value === 'transparent' ? '#fff' : sw.value }"
+            @click="tableSetHeaderBg(sw.value)"
+          />
+          <span class="tft-sep" />
+          <button type="button" class="tft-btn" @click="tableSetBorderStyle('border-solid')">实线</button>
+          <button type="button" class="tft-btn" @click="tableSetBorderStyle('border-dashed')">虚线</button>
+          <button type="button" class="tft-btn" @click="tableSetBorderStyle('border-minimal')">极简</button>
+          <span class="tft-sep" />
+          <button type="button" class="tft-btn is-warn" title="删除整表" @click="tableDeleteWhole">
+            <Trash2 :size="12" />
+          </button>
+        </div>
+
+        <!-- 划词悬浮菜单 -->
         <div
           v-if="selectionMenuVisible"
           class="selection-floating-menu"
@@ -829,27 +1437,20 @@ onBeforeUnmount(() => {
             <span>翻译</span>
           </button>
           <span class="sf-sep" />
-          <button
-            type="button"
-            class="sf-btn"
-            @click="applyWrap('==', '==', selectionText)"
-          >
+          <button type="button" class="sf-btn" @click="applyHighlightMark">
             <Highlighter :size="12" />
             <span>高亮标记</span>
           </button>
         </div>
 
-        <!-- `/` 斜杠命令面板 -->
+        <!-- `/` 斜杠快捷指令面板 -->
         <div v-if="slashOpen" class="slash-command-popover" @mousedown.prevent>
           <div class="slash-head">
             <span>/ 快捷指令与 AI 辅助</span>
             <span class="slash-kbd">↑↓ 选择 · Enter 确认</span>
           </div>
-          <div v-if="filteredSlashCommands.length === 0" class="slash-empty">
-            未匹配到对应指令，按 Esc 关闭
-          </div>
           <button
-            v-for="(cmd, idx) in filteredSlashCommands"
+            v-for="(cmd, idx) in SLASH_COMMANDS"
             :key="cmd.id"
             type="button"
             class="slash-item"
@@ -867,23 +1468,37 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <textarea
-          ref="editorRef"
-          v-model="content"
-          class="feishu-markdown-textarea"
+        <!-- 可视化富文本编辑画布 -->
+        <div
+          ref="canvasRef"
+          class="feishu-rich-canvas"
+          contenteditable="true"
           spellcheck="false"
-          placeholder="开始撰写或编辑课程知识文档... 输入 / 唤起 AI 与排版命令，新增 # / ## / ### 标题将实时同步左侧大纲"
-          @input="handleEditorInput"
-          @keydown="handleEditorKeydown"
-          @mouseup="handleEditorMouseUp"
-          @keyup="updateCursorHeading()"
+          @input="handleCanvasInput"
+          @keydown="handleCanvasKeydown"
+          @mouseup="handleCanvasMouseUp"
+          @click="handleCanvasClick"
+          @keyup="updateActiveHeadingFromSelection(); syncTableToolbarPosition()"
+          @paste="handleCanvasPaste"
         />
       </div>
 
-      <!-- 右侧实时渲染对照区 -->
+      <!-- 可选右侧结构对照栏 -->
       <div v-if="splitPreview" class="editor-preview-pane">
-        <div class="preview-pane-label">实时排版预览（支持公式与表格）</div>
-        <div class="markdown-prose preview-prose" v-html="previewHtml" />
+        <div class="preview-pane-label">实时大纲与排版结构（共 {{ liveHeadings.length }} 个标题）</div>
+        <div class="split-outline-list">
+          <button
+            v-for="(h, idx) in liveHeadings"
+            :key="h.id"
+            type="button"
+            class="split-outline-item"
+            :class="`lvl-${h.level}`"
+            @click="scrollToLine(idx)"
+          >
+            <span class="split-h-tag">H{{ h.level }}</span>
+            <span>{{ h.title }}</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -892,18 +1507,30 @@ onBeforeUnmount(() => {
       <div class="bottom-metrics">
         <span>字数：<strong>{{ wordCount }}</strong></span>
         <span>·</span>
-        <span>大纲标题：<strong>{{ liveHeadings.length }}</strong></span>
+        <span>标题数：<strong>{{ liveHeadings.length }}</strong></span>
         <span>·</span>
-        <span>本地草稿实时同步（暂存浏览器，刷新不丢失）</span>
+        <span>所见即所得富文本草稿已实时同步</span>
       </div>
       <div class="bottom-shortcuts">
         <kbd>Ctrl+S</kbd> 保存
+        <span>·</span>
+        <kbd>Ctrl+V</kbd> 粘贴图片
         <span>·</span>
         <kbd>/</kbd> 唤起 AI 命令
         <span>·</span>
         <kbd>Esc</kbd> 退出编辑
       </div>
     </div>
+
+    <!-- 内置轻量图片编辑器弹窗 -->
+    <ImageEditorModal
+      v-model:visible="imageEditorVisible"
+      :image-src="editingImgSrc"
+      :initial-width-percent="editingImgWidthPct"
+      :initial-caption="editingImgCaption"
+      :is-dark="isDark"
+      @apply="handleApplyImageEdit"
+    />
   </div>
 </template>
 
@@ -913,6 +1540,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 12px;
   min-height: 620px;
+}
+
+.hidden-file-input {
+  display: none;
 }
 
 .editor-top-header {
@@ -1022,10 +1653,6 @@ onBeforeUnmount(() => {
   background: rgba(99, 102, 241, 0.2);
 }
 
-.ed-ai-soft-btn:hover {
-  background: rgba(99, 102, 241, 0.2);
-}
-
 .ed-primary-btn {
   border: none;
   color: #ffffff;
@@ -1033,46 +1660,56 @@ onBeforeUnmount(() => {
   box-shadow: 0 4px 12px rgba(79, 110, 247, 0.26);
 }
 
-.ed-primary-btn:hover {
-  filter: brightness(1.06);
-}
-
-/* 吸顶玻璃态工具栏 */
+/* 吸顶单行分组工具栏 */
 .editor-sticky-toolbar {
   position: sticky;
   top: 0;
-  z-index: 15;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 8px 12px;
+  z-index: 18;
+  padding: 7px 10px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(12px);
   border: 1px solid var(--color-border);
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+  overflow-x: auto;
 }
 
 .doc-editor-shell.is-dark .editor-sticky-toolbar {
-  background: rgba(17, 27, 53, 0.9);
+  background: rgba(17, 27, 53, 0.92);
   border-color: rgba(148, 163, 184, 0.2);
   box-shadow: 0 8px 20px rgba(2, 6, 23, 0.4);
 }
 
-.toolbar-group,
-.toolbar-right-group {
+.toolbar-scroll-row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
+  gap: 6px;
+  min-width: max-content;
+}
+
+.tb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tb-group-right {
+  margin-left: auto;
+  gap: 6px;
+}
+
+.tb-font-select {
+  width: 132px;
+}
+
+.tb-size-select {
+  width: 108px;
 }
 
 .tb-btn {
-  min-width: 30px;
-  height: 30px;
-  padding: 0 7px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
@@ -1095,7 +1732,8 @@ onBeforeUnmount(() => {
   width: 1px;
   height: 18px;
   background: var(--color-border);
-  margin: 0 4px;
+  margin: 0 3px;
+  flex-shrink: 0;
 }
 
 .tb-ai-dropdown-btn,
@@ -1103,15 +1741,14 @@ onBeforeUnmount(() => {
 .tb-finish-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 30px;
+  gap: 4px;
+  height: 28px;
   padding: 0 10px;
   border-radius: 8px;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.14s ease;
 }
 
 .tb-ai-dropdown-btn {
@@ -1143,31 +1780,51 @@ onBeforeUnmount(() => {
   background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
 }
 
-/* 内联 AI 批注建议卡 */
+.table-insert-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tip-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.tip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+/* 批注提示条 */
 .editor-ai-callout {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 10px 14px;
+  padding: 9px 14px;
   border-radius: 12px;
   background: linear-gradient(125deg, rgba(79, 110, 247, 0.08), rgba(124, 77, 255, 0.08));
-  border: 1px solid rgba(99, 102, 241, 0.26);
+  border: 1px solid rgba(99, 102, 241, 0.25);
 }
 
 .callout-left {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
+  gap: 9px;
   flex: 1;
+  min-width: 240px;
 }
 
 .callout-ic {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   background: rgba(99, 102, 241, 0.16);
   color: #4f6ef7;
   display: inline-flex;
@@ -1176,14 +1833,10 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-.doc-editor-shell.is-dark .callout-ic {
-  color: #a5b4fc;
-}
-
 .callout-text {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
   font-size: 12.5px;
   color: var(--color-text-secondary);
@@ -1199,7 +1852,7 @@ onBeforeUnmount(() => {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .callout-actions {
@@ -1212,43 +1865,30 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 27px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 9px;
   border-radius: 999px;
   border: 1px solid rgba(99, 102, 241, 0.35);
   background: var(--color-surface);
   color: var(--color-primary);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 11.5px;
+  font-weight: 600;
   cursor: pointer;
-  white-space: nowrap;
-}
-
-.callout-chip-btn:hover {
-  background: var(--color-primary-soft);
 }
 
 .callout-close-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
   border: none;
   background: transparent;
   color: var(--color-text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   cursor: pointer;
 }
 
-.callout-close-btn:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
-}
-
-/* 流式 AI 辅助预览卡 */
+/* AI 流式辅助卡 */
 .ai-assist-stream-card {
-  padding: 14px 16px;
+  padding: 13px 16px;
   border-radius: 13px;
   background: var(--color-surface);
   border: 1px solid rgba(99, 102, 241, 0.42);
@@ -1277,34 +1917,16 @@ onBeforeUnmount(() => {
   color: #4f6ef7;
 }
 
-.doc-editor-shell.is-dark .ai-stream-title {
-  color: #a5b4fc;
-}
-
-.spin-ic {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .ai-stream-error {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
   font-size: 12.5px;
   color: var(--color-danger);
 }
 
 .ai-stream-body {
-  max-height: 220px;
+  max-height: 200px;
   overflow-y: auto;
   font-size: 13.5px;
   line-height: 1.65;
@@ -1316,7 +1938,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-/* 主画布 */
+/* 富文本主画布 */
 .editor-canvas-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -1325,52 +1947,193 @@ onBeforeUnmount(() => {
 }
 
 .editor-canvas-grid.is-split {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 260px;
 }
 
 .editor-input-stage {
   position: relative;
   display: flex;
   flex-direction: column;
+  border-radius: 14px;
+  transition: box-shadow 0.15s ease;
 }
 
-.feishu-markdown-textarea {
-  width: 100%;
-  min-height: 500px;
-  flex: 1;
-  padding: 20px 22px;
+.editor-input-stage.is-drag-image {
+  box-shadow: 0 0 0 2px #4f6ef7;
+}
+
+.feishu-rich-canvas {
+  min-height: 520px;
+  max-height: 680px;
+  overflow-y: auto;
+  padding: 24px 28px;
   border-radius: 14px;
   border: 1px solid var(--color-border);
   background: #ffffff;
   color: var(--color-text);
-  font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: 15.5px;
   line-height: 1.8;
-  resize: vertical;
   outline: none;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  word-break: break-word;
 }
 
-.feishu-markdown-textarea:focus {
+.feishu-rich-canvas:focus {
   border-color: #4f6ef7;
   box-shadow: 0 0 0 3px rgba(79, 110, 247, 0.14);
 }
 
-.doc-editor-shell.is-dark .feishu-markdown-textarea {
+.doc-editor-shell.is-dark .feishu-rich-canvas {
   background: #131f3a;
   border-color: rgba(148, 163, 184, 0.22);
   color: #f1f5ff;
 }
 
-.doc-editor-shell.is-dark .feishu-markdown-textarea:focus {
-  border-color: #6366f1;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.24);
+.feishu-rich-canvas :deep(h1) {
+  font-size: 24px;
+  margin: 18px 0 10px;
+}
+.feishu-rich-canvas :deep(h2) {
+  font-size: 19px;
+  margin: 16px 0 8px;
+}
+.feishu-rich-canvas :deep(h3) {
+  font-size: 16.5px;
+  margin: 14px 0 6px;
+}
+.feishu-rich-canvas :deep(p) {
+  margin: 0 0 10px;
+}
+.feishu-rich-canvas :deep(blockquote) {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-left: 3px solid #4f6ef7;
+  background: rgba(79, 110, 247, 0.06);
+  border-radius: 0 10px 10px 0;
+}
+.feishu-rich-canvas :deep(mark.md-highlight) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(250, 204, 21, 0.36);
+  color: inherit;
+}
+.feishu-rich-canvas :deep(.editor-table-wrap) {
+  margin: 14px 0;
+  overflow-x: auto;
+}
+.feishu-rich-canvas :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.feishu-rich-canvas :deep(table.border-solid th),
+.feishu-rich-canvas :deep(table.border-solid td),
+.feishu-rich-canvas :deep(table.md-table th),
+.feishu-rich-canvas :deep(table.md-table td) {
+  border: 1px solid var(--color-border);
+  padding: 8px 10px;
+  min-width: 64px;
+}
+.feishu-rich-canvas :deep(table.border-dashed th),
+.feishu-rich-canvas :deep(table.border-dashed td) {
+  border: 1px dashed rgba(99, 102, 241, 0.45);
+  padding: 8px 10px;
+}
+.feishu-rich-canvas :deep(table.border-minimal th),
+.feishu-rich-canvas :deep(table.border-minimal td) {
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  padding: 8px 10px;
+}
+.feishu-rich-canvas :deep(thead th) {
+  background: rgba(79, 110, 247, 0.1);
+  font-weight: 700;
+}
+.feishu-rich-canvas :deep(.editor-img-figure) {
+  margin: 16px auto;
+  text-align: center;
+}
+.feishu-rich-canvas :deep(.editor-img-figure img) {
+  max-width: 100%;
+  border-radius: 10px;
+  cursor: pointer;
+  border: 2px solid transparent;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.feishu-rich-canvas :deep(.editor-img-figure img:hover) {
+  border-color: #4f6ef7;
+  box-shadow: 0 8px 22px rgba(79, 110, 247, 0.2);
+}
+.feishu-rich-canvas :deep(.editor-img-figure figcaption) {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+/* 表格悬浮工具条 */
+.table-floating-toolbar {
+  position: absolute;
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.35);
+  flex-wrap: wrap;
+  max-width: calc(100% - 16px);
+}
+
+.tft-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tft-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.tft-btn.is-warn:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
+}
+
+.tft-label {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-left: 2px;
+}
+
+.tft-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+}
+
+.tft-sep {
+  width: 1px;
+  height: 14px;
+  background: rgba(148, 163, 184, 0.28);
+  margin: 0 2px;
 }
 
 /* 划词悬浮菜单 */
 .selection-floating-menu {
   position: absolute;
-  z-index: 25;
+  z-index: 27;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1417,8 +2180,8 @@ onBeforeUnmount(() => {
 /* `/` 斜杠命令面板 */
 .slash-command-popover {
   position: absolute;
-  top: 16px;
-  left: 20px;
+  top: 18px;
+  left: 24px;
   z-index: 28;
   width: 340px;
   max-width: calc(100% - 40px);
@@ -1435,7 +2198,6 @@ onBeforeUnmount(() => {
 .doc-editor-shell.is-dark .slash-command-popover {
   background: #172443;
   border-color: rgba(148, 163, 184, 0.24);
-  box-shadow: 0 18px 42px rgba(2, 6, 23, 0.65);
 }
 
 .slash-head {
@@ -1449,24 +2211,12 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--color-border);
 }
 
-.slash-kbd {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-}
-
-.slash-empty {
-  padding: 12px;
-  font-size: 12px;
-  color: var(--color-text-muted);
-  text-align: center;
-}
-
 .slash-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: 9px;
   border: none;
   background: transparent;
@@ -1482,7 +2232,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
 }
 
 .slash-item-label {
@@ -1509,42 +2258,67 @@ onBeforeUnmount(() => {
   color: #7c4dff;
 }
 
-.doc-editor-shell.is-dark .slash-tag.is-ai {
-  color: #c4b5fd;
-}
-
 .slash-tag.is-tpl {
   background: var(--color-surface-soft);
   color: var(--color-text-secondary);
 }
 
-/* 预览对照栏 */
+/* 大纲对照侧栏 */
 .editor-preview-pane {
-  padding: 16px 20px;
+  padding: 14px;
   border-radius: 14px;
   border: 1px solid var(--color-border);
   background: var(--color-surface-soft);
-  max-height: 560px;
+  max-height: 680px;
   overflow-y: auto;
 }
 
-.doc-editor-shell.is-dark .editor-preview-pane {
-  background: #0f172a;
-  border-color: rgba(148, 163, 184, 0.18);
-}
-
 .preview-pane-label {
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 700;
   color: var(--color-text-muted);
-  margin-bottom: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px dashed var(--color-border);
+  margin-bottom: 10px;
 }
 
-.preview-prose {
-  font-size: 15px;
-  line-height: 1.75;
+.split-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.split-outline-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.split-outline-item.lvl-2 {
+  padding-left: 16px;
+}
+.split-outline-item.lvl-3 {
+  padding-left: 26px;
+  font-size: 12px;
+}
+
+.split-outline-item:hover {
+  background: var(--color-hover);
+}
+
+.split-h-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
 }
 
 /* 底部状态栏 */
@@ -1575,11 +2349,6 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.bottom-metrics strong {
-  font-family: var(--font-mono);
-  color: var(--color-text);
-}
-
 .bottom-shortcuts kbd {
   padding: 1px 6px;
   border-radius: 5px;
@@ -1588,6 +2357,19 @@ onBeforeUnmount(() => {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   color: var(--color-text);
+}
+
+.spin-ic {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (max-width: 960px) {

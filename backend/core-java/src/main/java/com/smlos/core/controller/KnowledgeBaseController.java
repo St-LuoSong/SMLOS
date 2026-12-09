@@ -132,6 +132,15 @@ public class KnowledgeBaseController {
         return ApiResponse.ok(knowledgeBaseService.deleteSourceFile(currentUser, kbId, fileId, deleteUneditedNodes));
     }
 
+    @GetMapping("/{kbId}/files/{fileId}/chunks")
+    public ApiResponse<KnowledgeBaseDtos.FileChunksResponse> listFileChunks(
+            @PathVariable Long kbId,
+            @PathVariable Long fileId
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeBaseService.listSourceFileChunks(currentUser, kbId, fileId));
+    }
+
     @GetMapping("/{kbId}/nodes")
     public ApiResponse<KnowledgeBaseDtos.KbOutlineResponse> listNodes(
             @PathVariable Long kbId,
