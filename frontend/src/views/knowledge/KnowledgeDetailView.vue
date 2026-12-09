@@ -48,6 +48,7 @@ import KnowledgeDocEditor, {
 import KnowledgeExportDialog from '@/components/knowledge/KnowledgeExportDialog.vue'
 import KnowledgeMindmapDialog from '@/components/knowledge/KnowledgeMindmapDialog.vue'
 import KnowledgeTreeWorkbench from '@/components/knowledge/KnowledgeTreeWorkbench.vue'
+import VisionEnhanceDialog from '@/components/knowledge/VisionEnhanceDialog.vue'
 import { createChatSession, streamChatMessage } from '@/services/chat'
 import { generateExamPaper } from '@/services/exams'
 import { extractApiError } from '@/services/http'
@@ -112,6 +113,17 @@ const outlineLoading = ref(false)
 const activeTab = ref<'outline' | 'files'>('outline')
 const outlineViewMode = ref<'reader' | 'tree'>('reader')
 const exportDialogVisible = ref(false)
+const visionDialogVisible = ref(false)
+const visionTargetFile = ref<{ fileId: string; filename: string } | null>(null)
+
+function openVisionEnhanceForFile(fileId: string, filename: string) {
+  visionTargetFile.value = { fileId, filename }
+  visionDialogVisible.value = true
+}
+
+function handleVisionEnhanceStarted(task: AsyncTaskItem) {
+  activeTasks.value[task.taskUuid] = task
+}
 const exportPreset = ref<{
   fileId: string | null
   rootNodeId: string | null
@@ -345,6 +357,12 @@ const activeDoc = computed<AggregatedDoc | null>(() => {
 const activeDocDraft = computed<LocalDocDraft | null>(() => {
   if (!activeDoc.value) return null
   return localDrafts.value[activeDoc.value.docKey] || null
+})
+
+const activeSourceFileMeta = computed<KbSourceFileItem | null>(() => {
+  const fid = activeDoc.value?.fileId
+  if (!fid) return null
+  return files.value.find((f) => f.id === fid) || null
 })
 
 const activeDocDigest = computed(() => {
@@ -1889,6 +1907,67 @@ onBeforeUnmount(() => {
                 @click="handleReaderContentClick"
                 @dblclick="enterEditMode(false)"
               >
+                <!-- 仅针对含数学公式/扫描复杂页的 PDF 展示按需 Vision 精细解析入口（简单文档完全零打扰） -->
+                <div
+                  v-if="
+                    activeSourceFileMeta &&
+                    activeSourceFileMeta.fileExt.toLowerCase() === 'pdf' &&
+                    activeSourceFileMeta.stage1Status === 'COMPLETED' &&
+                    (activeSourceFileMeta.complexPageCount ?? 0) > 0
+                  "
+                  class="vision-enhance-banner"
+                  :class="{ 'is-done': activeSourceFileMeta.visionEnhanced }"
+                >
+                  <div class="veb-left">
+                    <Sparkles :size="15" class="veb-ic" />
+                    <div class="veb-text">
+                      <strong>
+                        {{
+                          activeSourceFileMeta.visionEnhanced
+                            ? '已完成 Vision 公式与复杂页精细还原'
+                            : `检测到 ${activeSourceFileMeta.complexPageCount} 页公式 / 扫描复杂页（已极速生成初版正文）`
+                        }}
+                      </strong>
+                      <span>
+                        <template v-if="(activeSourceFileMeta.formulaPageCount ?? 0) > 0">
+                          公式密集 {{ activeSourceFileMeta.formulaPageCount }} 页
+                        </template>
+                        <template
+                          v-if="
+                            (activeSourceFileMeta.formulaPageCount ?? 0) > 0 &&
+                            (activeSourceFileMeta.scannedPageCount ?? 0) > 0
+                          "
+                        >
+                          ·
+                        </template>
+                        <template v-if="(activeSourceFileMeta.scannedPageCount ?? 0) > 0">
+                          扫描页 {{ activeSourceFileMeta.scannedPageCount }} 页
+                        </template>
+                        · 点击可先查看预估 Token 与参考金额，支持按页码范围试跑
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="veb-action-btn"
+                    @click="
+                      openVisionEnhanceForFile(
+                        activeSourceFileMeta.id,
+                        activeSourceFileMeta.originalFilename,
+                      )
+                    "
+                  >
+                    <Wand2 :size="13" />
+                    <span>
+                      {{
+                        activeSourceFileMeta.visionEnhanced
+                          ? '重新选择页码增强'
+                          : '预估费用并还原 LaTeX'
+                      }}
+                    </span>
+                  </button>
+                </div>
+
                 <!-- 可折叠 AI 全文导读与核心提炼卡片 -->
                 <section class="ai-digest-card">
                   <div class="ai-digest-head">
@@ -2311,6 +2390,26 @@ onBeforeUnmount(() => {
                   </el-tag>
                   <span v-if="row.pageCount" class="page-chip">{{ row.pageCount }} 页</span>
                 </div>
+                <div
+                  v-if="
+                    row.fileExt.toLowerCase() === 'pdf' &&
+                    row.stage1Status === 'COMPLETED' &&
+                    (row.complexPageCount ?? 0) > 0
+                  "
+                  class="vision-mini-row"
+                >
+                  <span class="vision-mini-tag">
+                    {{ row.visionEnhanced ? '已还原 LaTeX' : `${row.complexPageCount} 页复杂公式` }}
+                  </span>
+                  <el-button
+                    link
+                    type="primary"
+                    size="small"
+                    @click="openVisionEnhanceForFile(row.id, row.originalFilename)"
+                  >
+                    {{ row.visionEnhanced ? '重选页码' : 'Vision 还原' }}
+                  </el-button>
+                </div>
                 <div v-if="row.parseError" class="parse-err-hint">{{ row.parseError }}</div>
               </template>
             </el-table-column>
@@ -2434,6 +2533,16 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </el-drawer>
+
+    <!-- Vision 公式与复杂页按需精细解析弹窗（含 Token 与金额透明预估） -->
+    <VisionEnhanceDialog
+      v-model:visible="visionDialogVisible"
+      :kb-id="kbId"
+      :file-id="visionTargetFile?.fileId || null"
+      :filename="visionTargetFile?.filename || ''"
+      :is-dark="isDark"
+      @started="handleVisionEnhanceStarted"
+    />
 
     <!-- 多节点知识整合与样式化导出向导（TASK-016） -->
     <KnowledgeExportDialog

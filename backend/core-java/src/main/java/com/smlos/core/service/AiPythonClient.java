@@ -91,6 +91,21 @@ public class AiPythonClient {
                 .toBodilessEntity();
     }
 
+    public JsonNode estimateVisionEnhance(Map<String, Object> payload) {
+        return postInternalJson("/internal/v1/parse/vision-estimate", payload, Duration.ofSeconds(15));
+    }
+
+    public void dispatchVisionEnhanceTask(Map<String, Object> payload) {
+        String url = baseUrl() + "/internal/v1/tasks/vision-enhance";
+        restClient.post()
+                .uri(url)
+                .header(InternalTokenFilter.HEADER_NAME, internalToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(payload)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
     public void deleteVectorsByFileQuietly(Long kbId, Long fileId) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();

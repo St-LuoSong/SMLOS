@@ -1,4 +1,5 @@
 import { http, type ApiEnvelope } from './http'
+import type { AsyncTaskItem } from './tasks'
 
 export interface KnowledgeBaseItem {
   id: string
@@ -41,6 +42,54 @@ export interface KbSourceFileItem {
   parseError: string | null
   createdAt: string
   updatedAt: string
+  complexPageCount?: number
+  formulaPageCount?: number
+  scannedPageCount?: number
+  visionEnhanced?: boolean
+}
+
+export interface VisionProviderOptionItem {
+  id: string
+  name: string
+  modelName: string
+  scope: string
+}
+
+export interface VisionEnhanceEstimateResponse {
+  kbId: string
+  fileId: string
+  filename: string
+  totalPages: number
+  complexPageCount: number
+  formulaPageCount: number
+  scannedPageCount: number
+  targetPageCount: number
+  targetPages: number[]
+  estimatedInputTokens: number
+  estimatedOutputTokens: number
+  estimatedTotalTokens: number
+  estimatedSeconds: number
+  hasVisionProvider: boolean
+  selectedProviderId: string | null
+  selectedProviderName: string | null
+  modelName: string | null
+  matchedPricingLabel: string | null
+  priceMatched: boolean
+  inputPricePer1mCny: number | null
+  outputPricePer1mCny: number | null
+  estimatedCostCny: number | null
+  estimatedCostUsd: number | null
+  pricingNote: string
+  visionEnhanced: boolean
+  availableProviders: VisionProviderOptionItem[]
+}
+
+export interface VisionEnhanceTriggerPayload {
+  pageStart?: number
+  pageEnd?: number
+  onlyComplex?: boolean
+  providerId?: number
+  customInstruction?: string
 }
 
 export interface UploadFailureItem {
@@ -340,6 +389,35 @@ export async function triggerFileStage2Deepen(
   const { data } = await http.post<ApiEnvelope<{ taskUuid: string; status: string; stageLabel: string }>>(
     `/api/v1/knowledge-bases/${kbId}/files/${fileId}/stage2`,
     payload || {},
+  )
+  return data.data
+}
+
+export async function fetchVisionEnhanceEstimate(
+  kbId: string,
+  fileId: string,
+  params?: {
+    pageStart?: number
+    pageEnd?: number
+    onlyComplex?: boolean
+    providerId?: string
+  },
+): Promise<VisionEnhanceEstimateResponse> {
+  const { data } = await http.get<ApiEnvelope<VisionEnhanceEstimateResponse>>(
+    `/api/v1/knowledge-bases/${kbId}/files/${fileId}/vision-estimate`,
+    { params },
+  )
+  return data.data
+}
+
+export async function triggerFileVisionEnhance(
+  kbId: string,
+  fileId: string,
+  payload: VisionEnhanceTriggerPayload = {},
+): Promise<AsyncTaskItem> {
+  const { data } = await http.post<ApiEnvelope<AsyncTaskItem>>(
+    `/api/v1/knowledge-bases/${kbId}/files/${fileId}/vision-enhance`,
+    payload,
   )
   return data.data
 }

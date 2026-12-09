@@ -74,8 +74,50 @@ public final class KnowledgeBaseDtos {
             String stage2Status,
             String parseError,
             LocalDateTime createdAt,
-            LocalDateTime updatedAt
-    ) {}
+            LocalDateTime updatedAt,
+            int complexPageCount,
+            int formulaPageCount,
+            int scannedPageCount,
+            boolean visionEnhanced
+    ) {
+        public KbSourceFileResponse(
+                String id,
+                String kbId,
+                String uploaderUserId,
+                String originalFilename,
+                String fileExt,
+                String mimeType,
+                long fileSizeBytes,
+                String contentSha256,
+                Integer pageCount,
+                String stage1Status,
+                String stage2Status,
+                String parseError,
+                LocalDateTime createdAt,
+                LocalDateTime updatedAt
+        ) {
+            this(
+                    id,
+                    kbId,
+                    uploaderUserId,
+                    originalFilename,
+                    fileExt,
+                    mimeType,
+                    fileSizeBytes,
+                    contentSha256,
+                    pageCount,
+                    stage1Status,
+                    stage2Status,
+                    parseError,
+                    createdAt,
+                    updatedAt,
+                    0,
+                    0,
+                    0,
+                    false
+            );
+        }
+    }
 
     public record UploadFailureItem(
             String filename,

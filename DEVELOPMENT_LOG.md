@@ -43,6 +43,19 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **PDF 解析轻量化减法重构：清理本地重型 AI 依赖 + 极速规则初筛 + 按需 Vision LLM Token/费用透明预估确认（`ADR-013`）**
+  - **彻底清理重型无关依赖**：从 `backend/ai-python/.venv` 卸载 `docling` 全家桶、`torch`、`torchvision`、`transformers`、`rapidocr`、`rapid-latex-ocr`、`onnxruntime`、`opencv-python-headless`、`scipy` 等 80 个无关重包，并精简 `pyproject.toml`，消除双后端过度堆叠。
+  - **极速规则 PDF 引擎 + 按需 Vision LaTeX 还原（`backend/ai-python/`）**：
+    - 重构 `parser.py` 移除全部 `docling` 耦合，采用 `pypdfium2` 毫秒级全页初筛 + 按需 `pdfplumber` 结构化提取（保留流程图裁剪、灰底代码块、Callout 与表格去重，并增加密集矢量上限熔断防 $O(N^2)$ 卡顿），自动标记 `formula_pages` / `scanned_pages` / `complex_pages`；保留既有 DOCX 原序+OMML+嵌图与 XLSX 无 500 行截断+合并表头+嵌图能力。
+    - 新增 `app/services/vision_enhance.py`：内置主流 Vision 模型参考单价表与透明 Token/金额估算函数 `estimate_vision_enhance`（未收录模型不编造单价仅报 Token，支持自定义页码范围试跑），以及 4 路并发 LiteLLM Vision 还原引擎 `enhance_pdf_pages_with_vision`；在 `tasks.py` 与 `main.py` 落地 `POST /internal/v1/parse/vision-estimate`、`POST /internal/v1/tasks/vision-enhance` 与 `process_vision_enhance` 异步任务。
+  - **Java 估算/增强接口与前端透明确认弹窗（`core-java` / `frontend`）**：
+    - Java 新增 `GET /api/v1/knowledge-bases/{kbId}/files/{fileId}/vision-estimate`、`POST /api/v1/knowledge-bases/{kbId}/files/{fileId}/vision-enhance` 及 `DOC_VISION_ENHANCE` 按页覆盖回调（严守 `is_user_edited = 1` 人工成果保护）；`listSourceFiles` 无侵入聚合 `complexPageCount` / `formulaPageCount` / `scannedPageCount` / `visionEnhanced`（零 DB 迁移）。
+    - 前端新增 `VisionEnhanceDialog.vue` 并在 `KnowledgeDetailView.vue` 落地“简单文档零打扰、复杂 PDF 展示温和提示条 → 点击弹窗查看预估 Token 与参考金额（支持页码试跑）→ 确认后再发起并发 Vision 解析”。
+  - **全栈实测验证**：
+    - Python `pytest -v`：**34/34 通过**（总耗时仅 **`5.02s`**，含 120 页高密度数学公式 PDF 解析与费用估算测试）；
+    - Java `mvn test -DskipITs`：**54/54 通过**（`18.52s`）；
+    - 前端 `npm --prefix frontend run build`：**0 错误通过**（`17.04s`）；
+    - 全栈实机 E2E（6/6 全部通过，`23s`）：**120 页高密度数学公式 PDF 从上传、异步解析、Qdrant 混合入库到落库全链路仅耗时 `1.19 秒`**，精准检出 `120` 页复杂公式页，`/vision-estimate` 返回准确预估 Token（`300,000`）与试跑范围计算，跨用户访问返回 `403`。
 - **多格式文档高保真解析、结构化阅读流与 RAG 切片解耦升级（PDF / Word / Excel，`ADR-012` / `TASK-017` 前置）**
   - **模块 A（`backend/ai-python/` 高保真解析引擎与 MinIO 资产落盘）**：
     - 在 `pyproject.toml` 与本地 `.venv` 真实引入并安装 `docling==2.157.0`（MIT）、`pillow` 与 `lxml`；严守 MIT/Apache-2.0 合规。

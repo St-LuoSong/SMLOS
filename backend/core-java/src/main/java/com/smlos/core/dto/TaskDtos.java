@@ -34,6 +34,50 @@ public final class TaskDtos {
             String customInstruction
     ) {}
 
+    public record VisionProviderOptionDto(
+            String id,
+            String name,
+            String modelName,
+            String scope
+    ) {}
+
+    public record VisionEnhanceEstimateResponse(
+            String kbId,
+            String fileId,
+            String filename,
+            int totalPages,
+            int complexPageCount,
+            int formulaPageCount,
+            int scannedPageCount,
+            int targetPageCount,
+            List<Integer> targetPages,
+            int estimatedInputTokens,
+            int estimatedOutputTokens,
+            int estimatedTotalTokens,
+            int estimatedSeconds,
+            boolean hasVisionProvider,
+            String selectedProviderId,
+            String selectedProviderName,
+            String modelName,
+            String matchedPricingLabel,
+            boolean priceMatched,
+            Double inputPricePer1mCny,
+            Double outputPricePer1mCny,
+            Double estimatedCostCny,
+            Double estimatedCostUsd,
+            String pricingNote,
+            boolean visionEnhanced,
+            List<VisionProviderOptionDto> availableProviders
+    ) {}
+
+    public record VisionEnhanceTriggerRequest(
+            Integer pageStart,
+            Integer pageEnd,
+            Boolean onlyComplex,
+            Long providerId,
+            String customInstruction
+    ) {}
+
     public record OutlineNodePayload(
             String title,
             String summary,

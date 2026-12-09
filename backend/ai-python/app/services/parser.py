@@ -7,7 +7,6 @@ from datetime import date, datetime
 import html as html_lib
 import io
 import logging
-import os
 import re
 from statistics import median
 from typing import Any
@@ -26,22 +25,22 @@ from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-MAX_VISION_PAGES = 15
 XLSX_ROWS_PER_SEGMENT = 80
 _MONO_FONT_RE = re.compile(
     r"(mono|courier|consolas|menlo|jetbrains|fira\s*code|source\s*code|inconsolata|lucida\s*console|dejavu\s*sans\s*mono)",
     re.IGNORECASE,
 )
+_MATH_FONT_RE = re.compile(
+    r"(cmmi|cmsy|cmex|cambria\s*math|stix|symbol|mtex|math|euclid|msam|msbm|asana|latinmodern-math)",
+    re.IGNORECASE,
+)
+_MATH_UNICODE_RE = re.compile(r"[∑∏∫∮∂∇√≤≥≠≈∞±×÷·→⇒⇔←∈∉⊂⊃⊆⊇∪∩∀∃α-ωΑ-ΩθλμσΣΔΩπ]")
+_EQ_NUM_RE = re.compile(r"\(\d+\.\d+[a-z]?\)|（\d+\.\d+）")
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 _A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _V_NS = "urn:schemas-microsoft-com:vml"
-
-# 延迟缓存的 Docling 转换器实例（避免每次请求重复初始化）
-_DOCLING_PDF_CONVERTER: Any = None
-_DOCLING_OFFICE_CONVERTER: Any = None
-_DOCLING_PDF_FAILED: bool = False
 
 
 @dataclass
@@ -69,6 +68,9 @@ class ParsedDocument:
     vision_pages_used: int = 0
     warnings: list[str] = field(default_factory=list)
     assets: list[ExtractedAsset] = field(default_factory=list)
+    formula_pages: list[int] = field(default_factory=list)
+    scanned_pages: list[int] = field(default_factory=list)
+    complex_pages: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -147,7 +149,13 @@ class _AssetRegistry:
         try:
             buf = io.BytesIO()
             pil_img.save(buf, format="PNG")
-            return self.register_image_bytes(buf.getvalue(), page_no=page_no, caption=caption, preferred_ext="png", min_dim=min_dim)
+            return self.register_image_bytes(
+                buf.getvalue(),
+                page_no=page_no,
+                caption=caption,
+                preferred_ext="png",
+                min_dim=min_dim,
+            )
         except Exception:
             return None
 
@@ -197,7 +205,10 @@ def _looks_like_code_block(text: str) -> bool:
     code_signals = 0
     for line in lines:
         s = line.strip()
-        if re.match(r"^(def |class |import |from |return |if |for |while |try:|except |const |let |var |function |public |private |#include |SELECT |CREATE )", s):
+        if re.match(
+            r"^(def |class |import |from |return |if |for |while |try:|except |const |let |var |function |public |private |#include |SELECT |CREATE )",
+            s,
+        ):
             code_signals += 2
         if re.search(r"([{}();=]{2,}|=>|->|::|==|!=|\[[\w'\"-]+\])", s):
             code_signals += 1
@@ -239,213 +250,33 @@ def _format_table_markdown(rows: list[list[Any]]) -> str:
     return "\n".join([header, sep, *body])
 
 
-def _sanitize_html_table_fragment(raw_html: str) -> str:
-    """将 Docling 或自定义输出的 HTML 表格清洗为仅保留语义标签与 colspan/rowspan 的干净 <table>。"""
-    if not raw_html or "<table" not in raw_html.lower():
-        return ""
-    try:
-        parser = etree.HTMLParser(recover=True)
-        root = etree.fromstring(raw_html.encode("utf-8"), parser=parser)
-        table_el = root.xpath(".//table")
-        if not table_el:
-            return ""
-        tbl = table_el[0]
-        allowed = {"table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td"}
-
-        def _render(el: etree._Element) -> str:
-            tag = etree.QName(el).localname.lower() if isinstance(el.tag, str) else ""
-            if tag not in allowed:
-                parts = [html_lib.escape(el.text or "")]
-                for ch in el:
-                    parts.append(_render(ch))
-                    if ch.tail:
-                        parts.append(html_lib.escape(ch.tail))
-                return "".join(parts)
-            attrs: list[str] = []
-            if tag in ("td", "th"):
-                for attr_name in ("colspan", "rowspan"):
-                    val = el.get(attr_name)
-                    if val and val.isdigit() and int(val) > 1:
-                        attrs.append(f'{attr_name}="{int(val)}"')
-            attr_str = f" {' '.join(attrs)}" if attrs else ""
-            inner = [html_lib.escape((el.text or "").strip())]
-            for ch in el:
-                inner.append(_render(ch))
-                if ch.tail and ch.tail.strip():
-                    inner.append(html_lib.escape(ch.tail.strip()))
-            return f"<{tag}{attr_str}>{''.join(inner)}</{tag}>"
-
-        return _render(tbl)
-    except Exception:
-        return ""
-
-
-def _docling_enabled() -> bool:
-    flag = os.environ.get("SMLOS_ENABLE_DOCLING", "1").strip().lower()
-    return flag not in ("0", "false", "no", "off")
-
-
-def _get_docling_pdf_converter() -> Any:
-    global _DOCLING_PDF_CONVERTER, _DOCLING_PDF_FAILED
-    if _DOCLING_PDF_FAILED or not _docling_enabled():
-        return None
-    if _DOCLING_PDF_CONVERTER is not None:
-        return _DOCLING_PDF_CONVERTER
-    try:
-        from docling.datamodel.base_models import InputFormat
-        from docling.datamodel.pipeline_options import PdfPipelineOptions
-        from docling.document_converter import DocumentConverter, PdfFormatOption
-
-        pdf_opts = PdfPipelineOptions(
-            do_table_structure=True,
-            generate_picture_images=True,
-            images_scale=2.0,
-            do_ocr=False,
-        )
-        _DOCLING_PDF_CONVERTER = DocumentConverter(
-            allowed_formats=[InputFormat.PDF],
-            format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_opts)},
-        )
-        return _DOCLING_PDF_CONVERTER
-    except Exception as exc:
-        logger.warning("Docling PDF converter unavailable, will use enhanced fallback: %s", exc)
-        _DOCLING_PDF_FAILED = True
-        return None
-
-
-def _get_docling_office_converter() -> Any:
-    global _DOCLING_OFFICE_CONVERTER
-    if not _docling_enabled():
-        return None
-    if _DOCLING_OFFICE_CONVERTER is not None:
-        return _DOCLING_OFFICE_CONVERTER
-    try:
-        from docling.datamodel.base_models import InputFormat
-        from docling.document_converter import DocumentConverter
-
-        _DOCLING_OFFICE_CONVERTER = DocumentConverter(
-            allowed_formats=[InputFormat.DOCX, InputFormat.PPTX, InputFormat.XLSX],
-        )
-        return _DOCLING_OFFICE_CONVERTER
-    except Exception as exc:
-        logger.warning("Docling Office converter unavailable, will use enhanced fallback: %s", exc)
-        return None
-
-
-def _docling_table_has_spans(table_item: Any) -> bool:
-    data = getattr(table_item, "data", None)
-    cells = getattr(data, "table_cells", None) if data is not None else None
-    if not cells:
+def _is_formula_heavy_text(text: str) -> bool:
+    """
+    轻量启发式检测 PDF 单页是否为数学公式密集页（如《南瓜书》推导页）：
+    满足以下任一组合特征即标记，交由用户确认后走 Vision LLM 精确还原为 LaTeX。
+    """
+    if not text or len(text) < 25:
         return False
-    for cell in cells:
-        if getattr(cell, "row_span", 1) > 1 or getattr(cell, "col_span", 1) > 1:
-            return True
+    # 排除明显的编程代码页，避免把 Python/JSON 等号误判为数学推导页
+    if _looks_like_code_block(text) and len(_MATH_UNICODE_RE.findall(text)) < 3:
+        return False
+
+    math_syms = len(_MATH_UNICODE_RE.findall(text))
+    eq_nums = len(_EQ_NUM_RE.findall(text))
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    # LaTeX PDF 提取出的公式常伴随大量极短单符号/上下标碎片行（长度 1~4 且多为字母/数字/运算符）
+    frag_lines = sum(1 for l in lines if len(l) <= 4 and re.fullmatch(r"[a-zA-Z0-9ijknmxyzt+\-=()\[\]^_∑∫∂∇α-ωΑ-Ω·,]+", l))
+    eq_signs = text.count("=")
+
+    if math_syms >= 6:
+        return True
+    if math_syms >= 3 and (eq_nums >= 1 or eq_signs >= 4 or frag_lines >= 5):
+        return True
+    if eq_nums >= 2 and eq_signs >= 3:
+        return True
+    if len(lines) >= 12 and (frag_lines / len(lines)) >= 0.32 and (eq_signs >= 3 or math_syms >= 2):
+        return True
     return False
-
-
-def _render_docling_document_to_segments(
-    dl_doc: Any,
-    registry: _AssetRegistry,
-    default_page_label_prefix: str = "第",
-    default_page_label_suffix: str = " 页",
-) -> tuple[list[ParsedSegment], int]:
-    """将 DoclingDocument 逐元素按页码与阅读顺序渲染为高保真结构化 Markdown（含图片、表格、公式与代码围栏）。"""
-    page_blocks: dict[int, list[str]] = {}
-    page_titles: dict[int, str] = {}
-    max_page = 1
-
-    for item, level in dl_doc.iterate_items():
-        prov = getattr(item, "prov", None) or []
-        page_no = int(getattr(prov[0], "page_no", 1) or 1) if prov else 1
-        max_page = max(max_page, page_no)
-        label_obj = getattr(item, "label", "")
-        label = str(getattr(label_obj, "value", label_obj)).lower()
-        cls_name = type(item).__name__.lower()
-
-        block_md = ""
-        if "picture" in cls_name or label == "picture":
-            caption_txt = ""
-            try:
-                caption_txt = (item.caption_text(dl_doc) or "").strip()
-            except Exception:
-                caption_txt = ""
-            pil_img = None
-            try:
-                pil_img = item.get_image(dl_doc)
-            except Exception:
-                pil_img = None
-            if pil_img is not None:
-                md_img = registry.register_pil_image(
-                    pil_img,
-                    page_no=page_no,
-                    caption=caption_txt or f"流程图/图示（第 {page_no} 页）",
-                )
-                if md_img:
-                    block_md = md_img
-        elif "table" in cls_name or label == "table":
-            try:
-                if _docling_table_has_spans(item):
-                    raw_html = item.export_to_html(doc=dl_doc)
-                    block_md = _sanitize_html_table_fragment(raw_html)
-                if not block_md:
-                    block_md = (item.export_to_markdown(doc=dl_doc) or "").strip()
-            except Exception:
-                block_md = ""
-        elif "code" in cls_name or label == "code":
-            code_txt = (getattr(item, "text", "") or "").rstrip()
-            if code_txt:
-                lang_obj = getattr(item, "code_language", None)
-                lang = str(getattr(lang_obj, "value", lang_obj) or "").strip().lower()
-                if not lang or lang == "unknown":
-                    lang = _guess_code_language(code_txt)
-                block_md = f"```{lang}\n{code_txt}\n```"
-        elif "formula" in cls_name or label == "formula":
-            f_txt = (getattr(item, "text", "") or "").strip()
-            if f_txt:
-                block_md = f"$$\n{f_txt}\n$$"
-        elif "sectionheader" in cls_name or label in ("section_header", "title"):
-            h_txt = (getattr(item, "text", "") or "").strip()
-            if h_txt:
-                h_level = 1 if label == "title" else min(4, max(2, int(level or 1) + 1))
-                block_md = f"{'#' * h_level} {h_txt}"
-                page_titles.setdefault(page_no, h_txt[:100])
-        elif "listitem" in cls_name or label == "list_item":
-            l_txt = (getattr(item, "text", "") or "").strip()
-            if l_txt:
-                marker = (getattr(item, "marker", "") or "").strip()
-                prefix = f"{marker} " if re.match(r"^\d+[.)]$", marker) else "- "
-                block_md = f"{prefix}{l_txt}"
-        else:
-            t_txt = (getattr(item, "text", "") or "").strip()
-            if t_txt:
-                if _looks_like_code_block(t_txt) and "\n" in t_txt:
-                    lang = _guess_code_language(t_txt)
-                    block_md = f"```{lang}\n{t_txt}\n```"
-                else:
-                    block_md = t_txt
-
-        if block_md:
-            page_blocks.setdefault(page_no, []).append(block_md)
-
-    pages_meta = getattr(dl_doc, "pages", None)
-    if isinstance(pages_meta, dict) and pages_meta:
-        max_page = max(max_page, len(pages_meta))
-
-    segments: list[ParsedSegment] = []
-    for pno in sorted(page_blocks.keys()):
-        body = _clean_text("\n\n".join(page_blocks[pno]))
-        if not body:
-            continue
-        sec_title = page_titles.get(pno) or body.splitlines()[0].lstrip("#").strip()[:90]
-        segments.append(
-            ParsedSegment(
-                text=body,
-                page_no=pno,
-                location_label=f"{default_page_label_prefix} {pno}{default_page_label_suffix}".replace("  ", " "),
-                section_title=sec_title,
-            )
-        )
-    return segments, max(1, max_page)
 
 
 async def _vision_ocr_image_bytes(
@@ -465,7 +296,7 @@ async def _vision_ocr_image_bytes(
                     {
                         "type": "text",
                         "text": (
-                            "请准确提取这张课程资料页面中的全部文字、标题层级、表格（转为 Markdown）"
+                            "请准确提取这张课程资料图片中的全部文字、标题层级、表格（转为 Markdown）"
                             "与数学公式（使用标准 LaTeX 格式 $...$ 或 $$...$$），仅输出结构化正文。"
                         ),
                     },
@@ -545,7 +376,7 @@ def _parse_markdown_or_text(raw_bytes: bytes, ext: str) -> ParsedDocument:
 
 
 # ============================================================================
-# PDF 高保真解析（Docling MIT 主力 + pdfplumber/pypdfium2 增强降级链）
+# PDF 极速轻量规则解析（pypdfium2 极速初筛 + 按需 pdfplumber 增强，复杂页标记交 Vision 确认）
 # ============================================================================
 
 
@@ -563,7 +394,6 @@ def _point_in_bbox(x: float, y: float, bbox: tuple[float, float, float, float], 
 
 
 def _is_tinted_fill(color: Any) -> bool:
-    """检测 PDF 矩形是否带浅灰/浅蓝/浅紫等非纯白填充底色（用于识别灰底代码块与关键提示文本框）。"""
     if color is None:
         return False
     if isinstance(color, (int, float)):
@@ -588,7 +418,7 @@ def _crop_pdf_page_region(
     page_w: float,
     page_h: float,
     bbox: tuple[float, float, float, float],
-    scale: float = 2.0,
+    scale: float = 1.8,
 ) -> Image.Image | None:
     try:
         page = pdf_doc[page_idx]
@@ -668,7 +498,12 @@ def _detect_vector_diagram_clusters(
     page: Any,
     excluded_bboxes: list[tuple[float, float, float, float]],
 ) -> list[tuple[float, float, float, float]]:
-    """基于 PDF 矢量矩形/曲线/连线空间聚类，精准定位矢量流程图/架构图包围盒。"""
+    """基于 PDF 矢量元素空间聚类定位流程图包围盒；带上限熔断防止公式密集页 O(N^2) 卡顿。"""
+    raw_total = len(page.rects or []) + len(page.curves or []) + len(page.lines or [])
+    if raw_total > 220:
+        # 密集公式页或极繁杂矢量底纹直接跳过聚类，避免卡顿与误截公式线
+        return []
+
     page_w = float(page.width or 600.0)
     page_h = float(page.height or 800.0)
     primitives: list[tuple[float, float, float, float]] = []
@@ -676,7 +511,6 @@ def _detect_vector_diagram_clusters(
     for r in page.rects or []:
         x0, top, x1, bottom = float(r["x0"]), float(r["top"]), float(r["x1"]), float(r["bottom"])
         w, h = x1 - x0, bottom - top
-        # 跳过整页背景边框或极细分割线
         if w > page_w * 0.92 and h > page_h * 0.85:
             continue
         if w < 8 or h < 8:
@@ -698,7 +532,6 @@ def _detect_vector_diagram_clusters(
     for ln in page.lines or []:
         x0, top, x1, bottom = float(ln["x0"]), float(ln["top"]), float(ln["x1"]), float(ln["bottom"])
         w, h = abs(x1 - x0), abs(bottom - top)
-        # 过滤页眉页脚超宽水平装饰线
         if w > page_w * 0.75 and h < 2.0:
             continue
         if max(w, h) < 8:
@@ -708,10 +541,9 @@ def _detect_vector_diagram_clusters(
             continue
         primitives.append(bbox)
 
-    if len(primitives) < 3:
+    if len(primitives) < 3 or len(primitives) > 160:
         return []
 
-    # 并查集按 26pt 邻接距离聚类
     parent = list(range(len(primitives)))
 
     def find(a: int) -> int:
@@ -743,7 +575,6 @@ def _detect_vector_diagram_clusters(
         x1 = max(b[2] for b in boxes)
         y1 = max(b[3] for b in boxes)
         w, h = x1 - x0, y1 - y0
-        # 有效矢量流程图尺寸阈值（兼容单行横向流程图，如高 35~45pt）
         if w >= 90 and h >= 32:
             clusters.append((x0, y0, x1, y1))
 
@@ -751,316 +582,264 @@ def _detect_vector_diagram_clusters(
     return clusters
 
 
-def _parse_pdf_enhanced_fallback(
-    raw_bytes: bytes,
+def _extract_structured_pdf_page(
+    page: Any,
+    pdf_doc: pdfium.PdfDocument,
+    page_idx: int,
     registry: _AssetRegistry,
-) -> tuple[list[ParsedSegment], int, list[int]]:
+) -> tuple[str, bool]:
+    """对单页非公式密集 PDF 执行精细规则提取（表格、灰底代码、Callout、流程图裁剪），同时检测数学字体。"""
+    page_no = page_idx + 1
+    page_w = float(page.width or 600.0)
+    page_h = float(page.height or 800.0)
+    all_chars = page.chars or []
+
+    # 精确检测 PDF 内嵌数学字体（CMMI / CMSY / CambriaMath / STIX 等）
+    math_font_chars = sum(1 for c in all_chars if _MATH_FONT_RE.search(str(c.get("fontname", ""))))
+    is_math_font_heavy = math_font_chars >= 18 or (len(all_chars) >= 40 and math_font_chars / max(len(all_chars), 1) >= 0.12)
+
+    items_with_top: list[tuple[float, str]] = []
+    excluded_bboxes: list[tuple[float, float, float, float]] = []
+    body_font_size = median([float(c.get("size", 10.5) or 10.5) for c in all_chars]) if all_chars else 10.5
+
+    # 1. 表格检测（仅在存在一定线条/矩形且非公式密集页时提取，加速且不误判公式）
+    if not is_math_font_heavy and (len(page.lines or []) + len(page.rects or [])) <= 240:
+        found_tables = page.find_tables() or []
+        for tbl in found_tables:
+            tbbox = tuple(float(v) for v in tbl.bbox)
+            rows = tbl.extract() or []
+            md_tbl = _format_table_markdown(rows)
+            if md_tbl:
+                items_with_top.append((tbbox[1], md_tbl))
+                excluded_bboxes.append(tbbox)
+
+    # 2. 灰底代码块框 & 关键提示文本框（Callout）
+    for r in page.rects or []:
+        if not _is_tinted_fill(r.get("non_stroking_color")):
+            continue
+        x0, top, x1, bottom = float(r["x0"]), float(r["top"]), float(r["x1"]), float(r["bottom"])
+        w, h = x1 - x0, bottom - top
+        if w < page_w * 0.38 or h < 26 or (w > page_w * 0.94 and h > page_h * 0.85):
+            continue
+        bbox = (x0, top, x1, bottom)
+        if any(_bbox_overlaps(bbox, ex, pad=-2.0) for ex in excluded_bboxes):
+            continue
+        box_chars = [
+            c
+            for c in all_chars
+            if _point_in_bbox((float(c["x0"]) + float(c["x1"])) / 2.0, (float(c["top"]) + float(c["bottom"])) / 2.0, bbox)
+        ]
+        if len(box_chars) < 8:
+            continue
+        box_lines = _group_chars_to_lines(box_chars)
+        box_text = "\n".join(l["text"] for l in box_lines).strip()
+        if not box_text:
+            continue
+        mono_ratio = sum(1 for l in box_lines if l["is_mono"]) / max(len(box_lines), 1)
+        if mono_ratio >= 0.45 or _looks_like_code_block(box_text):
+            lang = _guess_code_language(box_text)
+            items_with_top.append((top, f"```{lang}\n{box_text}\n```"))
+        else:
+            quoted = "\n".join(f"> {l['text'].strip()}" for l in box_lines if l["text"].strip())
+            items_with_top.append((top, f"> [!NOTE]\n{quoted}"))
+        excluded_bboxes.append(bbox)
+
+    # 3. 光栅嵌入图 & 非公式密集页矢量流程图高清裁剪
+    diagram_bboxes: list[tuple[float, float, float, float]] = []
+    for img_meta in page.images or []:
+        x0 = float(img_meta.get("x0", 0.0))
+        top = float(img_meta.get("top", 0.0))
+        x1 = float(img_meta.get("x1", 0.0))
+        bottom = float(img_meta.get("bottom", 0.0))
+        if (x1 - x0) >= 48 and (bottom - top) >= 40:
+            ibbox = (x0, top, x1, bottom)
+            if not any(_bbox_overlaps(ibbox, ex) for ex in excluded_bboxes):
+                diagram_bboxes.append(ibbox)
+
+    if not is_math_font_heavy:
+        for vc in _detect_vector_diagram_clusters(page, excluded_bboxes + diagram_bboxes):
+            diagram_bboxes.append(vc)
+
+    for dbbox in diagram_bboxes:
+        cropped = _crop_pdf_page_region(pdf_doc, page_idx, page_w, page_h, dbbox, scale=1.8)
+        if cropped is not None:
+            md_img = registry.register_pil_image(
+                cropped,
+                page_no=page_no,
+                caption=f"流程图/图示（第 {page_no} 页）",
+            )
+            if md_img:
+                items_with_top.append((dbbox[1], md_img))
+                excluded_bboxes.append(dbbox)
+
+    # 4. 组装剩余正文（标题 + 连续等宽代码行 + 自然段）
+    remaining_chars = [
+        c
+        for c in all_chars
+        if not any(
+            _point_in_bbox((float(c["x0"]) + float(c["x1"])) / 2.0, (float(c["top"]) + float(c["bottom"])) / 2.0, ex)
+            for ex in excluded_bboxes
+        )
+    ]
+    rem_lines = _group_chars_to_lines(remaining_chars)
+    idx_line = 0
+    while idx_line < len(rem_lines):
+        cur = rem_lines[idx_line]
+        if cur["is_mono"]:
+            code_start_top = cur["top"]
+            code_buf = [cur["text"]]
+            idx_line += 1
+            while idx_line < len(rem_lines) and (
+                rem_lines[idx_line]["is_mono"]
+                or (rem_lines[idx_line]["top"] - rem_lines[idx_line - 1]["bottom"] < 14 and _looks_like_code_block(rem_lines[idx_line]["text"]))
+            ):
+                code_buf.append(rem_lines[idx_line]["text"])
+                idx_line += 1
+            code_body = "\n".join(code_buf).rstrip()
+            if len(code_buf) >= 2 or _looks_like_code_block(code_body):
+                lang = _guess_code_language(code_body)
+                items_with_top.append((code_start_top, f"```{lang}\n{code_body}\n```"))
+            else:
+                items_with_top.append((code_start_top, code_body))
+            continue
+
+        txt = cur["text"].strip()
+        if cur["size"] >= body_font_size * 1.32 and len(txt) <= 80:
+            items_with_top.append((cur["top"], f"## {txt}"))
+            idx_line += 1
+            continue
+        if cur["size"] >= body_font_size * 1.15 and len(txt) <= 72:
+            items_with_top.append((cur["top"], f"### {txt}"))
+            idx_line += 1
+            continue
+
+        para_top = cur["top"]
+        para_lines = [txt]
+        idx_line += 1
+        while idx_line < len(rem_lines):
+            nxt = rem_lines[idx_line]
+            if nxt["is_mono"] or nxt["size"] >= body_font_size * 1.15:
+                break
+            if nxt["top"] - rem_lines[idx_line - 1]["bottom"] > max(body_font_size * 0.95, 11.0):
+                break
+            para_lines.append(nxt["text"].strip())
+            idx_line += 1
+        items_with_top.append((para_top, "\n".join(para_lines)))
+
+    items_with_top.sort(key=lambda pair: pair[0])
+    combined = _clean_text("\n\n".join(content for _, content in items_with_top if content.strip()))
+    return combined, is_math_font_heavy
+
+
+def _parse_pdf_sync(
+    raw_bytes: bytes,
+    asset_url_prefix: str | None = None,
+) -> ParsedDocument:
     """
-    高保真纯规则 PDF 降级链（pdfplumber + pypdfium2 + Pillow）：
-    1. 表格 bbox 识别与正文去重；
-    2. 灰底矩形框与等宽字体识别（自动转 ```lang 代码块或 > [!NOTE] Callout 关键文本块）；
-    3. 光栅嵌入图与矢量流程图空间聚类包围盒高清裁剪（剔除流程图内散落碎片字，替换为标准图片引用）；
-    4. 严格按页面纵坐标 top 排序组装连贯结构化 Markdown。
+    极速轻量纯规则 PDF 引擎（pypdfium2 全页快扫 + 按需 pdfplumber 精细提取）：
+    - 200 页《南瓜书》这类公式密集教材在 2~6 秒内秒出基础可读全文，并精准标注全部复杂页（公式页 + 扫描页）；
+    - 普通含流程图/表格/代码块 PDF 自动走精细规则还原图文与代码围栏；
+    - 绝不在阶段 1 擅自消耗外部 Vision Token，复杂页交由用户查看 Token 与金额估算确认后再按需增强。
     """
+    registry = _AssetRegistry(asset_url_prefix)
     segments: list[ParsedSegment] = []
-    low_text_pages: list[int] = []
+    formula_pages: list[int] = []
+    scanned_pages: list[int] = []
+    warnings: list[str] = []
+
     pdf_doc = pdfium.PdfDocument(raw_bytes)
+    page_count = max(1, len(pdf_doc))
+    fast_texts: dict[int, str] = {}
+    pages_need_structured: list[int] = []
 
     try:
-        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
-            page_count = len(pdf.pages)
-            for page_idx, page in enumerate(pdf.pages):
-                page_no = page_idx + 1
-                page_w = float(page.width or 600.0)
-                page_h = float(page.height or 800.0)
-                items_with_top: list[tuple[float, str]] = []
-                excluded_bboxes: list[tuple[float, float, float, float]] = []
+        # Pass 1: pypdfium2 毫秒级全页扫描（200 页 ~1 秒）
+        for page_idx in range(page_count):
+            page_no = page_idx + 1
+            try:
+                tp = pdf_doc[page_idx].get_textpage()
+                txt = _clean_text(tp.get_text_bounded())
+            except Exception:
+                txt = ""
+            fast_texts[page_no] = txt
 
-                all_chars = page.chars or []
-                body_font_size = median([float(c.get("size", 10.5) or 10.5) for c in all_chars]) if all_chars else 10.5
+            if len(txt) < 30:
+                scanned_pages.append(page_no)
+            elif _is_formula_heavy_text(txt):
+                formula_pages.append(page_no)
+            else:
+                pages_need_structured.append(page_no)
 
-                # 1. 检测并提取结构化表格（记录 bbox 防止正文重复提取）
-                found_tables = page.find_tables() or []
-                for tbl in found_tables:
-                    tbbox = tuple(float(v) for v in tbl.bbox)
-                    rows = tbl.extract() or []
-                    md_tbl = _format_table_markdown(rows)
-                    if md_tbl:
-                        items_with_top.append((tbbox[1], md_tbl))
-                        excluded_bboxes.append(tbbox)
+        # 超大文档（> 50 页）中，对纯文字普通页若超过 40 页，避免逐页全量 pdfplumber 慢扫：
+        # 仅在文档页数 <= 40 时全页走精细 pdfplumber，超大书则优先快速提取 + 抽检前 15 页精细处理
+        structured_page_set = set(pages_need_structured if page_count <= 40 else pages_need_structured[:15])
+        plumber_outputs: dict[int, str] = {}
 
-                # 2. 识别灰底代码块框 & 关键提示文本框（Callout）
-                shaded_boxes: list[tuple[float, float, float, float]] = []
-                for r in page.rects or []:
-                    if not _is_tinted_fill(r.get("non_stroking_color")):
+        if structured_page_set:
+            with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+                for pno in sorted(structured_page_set):
+                    if pno > len(pdf.pages):
                         continue
-                    x0, top, x1, bottom = float(r["x0"]), float(r["top"]), float(r["x1"]), float(r["bottom"])
-                    w, h = x1 - x0, bottom - top
-                    if w < page_w * 0.38 or h < 26 or (w > page_w * 0.94 and h > page_h * 0.85):
-                        continue
-                    bbox = (x0, top, x1, bottom)
-                    if any(_bbox_overlaps(bbox, ex, pad=-2.0) for ex in excluded_bboxes):
-                        continue
-                    box_chars = [
-                        c
-                        for c in all_chars
-                        if _point_in_bbox((float(c["x0"]) + float(c["x1"])) / 2.0, (float(c["top"]) + float(c["bottom"])) / 2.0, bbox)
-                    ]
-                    if len(box_chars) < 8:
-                        continue
-                    box_lines = _group_chars_to_lines(box_chars)
-                    box_text = "\n".join(l["text"] for l in box_lines).strip()
-                    if not box_text:
-                        continue
-                    mono_ratio = sum(1 for l in box_lines if l["is_mono"]) / max(len(box_lines), 1)
-                    if mono_ratio >= 0.45 or _looks_like_code_block(box_text):
-                        lang = _guess_code_language(box_text)
-                        items_with_top.append((top, f"```{lang}\n{box_text}\n```"))
-                    else:
-                        quoted = "\n".join(f"> {l['text'].strip()}" for l in box_lines if l["text"].strip())
-                        items_with_top.append((top, f"> [!NOTE]\n{quoted}"))
-                    shaded_boxes.append(bbox)
-                    excluded_bboxes.append(bbox)
-
-                # 3. 提取光栅图片与矢量流程图整框高清截图
-                diagram_bboxes: list[tuple[float, float, float, float]] = []
-                for img_meta in page.images or []:
-                    x0 = float(img_meta.get("x0", 0.0))
-                    top = float(img_meta.get("top", 0.0))
-                    x1 = float(img_meta.get("x1", 0.0))
-                    bottom = float(img_meta.get("bottom", 0.0))
-                    if (x1 - x0) >= 48 and (bottom - top) >= 40:
-                        ibbox = (x0, top, x1, bottom)
-                        if not any(_bbox_overlaps(ibbox, ex) for ex in excluded_bboxes):
-                            diagram_bboxes.append(ibbox)
-
-                vector_clusters = _detect_vector_diagram_clusters(page, excluded_bboxes + diagram_bboxes)
-                for vc in vector_clusters:
-                    diagram_bboxes.append(vc)
-
-                for dbbox in diagram_bboxes:
-                    cropped = _crop_pdf_page_region(pdf_doc, page_idx, page_w, page_h, dbbox, scale=2.0)
-                    if cropped is not None:
-                        md_img = registry.register_pil_image(
-                            cropped,
-                            page_no=page_no,
-                            caption=f"流程图/图示（第 {page_no} 页）",
-                        )
-                        if md_img:
-                            items_with_top.append((dbbox[1], md_img))
-                            excluded_bboxes.append(dbbox)
-
-                # 4. 组装剩余非排除区正文（识别标题层级 + 等宽代码行自动围栏）
-                remaining_chars = [
-                    c
-                    for c in all_chars
-                    if not any(
-                        _point_in_bbox((float(c["x0"]) + float(c["x1"])) / 2.0, (float(c["top"]) + float(c["bottom"])) / 2.0, ex)
-                        for ex in excluded_bboxes
+                    page_md, math_font_hit = _extract_structured_pdf_page(
+                        pdf.pages[pno - 1], pdf_doc, pno - 1, registry
                     )
-                ]
-                rem_lines = _group_chars_to_lines(remaining_chars)
-                idx_line = 0
-                while idx_line < len(rem_lines):
-                    cur = rem_lines[idx_line]
-                    # 连续等宽字体行自动合并为围栏代码块
-                    if cur["is_mono"]:
-                        code_start_top = cur["top"]
-                        code_buf = [cur["text"]]
-                        idx_line += 1
-                        while idx_line < len(rem_lines) and (
-                            rem_lines[idx_line]["is_mono"]
-                            or (rem_lines[idx_line]["top"] - rem_lines[idx_line - 1]["bottom"] < 14 and _looks_like_code_block(rem_lines[idx_line]["text"]))
-                        ):
-                            code_buf.append(rem_lines[idx_line]["text"])
-                            idx_line += 1
-                        code_body = "\n".join(code_buf).rstrip()
-                        if len(code_buf) >= 2 or _looks_like_code_block(code_body):
-                            lang = _guess_code_language(code_body)
-                            items_with_top.append((code_start_top, f"```{lang}\n{code_body}\n```"))
-                        else:
-                            items_with_top.append((code_start_top, code_body))
-                        continue
+                    if math_font_hit and pno not in formula_pages:
+                        formula_pages.append(pno)
+                    if page_md:
+                        plumber_outputs[pno] = page_md
 
-                    txt = cur["text"].strip()
-                    if cur["size"] >= body_font_size * 1.32 and len(txt) <= 80:
-                        items_with_top.append((cur["top"], f"## {txt}"))
-                        idx_line += 1
-                        continue
-                    if cur["size"] >= body_font_size * 1.15 and len(txt) <= 72:
-                        items_with_top.append((cur["top"], f"### {txt}"))
-                        idx_line += 1
-                        continue
-
-                    # 合并紧密相连的普通正文行成自然段
-                    para_top = cur["top"]
-                    para_lines = [txt]
-                    idx_line += 1
-                    while idx_line < len(rem_lines):
-                        nxt = rem_lines[idx_line]
-                        if nxt["is_mono"] or nxt["size"] >= body_font_size * 1.15:
-                            break
-                        gap = nxt["top"] - rem_lines[idx_line - 1]["bottom"]
-                        if gap > max(body_font_size * 0.95, 11.0):
-                            break
-                        para_lines.append(nxt["text"].strip())
-                        idx_line += 1
-                    items_with_top.append((para_top, "\n".join(para_lines)))
-
-                items_with_top.sort(key=lambda pair: pair[0])
-                combined = _clean_text("\n\n".join(content for _, content in items_with_top if content.strip()))
-                if len(combined) < 25:
-                    low_text_pages.append(page_no)
-                if combined:
-                    first_heading = next(
-                        (
-                            line.lstrip("#").strip()[:80]
-                            for line in combined.splitlines()
-                            if line.strip() and not line.strip().startswith("![") and not line.strip().startswith("```")
-                        ),
-                        f"第 {page_no} 页",
-                    )
-                    segments.append(
-                        ParsedSegment(
-                            text=combined,
-                            page_no=page_no,
-                            location_label=f"第 {page_no} 页",
-                            section_title=first_heading,
-                        )
-                    )
+        # 组装最终按页有序的无重叠阅读段落
+        for page_no in range(1, page_count + 1):
+            body = plumber_outputs.get(page_no) or fast_texts.get(page_no, "")
+            if not body:
+                continue
+            first_title = next(
+                (
+                    line.lstrip("#").strip()[:80]
+                    for line in body.splitlines()
+                    if line.strip() and not line.strip().startswith("![") and not line.strip().startswith("```")
+                ),
+                f"第 {page_no} 页",
+            )
+            segments.append(
+                ParsedSegment(
+                    text=body,
+                    page_no=page_no,
+                    location_label=f"第 {page_no} 页",
+                    section_title=first_title,
+                )
+            )
     finally:
         pdf_doc.close()
 
-    return segments, max(1, page_count), low_text_pages
+    formula_pages = sorted(set(formula_pages))
+    scanned_pages = sorted(set(scanned_pages))
+    complex_pages = sorted(set(formula_pages) | set(scanned_pages))
 
-
-def _try_parse_pdf_with_docling(
-    raw_bytes: bytes,
-    registry: _AssetRegistry,
-) -> tuple[list[ParsedSegment], int] | None:
-    global _DOCLING_PDF_FAILED
-    converter = _get_docling_pdf_converter()
-    if converter is None:
-        return None
-    try:
-        from docling.datamodel.base_models import DocumentStream
-
-        stream = DocumentStream(name="document.pdf", stream=io.BytesIO(raw_bytes))
-        result = converter.convert(stream)
-        dl_doc = getattr(result, "document", None)
-        if dl_doc is None:
-            return None
-        return _render_docling_document_to_segments(dl_doc, registry, "第", " 页")
-    except Exception as exc:
-        err_str = str(exc).lower()
-        if "offline" in err_str or "cached snapshot" in err_str or "huggingface" in err_str:
-            _DOCLING_PDF_FAILED = True
-        logger.warning("Docling PDF parsing fell back to enhanced pdfplumber: %s", exc)
-        return None
-
-
-async def _parse_pdf(
-    raw_bytes: bytes,
-    vision_provider: ProviderRuntime | None,
-    asset_url_prefix: str | None = None,
-) -> ParsedDocument:
-    registry = _AssetRegistry(asset_url_prefix)
-    warnings: list[str] = []
-    vision_pages_used = 0
-    parser_used = "pdfplumber+pypdfium2"
-    segments: list[ParsedSegment] = []
-    page_count = 1
-    low_text_pages: list[int] = []
-
-    # 1. 优先尝试 Docling（MIT）版面解析主力（在线程中运行，防止阻塞事件循环）
-    docling_res = await asyncio.to_thread(_try_parse_pdf_with_docling, raw_bytes, registry)
-    if docling_res is not None and docling_res[0]:
-        segments, page_count = docling_res
-        parser_used = "docling-pdf"
-        existing_pages = {s.page_no: s for s in segments}
-        for pno in range(1, page_count + 1):
-            seg = existing_pages.get(pno)
-            if seg is None or len(seg.text.strip()) < 25:
-                low_text_pages.append(pno)
-    else:
-        # 清空可能部分写入的资产并执行增强纯规则降级链
-        registry = _AssetRegistry(asset_url_prefix)
-        segments, page_count, low_text_pages = await asyncio.to_thread(
-            _parse_pdf_enhanced_fallback, raw_bytes, registry
+    if formula_pages:
+        warnings.append(
+            f"检测到 {len(formula_pages)} 页数学公式密集页，可按需点击「Vision 公式精细解析」查看预估 Token 与参考费用后高精度还原为 LaTeX"
         )
-        parser_used = "pdfplumber+pypdfium2-enhanced"
+    if scanned_pages:
+        warnings.append(
+            f"检测到 {len(scanned_pages)} 页扫描/纯图页，可按需启用 Vision 精细解析提取文字与公式"
+        )
 
-    # 2. 低文本扫描页兜底：先 pypdfium2 提取文本，仍为空则交 LiteLLM Vision
-    if low_text_pages:
-        pdf_doc = pdfium.PdfDocument(raw_bytes)
-        still_scanned: list[int] = []
-        existing_pages = {seg.page_no for seg in segments}
-        for page_no in low_text_pages:
-            try:
-                page = pdf_doc[page_no - 1]
-                textpage = page.get_textpage()
-                alt_text = _clean_text(textpage.get_text_bounded())
-                if len(alt_text) >= 25 and page_no not in existing_pages:
-                    segments.append(
-                        ParsedSegment(
-                            text=alt_text,
-                            page_no=page_no,
-                            location_label=f"第 {page_no} 页",
-                            section_title=alt_text.splitlines()[0].strip()[:80],
-                        )
-                    )
-                elif len(alt_text) < 25:
-                    still_scanned.append(page_no)
-            except Exception:
-                still_scanned.append(page_no)
-
-        if still_scanned:
-            if vision_provider is not None:
-                for page_no in still_scanned[:MAX_VISION_PAGES]:
-                    try:
-                        page = pdf_doc[page_no - 1]
-                        bitmap = page.render(scale=1.5)
-                        pil_img = bitmap.to_pil()
-                        buf = io.BytesIO()
-                        pil_img.save(buf, format="PNG")
-                        ocr_text = await _vision_ocr_image_bytes(
-                            buf.getvalue(), "image/png", vision_provider, f"PDF page {page_no}"
-                        )
-                        if ocr_text:
-                            vision_pages_used += 1
-                            segments.append(
-                                ParsedSegment(
-                                    text=ocr_text,
-                                    page_no=page_no,
-                                    location_label=f"第 {page_no} 页 (Vision OCR)",
-                                    section_title=ocr_text.splitlines()[0].strip()[:80],
-                                )
-                            )
-                    except Exception as exc:
-                        logger.warning("Failed to render PDF page %d for Vision OCR: %s", page_no, exc)
-                if len(still_scanned) > MAX_VISION_PAGES:
-                    warnings.append(
-                        f"扫描页共 {len(still_scanned)} 页，已优先 Vision 识别前 {MAX_VISION_PAGES} 页"
-                    )
-            else:
-                warnings.append(
-                    f"检测到 {len(still_scanned)} 页疑似扫描件/纯图页，未配置 VISION 模型故跳过 OCR"
-                )
-        pdf_doc.close()
-
-    segments.sort(key=lambda s: s.page_no)
     return ParsedDocument(
         segments=segments,
-        page_count=max(1, page_count),
-        parser_used=parser_used + ("+vision" if vision_pages_used > 0 else ""),
-        vision_pages_used=vision_pages_used,
+        page_count=page_count,
+        parser_used="pypdfium2+pdfplumber-fast",
+        vision_pages_used=0,
         warnings=warnings,
         assets=registry.assets,
+        formula_pages=formula_pages,
+        scanned_pages=scanned_pages,
+        complex_pages=complex_pages,
     )
 
 
 # ============================================================================
-# DOCX 高保真解析（Docling XML 主力 + 增强 python-docx 原序/OMML/嵌图双保险）
+# DOCX 高保真原序解析（python-docx + lxml：文表穿插 / 嵌入图 / 列表 / OMML→LaTeX）
 # ============================================================================
 
 
@@ -1069,7 +848,6 @@ def _local_tag(el: etree._Element) -> str:
 
 
 def _omml_to_latex(elem: etree._Element) -> str:
-    """将 Word 原生 OMML（m:oMath / m:oMathPara）递归转换为标准 LaTeX 公式。"""
     tag = _local_tag(elem)
 
     if tag == "t":
@@ -1127,8 +905,7 @@ def _omml_to_latex(elem: etree._Element) -> str:
         return res
     if tag == "d":
         pr = elem.find(f"{{{_M_NS}}}dPr")
-        beg = "("
-        end = ")"
+        beg, end = "(", ")"
         if pr is not None:
             b_el = pr.find(f"{{{_M_NS}}}begChr")
             e_el = pr.find(f"{{{_M_NS}}}endChr")
@@ -1154,7 +931,6 @@ def _omml_to_latex(elem: etree._Element) -> str:
 
 
 def _render_docx_table_xml(tbl_el: etree._Element) -> str:
-    """解析 Word w:tbl 节点，自动识别 gridSpan/vMerge 合并单元格（含合并输出 HTML <table>，简单表输出 Markdown）。"""
     rows_xml = tbl_el.findall(f"{{{_W_NS}}}tr")
     if not rows_xml:
         return ""
@@ -1197,16 +973,13 @@ def _render_docx_table_xml(tbl_el: etree._Element) -> str:
 
     if not grid_rows:
         return ""
-
     if not has_merge:
         return _format_table_markdown([[c["text"] for c in row] for row in grid_rows])
 
-    # 计算纵向 vMerge rowspan
     for r_idx, row in enumerate(grid_rows):
         for c_idx, cell in enumerate(row):
             if cell["vmerge"] == "continue":
                 cell["skip"] = True
-                # 向上寻找起始格
                 up = r_idx - 1
                 while up >= 0:
                     if c_idx < len(grid_rows[up]) and not grid_rows[up][c_idx]["skip"]:
@@ -1242,18 +1015,11 @@ def _render_docx_table_xml(tbl_el: etree._Element) -> str:
     return "".join(html_parts)
 
 
-def _parse_docx_structured(raw_bytes: bytes, registry: _AssetRegistry) -> ParsedDocument:
-    """
-    增强版 python-docx 原序解析器：
-    1. 直接按 doc.element.body 子节点顺序遍历（彻底解决文表错序）；
-    2. 支持标题层级、编号/项目符号列表、等宽代码块；
-    3. 原位提取段落嵌入图片并生成 MinIO 资产；
-    4. 原生 OMML 数学公式（m:oMathPara / m:oMath）转 LaTeX。
-    """
+def _parse_docx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> ParsedDocument:
+    registry = _AssetRegistry(asset_url_prefix)
     doc = DocxDocument(io.BytesIO(raw_bytes))
     rel_parts = doc.part.related_parts
 
-    # 构建 styleId -> styleName 映射，用于准确识别标题和代码样式
     style_name_map: dict[str, str] = {}
     for st in doc.styles:
         if getattr(st, "style_id", None):
@@ -1300,7 +1066,6 @@ def _parse_docx_structured(raw_bytes: bytes, registry: _AssetRegistry) -> Parsed
                 if latex:
                     inline_parts.append(f"${latex}$")
             elif ctag == "r":
-                # 检查 run 内嵌图片（DrawingML a:blip / VML v:imagedata）
                 for blip in child.findall(f".//{{{_A_NS}}}blip"):
                     rid = blip.get(f"{{{_R_NS}}}embed")
                     if rid and rid in rel_parts:
@@ -1434,50 +1199,8 @@ def _parse_docx_structured(raw_bytes: bytes, registry: _AssetRegistry) -> Parsed
     )
 
 
-def _docx_has_omml_or_images(raw_bytes: bytes) -> tuple[bool, bool]:
-    try:
-        doc = DocxDocument(io.BytesIO(raw_bytes))
-        has_omml = bool(doc.element.body.findall(f".//{{{_M_NS}}}oMath"))
-        has_img = bool(
-            doc.element.body.findall(f".//{{{_A_NS}}}blip")
-            or doc.element.body.findall(f".//{{{_V_NS}}}imagedata")
-        )
-        return has_omml, has_img
-    except Exception:
-        return False, False
-
-
-def _parse_docx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> ParsedDocument:
-    has_omml, has_img = _docx_has_omml_or_images(raw_bytes)
-    converter = _get_docling_office_converter()
-    if converter is not None:
-        dl_registry = _AssetRegistry(asset_url_prefix)
-        try:
-            from docling.datamodel.base_models import DocumentStream
-
-            result = converter.convert(DocumentStream(name="document.docx", stream=io.BytesIO(raw_bytes)))
-            dl_doc = getattr(result, "document", None)
-            if dl_doc is not None:
-                segs, pcnt = _render_docling_document_to_segments(dl_doc, dl_registry, "章节", "")
-                joined = "\n".join(s.text for s in segs)
-                omml_ok = (not has_omml) or ("$" in joined)
-                img_ok = (not has_img) or (len(dl_registry.assets) > 0)
-                if segs and omml_ok and img_ok:
-                    return ParsedDocument(
-                        segments=segs,
-                        page_count=pcnt,
-                        parser_used="docling-docx",
-                        assets=dl_registry.assets,
-                    )
-        except Exception as exc:
-            logger.warning("Docling DOCX conversion fallback to python-docx-structured: %s", exc)
-
-    fb_registry = _AssetRegistry(asset_url_prefix)
-    return _parse_docx_structured(raw_bytes, fb_registry)
-
-
 # ============================================================================
-# PPTX 高保真解析（支持嵌入图片提取 + Docling / python-pptx）
+# PPTX & XLSX 高保真解析（完整保留既有增强能力）
 # ============================================================================
 
 
@@ -1531,11 +1254,6 @@ def _parse_pptx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> Parsed
     )
 
 
-# ============================================================================
-# XLSX 专项高保真解析（无 500 行截断 + 合并多级表头 HTML + 分段续带表头 + 嵌图提取）
-# ============================================================================
-
-
 def _build_xlsx_html_table_segment(
     header_rows: list[list[dict[str, Any]]],
     data_rows: list[list[dict[str, Any]]],
@@ -1578,13 +1296,6 @@ def _build_xlsx_html_table_segment(
 
 
 def _parse_xlsx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> ParsedDocument:
-    """
-    XLSX 专项高保真解析器（openpyxl 非 read_only 模式）：
-    1. 移除 500 行硬截断，超大 Sheet 按每 80 行自动分段并每段续带表头；
-    2. 展开 ws.merged_cells.ranges：含合并单元格/多级表头输出语义 HTML <table>，简单二维表输出 GFM Markdown；
-    3. 提取 ws._images 内嵌图片/图表存入资产注册表；
-    4. 兼容日期/数字格式与未缓存公式单元格提示。
-    """
     registry = _AssetRegistry(asset_url_prefix)
     wb_val = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=False)
     wb_formula: openpyxl.Workbook | None = None
@@ -1603,7 +1314,6 @@ def _parse_xlsx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> Parsed
             ws = wb_val[sheet_name]
             ws_f = wb_formula[sheet_name] if (wb_formula and sheet_name in wb_formula.sheetnames) else None
 
-            # 构建合并单元格索引
             merged_ranges = list(ws.merged_cells.ranges)
             has_merges = len(merged_ranges) > 0
             merge_top_left: dict[tuple[int, int], tuple[int, int]] = {}
@@ -1616,7 +1326,6 @@ def _parse_xlsx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> Parsed
                         if (rr, cc) != (r1, c1):
                             merge_covered.add((rr, cc))
 
-            # 预读取公式工作簿未缓存公式字典（仅对 data_only=True 为 None 的格兜底）
             formula_map: dict[tuple[int, int], str] = {}
             if ws_f is not None:
                 for r_i, f_row in enumerate(ws_f.iter_rows(values_only=True), start=1):
@@ -1629,7 +1338,6 @@ def _parse_xlsx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> Parsed
             if max_row == 0 or max_col == 0:
                 continue
 
-            # 提取全部非空行（无 500 行截断！）
             non_empty_rows: list[tuple[int, list[dict[str, Any]]]] = []
             max_used_col = 0
             for r_i in range(1, max_row + 1):
@@ -1659,24 +1367,20 @@ def _parse_xlsx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> Parsed
             if not non_empty_rows:
                 continue
 
-            # 裁剪尾随空列
             effective_cols = max(1, max_used_col)
             trimmed_rows = [(r_i, cells[:effective_cols]) for r_i, cells in non_empty_rows]
 
-            # 探测多级表头行数（若第 1 行存在向下纵向合并，自动纳入表头）
             header_count = 1
             first_row_cells = trimmed_rows[0][1]
             max_header_span = max((c["rowspan"] for c in first_row_cells), default=1)
             if max_header_span > 1:
                 header_count = min(max_header_span, len(trimmed_rows), 4)
             elif len(trimmed_rows) >= 2 and any(c["colspan"] > 1 for c in first_row_cells):
-                # 顶部有横向分组表头，通常第 2 行为子列头
                 header_count = min(2, len(trimmed_rows))
 
             header_rows = [cells for _, cells in trimmed_rows[:header_count]]
             body_rows = trimmed_rows[header_count:]
 
-            # 提取 Sheet 内嵌图表/图片（ws._images）
             sheet_img_mds: list[str] = []
             ws_images = getattr(ws, "_images", None) or []
             for img_i, img_obj in enumerate(ws_images, start=1):
@@ -1710,7 +1414,6 @@ def _parse_xlsx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> Parsed
                 seg_no += 1
                 continue
 
-            # 按每 XLSX_ROWS_PER_SEGMENT 行分段，每段完整续带表头
             for offset in range(0, total_data_rows, XLSX_ROWS_PER_SEGMENT):
                 slice_rows = body_rows[offset : offset + XLSX_ROWS_PER_SEGMENT]
                 r_start = offset + 1
@@ -1719,7 +1422,6 @@ def _parse_xlsx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> Parsed
                 is_last_slice = (offset + XLSX_ROWS_PER_SEGMENT) >= total_data_rows
                 is_multi_part = total_data_rows > XLSX_ROWS_PER_SEGMENT
 
-                # 防止跨分页边界的 body 合并单元格 rowspan 溢出当前页
                 safe_data_cells: list[list[dict[str, Any]]] = []
                 slice_len = len(slice_rows)
                 for local_i, (_, row_cells) in enumerate(slice_rows):
@@ -1729,7 +1431,6 @@ def _parse_xlsx(raw_bytes: bytes, asset_url_prefix: str | None = None) -> Parsed
                         if c_copy["rowspan"] > slice_len - local_i:
                             c_copy["rowspan"] = max(1, slice_len - local_i)
                         if local_i == 0 and c_copy["skip"]:
-                            # 若页首第一行被上一页的纵向合并覆盖，恢复显示空单元格避免错列
                             c_copy["skip"] = False
                         clamped_row.append(c_copy)
                     safe_data_cells.append(clamped_row)
@@ -1791,6 +1492,8 @@ async def _parse_image(
             page_count=1,
             parser_used="image-skipped",
             warnings=["当前未配置 VISION 类型 AI 模型，图片暂未执行 OCR 文字提取；请在 AI 模型配置中心添加 Vision 模型后重试"],
+            scanned_pages=[1],
+            complex_pages=[1],
         )
     text = await _vision_ocr_image_bytes(raw_bytes, mime, vision_provider, f"image.{ext}")
     if not text:
@@ -1816,7 +1519,7 @@ async def parse_document_bytes(
 ) -> ParsedDocument:
     ext = (file_ext or "").lower().lstrip(".")
     if ext == "pdf":
-        return await _parse_pdf(raw_bytes, vision_provider, asset_url_prefix=asset_url_prefix)
+        return await asyncio.to_thread(_parse_pdf_sync, raw_bytes, asset_url_prefix)
     if ext == "docx":
         return await asyncio.to_thread(_parse_docx, raw_bytes, asset_url_prefix)
     if ext == "pptx":

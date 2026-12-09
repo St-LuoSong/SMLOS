@@ -209,7 +209,13 @@ public class KnowledgeBaseService {
                         .eq(KbSourceFile::getKbId, kbId)
                         .orderByDesc(KbSourceFile::getCreatedAt)
         );
-        return files.stream().map(this::toFileResponse).toList();
+        AsyncTaskService taskService = asyncTaskServiceProvider.getIfAvailable();
+        Map<Long, AsyncTaskService.FileComplexityInfo> complexityMap = taskService != null
+                ? taskService.getFileComplexitySummaryMap(kbId)
+                : Collections.emptyMap();
+        return files.stream()
+                .map(f -> toFileResponse(f, complexityMap.getOrDefault(f.getId(), AsyncTaskService.FileComplexityInfo.empty())))
+                .toList();
     }
 
     @Transactional
@@ -673,6 +679,13 @@ public class KnowledgeBaseService {
     }
 
     private KnowledgeBaseDtos.KbSourceFileResponse toFileResponse(KbSourceFile file) {
+        return toFileResponse(file, AsyncTaskService.FileComplexityInfo.empty());
+    }
+
+    private KnowledgeBaseDtos.KbSourceFileResponse toFileResponse(
+            KbSourceFile file,
+            AsyncTaskService.FileComplexityInfo complexity
+    ) {
         return new KnowledgeBaseDtos.KbSourceFileResponse(
                 String.valueOf(file.getId()),
                 String.valueOf(file.getKbId()),
@@ -687,7 +700,11 @@ public class KnowledgeBaseService {
                 file.getStage2Status(),
                 file.getParseError(),
                 file.getCreatedAt(),
-                file.getUpdatedAt()
+                file.getUpdatedAt(),
+                complexity.complexPageCount(),
+                complexity.formulaPageCount(),
+                complexity.scannedPageCount(),
+                complexity.visionEnhanced()
         );
     }
 

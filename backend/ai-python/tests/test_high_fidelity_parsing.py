@@ -88,9 +88,7 @@ This document demonstrates vector flowcharts, shaded code blocks, callout boxes,
 
 
 @pytest.mark.asyncio
-async def test_complex_pdf_extracts_flowchart_code_block_table_and_clean_rag_chunks(monkeypatch):
-    # 使用纯规则增强降级链快速验证（无需首次联网下载 HF 权重），确保离线 CPU 环境也能高保真还原
-    monkeypatch.setenv("SMLOS_ENABLE_DOCLING", "0")
+async def test_complex_pdf_extracts_flowchart_code_block_table_and_clean_rag_chunks():
     pdf_bytes = _build_complex_pdf_bytes()
     prefix = "/api/v1/knowledge-bases/12/assets/34"
 
@@ -286,3 +284,89 @@ def test_markdown_table_chunker_repeats_header_and_preserves_code_and_math():
     code_hits = [c.text for c in chunks if "def compute_score" in c.text]
     assert len(code_hits) == 1
     assert code_hits[0].count("```") == 2
+
+
+@pytest.mark.asyncio
+async def test_120_page_formula_heavy_pdf_parses_in_seconds_and_estimates_vision_cost():
+    import time
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services.vision_enhance import estimate_vision_enhance
+
+    # 用 Typst 生成 120 页高密度公式 PDF（模拟《南瓜书》），实测极速规则解析耗时与复杂页检出率
+    page_blocks = []
+    for idx in range(1, 121):
+        page_blocks.append(
+            f"""
+= Chapter {idx}: Gradient & Matrix Derivation
+
+In derivation ({idx}.1), consider the objective function:
+
+$ J(theta) = 1/(2m) sum_(i=1)^m (h_theta(x^((i))) - y^((i)))^2 + lambda/2 ||theta||_2^2 $
+
+Taking partial derivative $partial J / (partial theta_j) = 0$ yields normal equation ({idx}.2):
+
+$ theta^* = (X^T X + lambda I)^(-1) X^T y, quad forall alpha, beta in RR, quad sigma(z) = 1 / (1 + e^(-z)) $
+"""
+        )
+    typ_source = '#set page(paper: "a4", margin: 2cm)\n#set text(size: 11pt)\n' + "\n#pagebreak()\n".join(page_blocks)
+    with tempfile.NamedTemporaryFile(suffix=".typ", delete=False, mode="w", encoding="utf-8") as f:
+        f.write(typ_source)
+        typ_path = f.name
+    try:
+        pdf_bytes = typst.compile(typ_path)
+    finally:
+        if os.path.exists(typ_path):
+            os.remove(typ_path)
+
+    t0 = time.perf_counter()
+    parsed = await parse_document_bytes(pdf_bytes, "pdf", asset_url_prefix="/api/v1/knowledge-bases/1/assets/2")
+    elapsed = time.perf_counter() - t0
+
+    assert parsed.page_count == 120
+    assert len(parsed.segments) == 120
+    # 120 页公式书必须在 8 秒内完成规则初筛（彻底告别 10 分钟）
+    assert elapsed < 8.0, f"120-page formula PDF took too long: {elapsed:.2f}s"
+    assert len(parsed.formula_pages) >= 100
+    assert len(parsed.complex_pages) >= 100
+
+    # 1. 主流模型费用估算（全本复杂页 vs 前 10 页试跑）
+    est_full = estimate_vision_enhance(
+        total_pages=parsed.page_count,
+        formula_pages=parsed.formula_pages,
+        scanned_pages=parsed.scanned_pages,
+        model_name="qwen-vl-max",
+    )
+    assert est_full["price_matched"] is True
+    assert est_full["target_page_count"] == len(parsed.complex_pages)
+    assert est_full["estimated_input_tokens"] > 100_000
+    assert est_full["estimated_cost_cny"] is not None and est_full["estimated_cost_cny"] > 0
+
+    est_trial = estimate_vision_enhance(
+        total_pages=parsed.page_count,
+        formula_pages=parsed.formula_pages,
+        scanned_pages=parsed.scanned_pages,
+        model_name="gemini-2.5-flash",
+        page_start=1,
+        page_end=10,
+        only_complex=True,
+    )
+    assert est_trial["target_page_count"] <= 10
+    assert est_trial["estimated_cost_cny"] < est_full["estimated_cost_cny"]
+
+    # 2. 未知中转模型：仅展示预估 Token，不编造价格
+    est_unknown = estimate_vision_enhance(
+        total_pages=parsed.page_count,
+        formula_pages=parsed.formula_pages,
+        scanned_pages=parsed.scanned_pages,
+        model_name="my-private-relay-vision-v1",
+    )
+    assert est_unknown["price_matched"] is False
+    assert est_unknown["estimated_cost_cny"] is None
+    assert est_unknown["estimated_total_tokens"] > 0
+
+    # 3. 内部接口鉴权校验
+    client = TestClient(app)
+    r_est = client.post("/internal/v1/parse/vision-estimate", json={"total_pages": 10})
+    assert r_est.status_code == 401
+

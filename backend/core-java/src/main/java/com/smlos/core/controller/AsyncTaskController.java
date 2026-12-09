@@ -72,6 +72,31 @@ public class AsyncTaskController {
         return ApiResponse.ok(asyncTaskService.triggerFileStage2Deepening(currentUser, kbId, fileId, request));
     }
 
+    @GetMapping("/knowledge-bases/{kbId}/files/{fileId}/vision-estimate")
+    public ApiResponse<TaskDtos.VisionEnhanceEstimateResponse> estimateVisionEnhance(
+            @PathVariable Long kbId,
+            @PathVariable Long fileId,
+            @RequestParam(required = false) Integer pageStart,
+            @RequestParam(required = false) Integer pageEnd,
+            @RequestParam(required = false) Boolean onlyComplex,
+            @RequestParam(required = false) Long providerId
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(asyncTaskService.estimateFileVisionEnhance(
+                currentUser, kbId, fileId, pageStart, pageEnd, onlyComplex, providerId
+        ));
+    }
+
+    @PostMapping("/knowledge-bases/{kbId}/files/{fileId}/vision-enhance")
+    public ApiResponse<TaskDtos.TaskResponse> triggerVisionEnhance(
+            @PathVariable Long kbId,
+            @PathVariable Long fileId,
+            @RequestBody(required = false) TaskDtos.VisionEnhanceTriggerRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(asyncTaskService.triggerFileVisionEnhance(currentUser, kbId, fileId, request));
+    }
+
     @PostMapping("/tasks/{taskUuid}/retry")
     public ApiResponse<TaskDtos.TaskResponse> retryTask(@PathVariable String taskUuid) {
         AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();

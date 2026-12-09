@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smlos.core.common.BusinessException;
+import com.smlos.core.dto.ProviderDtos;
 import com.smlos.core.dto.TaskDtos;
 import com.smlos.core.entity.AsyncTask;
 import com.smlos.core.entity.KbNode;
@@ -212,6 +213,311 @@ public class AsyncTaskService {
         return enqueueStage2Deepening(currentUser, kb, file, pageStart, pageEnd, customInstruction);
     }
 
+    public record FileComplexityInfo(
+            int complexPageCount,
+            int formulaPageCount,
+            int scannedPageCount,
+            List<Integer> formulaPages,
+            List<Integer> scannedPages,
+            List<Integer> complexPages,
+            boolean visionEnhanced
+    ) {
+        public static FileComplexityInfo empty() {
+            return new FileComplexityInfo(0, 0, 0, List.of(), List.of(), List.of(), false);
+        }
+    }
+
+    public Map<Long, FileComplexityInfo> getFileComplexitySummaryMap(Long kbId) {
+        if (kbId == null) {
+            return Collections.emptyMap();
+        }
+        List<AsyncTask> tasks = asyncTaskMapper.selectList(
+                new LambdaQueryWrapper<AsyncTask>()
+                        .eq(AsyncTask::getKbId, kbId)
+                        .eq(AsyncTask::getStatus, "COMPLETED")
+                        .in(AsyncTask::getTaskType, List.of("DOC_STAGE1", "DOC_VISION_ENHANCE"))
+                        .orderByDesc(AsyncTask::getUpdatedAt)
+                        .orderByDesc(AsyncTask::getId)
+        );
+        Map<Long, List<Integer>> formulaMap = new HashMap<>();
+        Map<Long, List<Integer>> scannedMap = new HashMap<>();
+        Map<Long, List<Integer>> complexMap = new HashMap<>();
+        Set<Long> visionDoneSet = new HashSet<>();
+
+        for (AsyncTask t : tasks) {
+            Long fileId = extractFileIdFromPayload(t.getPayloadJson());
+            if (fileId == null) {
+                continue;
+            }
+            Map<String, Object> res = readMap(t.getResultJson());
+            if ("DOC_VISION_ENHANCE".equalsIgnoreCase(t.getTaskType())) {
+                if (Boolean.TRUE.equals(res.get("vision_enhanced"))
+                        || toInt(res.get("enhanced_page_count"), 0) > 0) {
+                    visionDoneSet.add(fileId);
+                }
+            } else if ("DOC_STAGE1".equalsIgnoreCase(t.getTaskType()) && !complexMap.containsKey(fileId)) {
+                List<Integer> fPages = toIntList(res.get("formula_pages"));
+                List<Integer> sPages = toIntList(res.get("scanned_pages"));
+                List<Integer> cPages = toIntList(res.get("complex_pages"));
+                if (cPages.isEmpty() && (!fPages.isEmpty() || !sPages.isEmpty())) {
+                    Set<Integer> merged = new HashSet<>(fPages);
+                    merged.addAll(sPages);
+                    cPages = merged.stream().sorted().toList();
+                }
+                formulaMap.put(fileId, fPages);
+                scannedMap.put(fileId, sPages);
+                complexMap.put(fileId, cPages);
+            }
+        }
+
+        Set<Long> allIds = new HashSet<>(complexMap.keySet());
+        allIds.addAll(visionDoneSet);
+        Map<Long, FileComplexityInfo> out = new HashMap<>();
+        for (Long fid : allIds) {
+            List<Integer> fPages = formulaMap.getOrDefault(fid, List.of());
+            List<Integer> sPages = scannedMap.getOrDefault(fid, List.of());
+            List<Integer> cPages = complexMap.getOrDefault(fid, List.of());
+            out.put(fid, new FileComplexityInfo(
+                    cPages.size(),
+                    fPages.size(),
+                    sPages.size(),
+                    fPages,
+                    sPages,
+                    cPages,
+                    visionDoneSet.contains(fid)
+            ));
+        }
+        return out;
+    }
+
+    public TaskDtos.VisionEnhanceEstimateResponse estimateFileVisionEnhance(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            Long fileId,
+            Integer pageStart,
+            Integer pageEnd,
+            Boolean onlyComplex,
+            Long requestedProviderId
+    ) {
+        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
+        if (kb == null) {
+            throw BusinessException.notFound(40420, "知识库不存在");
+        }
+        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
+            throw BusinessException.forbidden(40310, "无权访问该知识库");
+        }
+        KbSourceFile file = sourceFileMapper.selectById(fileId);
+        if (file == null || !kbId.equals(file.getKbId())) {
+            throw BusinessException.notFound(40421, "原始资料文件不存在");
+        }
+        if (!"pdf".equalsIgnoreCase(file.getFileExt())) {
+            throw BusinessException.badRequest(40055, "当前仅支持对 PDF 文档进行按需 Vision 公式/扫描页精细解析");
+        }
+
+        FileComplexityInfo info = getFileComplexitySummaryMap(kbId).getOrDefault(fileId, FileComplexityInfo.empty());
+        int totalPages = file.getPageCount() != null && file.getPageCount() > 0 ? file.getPageCount() : 1;
+
+        List<ProviderDtos.ProviderResponse> visionProviders = aiProviderService.listVisibleProviders(currentUser, null, "VISION")
+                .stream()
+                .filter(p -> Boolean.TRUE.equals(p.enabled()))
+                .toList();
+        List<TaskDtos.VisionProviderOptionDto> providerOptions = visionProviders.stream()
+                .map(p -> new TaskDtos.VisionProviderOptionDto(p.id(), p.name(), p.modelName(), p.scope()))
+                .toList();
+
+        ProviderDtos.ProviderResponse selectedProvider = null;
+        if (requestedProviderId != null) {
+            String targetId = String.valueOf(requestedProviderId);
+            selectedProvider = visionProviders.stream()
+                    .filter(p -> targetId.equals(p.id()))
+                    .findFirst()
+                    .orElse(null);
+        }
+        if (selectedProvider == null && !visionProviders.isEmpty()) {
+            selectedProvider = visionProviders.stream()
+                    .filter(ProviderDtos.ProviderResponse::isDefault)
+                    .findFirst()
+                    .orElse(visionProviders.get(0));
+        }
+
+        String modelName = selectedProvider != null ? selectedProvider.modelName() : null;
+        boolean effectiveOnlyComplex = onlyComplex == null || onlyComplex;
+
+        Map<String, Object> reqBody = new LinkedHashMap<>();
+        reqBody.put("total_pages", totalPages);
+        reqBody.put("formula_pages", info.formulaPages());
+        reqBody.put("scanned_pages", info.scannedPages());
+        reqBody.put("model_name", modelName);
+        if (pageStart != null) reqBody.put("page_start", pageStart);
+        if (pageEnd != null) reqBody.put("page_end", pageEnd);
+        reqBody.put("only_complex", effectiveOnlyComplex);
+
+        JsonNode est = aiPythonClient.estimateVisionEnhance(reqBody);
+        List<Integer> targetPages = new ArrayList<>();
+        if (est.has("target_pages") && est.get("target_pages").isArray()) {
+            for (JsonNode n : est.get("target_pages")) {
+                targetPages.add(n.asInt());
+            }
+        }
+
+        return new TaskDtos.VisionEnhanceEstimateResponse(
+                String.valueOf(kbId),
+                String.valueOf(fileId),
+                file.getOriginalFilename(),
+                est.path("total_pages").asInt(totalPages),
+                est.path("complex_page_count").asInt(info.complexPageCount()),
+                est.path("formula_page_count").asInt(info.formulaPageCount()),
+                est.path("scanned_page_count").asInt(info.scannedPageCount()),
+                est.path("target_page_count").asInt(targetPages.size()),
+                targetPages,
+                est.path("estimated_input_tokens").asInt(0),
+                est.path("estimated_output_tokens").asInt(0),
+                est.path("estimated_total_tokens").asInt(0),
+                est.path("estimated_seconds").asInt(0),
+                selectedProvider != null,
+                selectedProvider != null ? selectedProvider.id() : null,
+                selectedProvider != null ? selectedProvider.name() : null,
+                modelName,
+                est.hasNonNull("matched_pricing_label") ? est.get("matched_pricing_label").asText() : null,
+                est.path("price_matched").asBoolean(false),
+                est.hasNonNull("input_price_per_1m_cny") ? est.get("input_price_per_1m_cny").asDouble() : null,
+                est.hasNonNull("output_price_per_1m_cny") ? est.get("output_price_per_1m_cny").asDouble() : null,
+                est.hasNonNull("estimated_cost_cny") ? est.get("estimated_cost_cny").asDouble() : null,
+                est.hasNonNull("estimated_cost_usd") ? est.get("estimated_cost_usd").asDouble() : null,
+                est.path("pricing_note").asText(""),
+                info.visionEnhanced(),
+                providerOptions
+        );
+    }
+
+    @Transactional
+    public TaskDtos.TaskResponse triggerFileVisionEnhance(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            Long fileId,
+            TaskDtos.VisionEnhanceTriggerRequest request
+    ) {
+        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
+        if (kb == null) {
+            throw BusinessException.notFound(40420, "知识库不存在");
+        }
+        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
+            throw BusinessException.forbidden(40310, "无权操作该知识库");
+        }
+        KbSourceFile file = sourceFileMapper.selectById(fileId);
+        if (file == null || !kbId.equals(file.getKbId())) {
+            throw BusinessException.notFound(40421, "原始资料文件不存在");
+        }
+        if (!"pdf".equalsIgnoreCase(file.getFileExt())) {
+            throw BusinessException.badRequest(40055, "当前仅支持对 PDF 文档启动 Vision 精细解析");
+        }
+        if (!"COMPLETED".equalsIgnoreCase(file.getStage1Status())) {
+            throw BusinessException.badRequest(40056, "请先等待阶段 1 基础解析完成后再启动 Vision 精细解析");
+        }
+
+        Integer pageStart = request != null ? request.pageStart() : null;
+        Integer pageEnd = request != null ? request.pageEnd() : null;
+        if (pageStart != null && pageEnd != null && pageStart > pageEnd) {
+            throw BusinessException.badRequest(40053, "起始页码不能大于结束页码");
+        }
+        boolean onlyComplex = request == null || request.onlyComplex() == null || request.onlyComplex();
+        Long providerId = request != null ? request.providerId() : null;
+        String customInstruction = request != null ? request.customInstruction() : null;
+
+        AiProviderService.ResolvedProviderRuntime visionRuntime = aiProviderService.resolveRuntimeProvider(
+                currentUser, "VISION", providerId, "DOC_VISION_ENHANCE"
+        );
+        if (visionRuntime == null) {
+            throw BusinessException.badRequest(40057, "尚未配置可用的 VISION 视觉模型，请先前往「AI 模型配置」添加支持多模态识图的模型");
+        }
+
+        FileComplexityInfo info = getFileComplexitySummaryMap(kbId).getOrDefault(fileId, FileComplexityInfo.empty());
+        String taskUuid = UUID.randomUUID().toString();
+        String idempotencyKey = "vision:" + file.getId() + ":" + System.currentTimeMillis();
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("fileId", String.valueOf(file.getId()));
+        payload.put("filename", file.getOriginalFilename());
+        payload.put("fileExt", file.getFileExt());
+        payload.put("onlyComplex", onlyComplex);
+        payload.put("visionModel", visionRuntime.config().getModelName());
+        if (pageStart != null) payload.put("pageStart", pageStart);
+        if (pageEnd != null) payload.put("pageEnd", pageEnd);
+
+        AsyncTask task = new AsyncTask();
+        task.setTaskUuid(taskUuid);
+        task.setIdempotencyKey(idempotencyKey);
+        task.setUserId(currentUser.userId());
+        task.setKbId(kb.getId());
+        task.setTaskType("DOC_VISION_ENHANCE");
+        task.setStatus("QUEUED");
+        task.setStageLabel("已入队等待 Vision 公式与复杂页精细解析");
+        task.setProgressPercent(5);
+        task.setPayloadJson(writeJson(payload));
+        asyncTaskMapper.insert(task);
+
+        AsyncTask savedTask = asyncTaskMapper.selectById(task.getId());
+        TaskDtos.TaskResponse initialResponse = toTaskResponse(savedTask, Map.of(kb.getId(), kb.getName()));
+        taskSseHub.publishTaskUpdate(currentUser.userId(), initialResponse);
+
+        Map<String, Object> visionMap = new LinkedHashMap<>();
+        visionMap.put("litellm_model", visionRuntime.litellmModel());
+        visionMap.put("api_base", visionRuntime.config().getBaseUrl());
+        visionMap.put("api_key", visionRuntime.decryptedApiKey());
+
+        Map<String, Object> dispatchBody = new LinkedHashMap<>();
+        dispatchBody.put("task_uuid", taskUuid);
+        dispatchBody.put("idempotency_key", idempotencyKey);
+        dispatchBody.put("kb_id", String.valueOf(kb.getId()));
+        dispatchBody.put("file_id", String.valueOf(file.getId()));
+        dispatchBody.put("original_filename", file.getOriginalFilename());
+        dispatchBody.put("content_sha256", file.getContentSha256());
+        dispatchBody.put("minio_bucket", file.getMinioBucket());
+        dispatchBody.put("minio_object_key", file.getMinioObjectKey());
+        dispatchBody.put("complex_pages", info.complexPages());
+        dispatchBody.put("only_complex", onlyComplex);
+        if (pageStart != null) dispatchBody.put("page_start", pageStart);
+        if (pageEnd != null) dispatchBody.put("page_end", pageEnd);
+        if (customInstruction != null && !customInstruction.isBlank()) {
+            dispatchBody.put("custom_instruction", truncate(customInstruction.trim(), 500));
+        }
+        dispatchBody.put("vision_provider", visionMap);
+
+        Map<String, Object> embeddingRuntime = tryResolveProviderRuntime(currentUser, "EMBEDDING", "DOC_VISION_ENHANCE");
+        if (embeddingRuntime != null) {
+            dispatchBody.put("embedding_provider", embeddingRuntime);
+        }
+
+        Runnable dispatchAction = () -> {
+            try {
+                aiPythonClient.dispatchVisionEnhanceTask(dispatchBody);
+            } catch (Exception ex) {
+                String err = "投递 Vision 精细解析任务失败：" + ex.getMessage();
+                log.warn("Failed to dispatch vision enhance task {}: {}", taskUuid, ex.getMessage());
+                savedTask.setStatus("FAILED");
+                savedTask.setStageLabel("Vision 任务投递失败");
+                savedTask.setProgressPercent(0);
+                savedTask.setErrorMessage(truncate(err, 950));
+                asyncTaskMapper.updateById(savedTask);
+                TaskDtos.TaskResponse failedResp = toTaskResponse(savedTask, Map.of(kb.getId(), kb.getName()));
+                taskSseHub.publishTaskUpdate(currentUser.userId(), failedResp);
+            }
+        };
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatchAction.run();
+                }
+            });
+        } else {
+            dispatchAction.run();
+        }
+
+        return initialResponse;
+    }
+
     @Transactional
     public TaskDtos.TaskResponse enqueueStage2Deepening(
             AuthenticatedUser currentUser,
@@ -348,7 +654,13 @@ public class AsyncTaskService {
         if (fileId != null) {
             KbSourceFile file = sourceFileMapper.selectById(fileId);
             if (file != null) {
-                if ("DOC_STAGE2".equalsIgnoreCase(task.getTaskType())) {
+                if ("DOC_VISION_ENHANCE".equalsIgnoreCase(task.getTaskType())) {
+                    if ("COMPLETED".equals(nextStatus)
+                            && request.outlineNodes() != null
+                            && !request.outlineNodes().isEmpty()) {
+                        mergeVisionEnhancedOutlineNodes(task.getUserId(), file, request.outlineNodes());
+                    }
+                } else if ("DOC_STAGE2".equalsIgnoreCase(task.getTaskType())) {
                     if (request.fileStage2Status() != null) {
                         file.setStage2Status(request.fileStage2Status().toUpperCase());
                     } else if ("COMPLETED".equals(nextStatus)) {
@@ -515,6 +827,132 @@ public class AsyncTaskService {
             }
         }
         asyncTaskMapper.deleteById(task.getId());
+    }
+
+    /**
+     * 按页码精准回写 Vision LLM 还原的高精度 LaTeX 正文，严格保护 is_user_edited = 1 人工成果，且不影响未选中的页面。
+     */
+    private void mergeVisionEnhancedOutlineNodes(
+            Long userId,
+            KbSourceFile file,
+            List<TaskDtos.OutlineNodePayload> enhancedNodes
+    ) {
+        String fileIdStr = String.valueOf(file.getId());
+        List<KbNode> allNodes = kbNodeMapper.selectList(
+                new LambdaQueryWrapper<KbNode>()
+                        .eq(KbNode::getKbId, file.getKbId())
+                        .orderByAsc(KbNode::getParentId)
+                        .orderByAsc(KbNode::getSortOrder)
+                        .orderByAsc(KbNode::getId)
+        );
+
+        KbNode rootNode = null;
+        Map<Integer, KbNode> editableByPage = new HashMap<>();
+        int maxSort = 0;
+
+        for (KbNode node : allNodes) {
+            if (!referencesOnlyFile(node.getSourceAnchorsJson(), fileIdStr)) {
+                continue;
+            }
+            if (Long.valueOf(0L).equals(node.getParentId())) {
+                rootNode = node;
+                continue;
+            }
+            if (node.getSortOrder() != null && node.getSortOrder() > maxSort) {
+                maxSort = node.getSortOrder();
+            }
+            if (Integer.valueOf(0).equals(node.getIsUserEdited())) {
+                Integer pno = extractPrimaryPageNo(node.getSourceAnchorsJson());
+                if (pno != null && !editableByPage.containsKey(pno)) {
+                    editableByPage.put(pno, node);
+                }
+            }
+        }
+
+        if (rootNode == null) {
+            rootNode = new KbNode();
+            rootNode.setKbId(file.getKbId());
+            rootNode.setParentId(0L);
+            rootNode.setNodeType("CHAPTER");
+            rootNode.setTitle(truncate(file.getOriginalFilename(), 240));
+            rootNode.setSummary("Vision 精细解析文档目录");
+            rootNode.setSourceAnchorsJson(buildAnchorJson(file.getId(), file.getOriginalFilename(), 1, "文档首页"));
+            rootNode.setIsUserEdited(0);
+            rootNode.setSourceFileRemoved(0);
+            rootNode.setSortOrder(0);
+            rootNode.setVersion(1);
+            rootNode.setLastModifiedBy(userId);
+            kbNodeMapper.insert(rootNode);
+        }
+
+        for (TaskDtos.OutlineNodePayload item : enhancedNodes) {
+            int pno = item.pageNo() != null && item.pageNo() > 0 ? item.pageNo() : 1;
+            String title = truncate(item.title() != null ? item.title() : "第 " + pno + " 页", 240);
+            String loc = item.locationLabel() != null ? item.locationLabel() : ("第 " + pno + " 页 (Vision LaTeX)");
+            KbNode target = editableByPage.get(pno);
+            if (target != null) {
+                target.setTitle(title);
+                target.setSummary(truncate(item.summary(), 500));
+                target.setContentMarkdown(item.summary());
+                target.setSourceAnchorsJson(buildAnchorJson(file.getId(), file.getOriginalFilename(), pno, loc));
+                target.setLastModifiedBy(userId);
+                kbNodeMapper.updateById(target);
+            } else {
+                KbNode created = new KbNode();
+                created.setKbId(file.getKbId());
+                created.setParentId(rootNode.getId());
+                created.setNodeType("CONCEPT");
+                created.setTitle(title);
+                created.setSummary(truncate(item.summary(), 500));
+                created.setContentMarkdown(item.summary());
+                created.setSourceAnchorsJson(buildAnchorJson(file.getId(), file.getOriginalFilename(), pno, loc));
+                created.setIsUserEdited(0);
+                created.setSourceFileRemoved(0);
+                created.setSortOrder(pno);
+                created.setVersion(1);
+                created.setLastModifiedBy(userId);
+                kbNodeMapper.insert(created);
+            }
+        }
+    }
+
+    private Integer extractPrimaryPageNo(String anchorsJson) {
+        if (anchorsJson == null || anchorsJson.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode arr = objectMapper.readTree(anchorsJson);
+            if (arr.isArray() && !arr.isEmpty() && arr.get(0).hasNonNull("pageNo")) {
+                return arr.get(0).get("pageNo").asInt();
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+        return null;
+    }
+
+    private List<Integer> toIntList(Object raw) {
+        if (!(raw instanceof List<?> list)) {
+            return List.of();
+        }
+        List<Integer> out = new ArrayList<>();
+        for (Object item : list) {
+            int val = toInt(item, -1);
+            if (val > 0) {
+                out.add(val);
+            }
+        }
+        return out;
+    }
+
+    private int toInt(Object raw, int defaultVal) {
+        if (raw == null) return defaultVal;
+        if (raw instanceof Number num) return num.intValue();
+        try {
+            return Integer.parseInt(String.valueOf(raw).trim());
+        } catch (NumberFormatException ignored) {
+            return defaultVal;
+        }
     }
 
     private void syncBasicOutlineNodes(

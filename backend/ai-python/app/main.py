@@ -17,6 +17,7 @@ from app.services.exam_grade import grade_exam_items
 from app.services.parser import ProviderRuntime
 from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
 from app.services.stage2_deepen import reorganize_single_node
+from app.services.vision_enhance import estimate_vision_enhance
 from app.services.vector_store import (
     delete_vectors_by_file,
     delete_vectors_by_kb,
@@ -31,6 +32,7 @@ from app.worker.tasks import (
     process_doc_export,
     process_stage1_document,
     process_stage2_deepening,
+    process_vision_enhance,
 )
 
 logger = logging.getLogger(__name__)
@@ -633,6 +635,57 @@ async def internal_generate_pptx_outline(payload: PptxOutlineRequest) -> dict[st
 @app.post("/internal/v1/tasks/export", dependencies=[Depends(verify_internal_token)])
 async def dispatch_doc_export_task(payload: DocExportDispatchRequest) -> dict[str, str]:
     task = await process_doc_export.kiq(payload.model_dump())
+    return {
+        "broker_task_id": task.task_id,
+        "task_uuid": payload.task_uuid,
+        "status": "QUEUED",
+    }
+
+
+class VisionEstimateRequest(BaseModel):
+    total_pages: int = Field(default=1, ge=1)
+    formula_pages: list[int] = Field(default_factory=list)
+    scanned_pages: list[int] = Field(default_factory=list)
+    model_name: str | None = None
+    page_start: int | None = None
+    page_end: int | None = None
+    only_complex: bool = True
+
+
+class VisionEnhanceDispatchRequest(BaseModel):
+    task_uuid: str
+    idempotency_key: str
+    kb_id: str
+    file_id: str
+    original_filename: str
+    content_sha256: str = ""
+    minio_bucket: str
+    minio_object_key: str
+    complex_pages: list[int] = Field(default_factory=list)
+    page_start: int | None = None
+    page_end: int | None = None
+    only_complex: bool = True
+    custom_instruction: str | None = None
+    vision_provider: ProviderRuntimePayload
+    embedding_provider: ProviderRuntimePayload | None = None
+
+
+@app.post("/internal/v1/parse/vision-estimate", dependencies=[Depends(verify_internal_token)])
+async def internal_estimate_vision_enhance(payload: VisionEstimateRequest) -> dict[str, Any]:
+    return estimate_vision_enhance(
+        total_pages=payload.total_pages,
+        formula_pages=payload.formula_pages,
+        scanned_pages=payload.scanned_pages,
+        model_name=payload.model_name,
+        page_start=payload.page_start,
+        page_end=payload.page_end,
+        only_complex=payload.only_complex,
+    )
+
+
+@app.post("/internal/v1/tasks/vision-enhance", dependencies=[Depends(verify_internal_token)])
+async def dispatch_vision_enhance_task(payload: VisionEnhanceDispatchRequest) -> dict[str, str]:
+    task = await process_vision_enhance.kiq(payload.model_dump())
     return {
         "broker_task_id": task.task_id,
         "task_uuid": payload.task_uuid,
