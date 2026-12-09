@@ -287,6 +287,109 @@ function renderInline(escaped: string, enableCitations: boolean): string {
   return out
 }
 
+const CALLOUT_META: Record<string, { label: string; cls: string; icon: string }> = {
+  NOTE: {
+    label: '说明 / 关键提示',
+    cls: 'is-note',
+    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
+  },
+  TIP: {
+    label: '要点提示',
+    cls: 'is-tip',
+    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>',
+  },
+  IMPORTANT: {
+    label: '重要结论',
+    cls: 'is-important',
+    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>',
+  },
+  WARNING: {
+    label: '注意事项',
+    cls: 'is-warning',
+    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+  },
+  CAUTION: {
+    label: '警示提醒',
+    cls: 'is-caution',
+    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>',
+  },
+}
+
+const ALLOWED_TABLE_TAGS = new Set([
+  'table',
+  'caption',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'colgroup',
+  'col',
+  'br',
+  'strong',
+  'em',
+  'code',
+  'sup',
+  'sub',
+])
+
+/**
+ * 严格白名单清洗语义干净的 HTML 复杂合并表（含 rowspan / colspan），防止 XSS 同时完整保留多级表头结构。
+ */
+function sanitizeHtmlTable(rawTableHtml: string, enableCitations: boolean): string {
+  const tokenRe = /(<\/?[a-zA-Z][a-zA-Z0-9]*\b[^>]*>)/g
+  const parts = rawTableHtml.split(tokenRe)
+  const out: string[] = []
+  let skipDepth = 0
+
+  for (const part of parts) {
+    if (!part) continue
+    if (part.startsWith('<') && part.endsWith('>')) {
+      const m = part.match(/^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)\b([\s\S]*?)(\/?)\s*>$/)
+      if (!m) continue
+      const isClose = m[1] === '/'
+      const tag = m[2].toLowerCase()
+      const attrRaw = m[3] || ''
+      const isSelfClose = m[4] === '/' || tag === 'br' || tag === 'col'
+
+      if (tag === 'script' || tag === 'style' || tag === 'iframe') {
+        skipDepth = isClose ? Math.max(0, skipDepth - 1) : skipDepth + 1
+        continue
+      }
+      if (skipDepth > 0 || !ALLOWED_TABLE_TAGS.has(tag)) {
+        continue
+      }
+      if (isClose) {
+        out.push(`</${tag}>`)
+        continue
+      }
+      const attrs: string[] = []
+      if (tag === 'table') {
+        attrs.push('class="md-table is-html-table"')
+      }
+      if (tag === 'td' || tag === 'th') {
+        const cs = attrRaw.match(/\bcolspan\s*=\s*["']?(\d{1,3})["']?/i)
+        const rs = attrRaw.match(/\browspan\s*=\s*["']?(\d{1,3})["']?/i)
+        const sc = attrRaw.match(/\bscope\s*=\s*["']?(col|row|colgroup|rowgroup)["']?/i)
+        if (cs && Number(cs[1]) > 1) attrs.push(`colspan="${Number(cs[1])}"`)
+        if (rs && Number(rs[1]) > 1) attrs.push(`rowspan="${Number(rs[1])}"`)
+        if (sc) attrs.push(`scope="${sc[1].toLowerCase()}"`)
+      }
+      const attrStr = attrs.length > 0 ? ` ${attrs.join(' ')}` : ''
+      out.push(isSelfClose ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`)
+    } else if (skipDepth === 0) {
+      const trimmed = part
+      if (!trimmed.trim()) {
+        out.push(trimmed)
+      } else {
+        out.push(renderInline(escapeHtml(unescapeHtmlEntities(trimmed)), enableCitations))
+      }
+    }
+  }
+  return `<div class="md-table-wrap is-complex-table">${out.join('')}</div>`
+}
+
 function isTableSeparatorLine(line: string): boolean {
   const trimmed = line.trim()
   if (!trimmed.includes('|') || !trimmed.includes('-')) return false
@@ -353,11 +456,22 @@ export function renderSafeMarkdown(
     (_match, expr: string) => pushMathBlock(expr),
   )
 
+  // 3. 提取独立语义 HTML 复杂合并表 <table>...</table>（严格白名单防 XSS）
+  const htmlTableBlocks: string[] = []
+  textWithPlaceholders = textWithPlaceholders.replace(
+    /<table\b[^>]*>[\s\S]*?<\/table>/gi,
+    (tableHtml: string) => {
+      const idx = htmlTableBlocks.length
+      htmlTableBlocks.push(sanitizeHtmlTable(tableHtml, enableCitations))
+      return `\n\u0000HTMLTABLE${idx}\u0000\n`
+    },
+  )
+
   const lines = textWithPlaceholders.split('\n')
   const html: string[] = []
   let inUl = false
   let inOl = false
-  let inQuote = false
+  let quoteLines: string[] = []
   let paragraphLines: string[] = []
 
   const flushParagraph = () => {
@@ -379,10 +493,29 @@ export function renderSafeMarkdown(
     }
   }
   const closeQuote = () => {
-    if (inQuote) {
-      html.push('</blockquote>')
-      inQuote = false
+    if (quoteLines.length === 0) return
+    const first = quoteLines[0].trim()
+    const calloutMatch = first.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$/i)
+    if (calloutMatch) {
+      const kind = calloutMatch[1].toUpperCase()
+      const meta = CALLOUT_META[kind] || CALLOUT_META.NOTE
+      const customTitle = (calloutMatch[2] || '').trim()
+      const titleText = customTitle || meta.label
+      const bodyLines = quoteLines.slice(1)
+      const bodyHtml = bodyLines
+        .filter((l) => l.trim().length > 0)
+        .map((l) => `<p>${renderInline(escapeHtml(l), enableCitations)}</p>`)
+        .join('')
+      html.push(
+        `<div class="md-callout ${meta.cls}"><div class="md-callout-title">${meta.icon}<span>${escapeHtml(titleText)}</span></div><div class="md-callout-body">${bodyHtml}</div></div>`,
+      )
+    } else {
+      const inner = quoteLines
+        .map((l) => `<p>${renderInline(escapeHtml(l), enableCitations)}</p>`)
+        .join('')
+      html.push(`<blockquote>${inner}</blockquote>`)
     }
+    quoteLines = []
   }
 
   for (let i = 0; i < lines.length; i++) {
@@ -410,6 +543,15 @@ export function renderSafeMarkdown(
       closeLists()
       closeQuote()
       html.push(mathBlocks[Number(mathMatch[1])] || '')
+      continue
+    }
+
+    const htmlTableMatch = trimmed.match(/^\u0000HTMLTABLE(\d+)\u0000$/)
+    if (htmlTableMatch) {
+      flushParagraph()
+      closeLists()
+      closeQuote()
+      html.push(htmlTableBlocks[Number(htmlTableMatch[1])] || '')
       continue
     }
 
@@ -470,12 +612,8 @@ export function renderSafeMarkdown(
     if (trimmed.startsWith('>')) {
       flushParagraph()
       closeLists()
-      if (!inQuote) {
-        html.push('<blockquote>')
-        inQuote = true
-      }
       const content = trimmed.replace(/^>\s?/, '')
-      html.push(`<p>${renderInline(escapeHtml(content), enableCitations)}</p>`)
+      quoteLines.push(content)
       continue
     } else {
       closeQuote()

@@ -43,6 +43,28 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **多格式文档高保真解析、结构化阅读流与 RAG 切片解耦升级（PDF / Word / Excel，`ADR-012` / `TASK-017` 前置）**
+  - **模块 A（`backend/ai-python/` 高保真解析引擎与 MinIO 资产落盘）**：
+    - 在 `pyproject.toml` 与本地 `.venv` 真实引入并安装 `docling==2.157.0`（MIT）、`pillow` 与 `lxml`；严守 MIT/Apache-2.0 合规。
+    - 重构 `app/services/parser.py`：接入 `docling` 作为 PDF（`do_table_structure=True`、`generate_picture_images=True`、`images_scale=2.0`、`do_ocr=False`，扫描页继续复用 `pypdfium2 + LiteLLM Vision`）与 Office 版面解析主力，并配套完备的纯 CPU 增强降级链：
+      - **PDF**：表格 bbox 去重、等宽字体与灰底框识别（自动转 ```` ```lang ```` 代码块或 `> [!NOTE]` Callout 关键块）、光栅图与密集矢量流程图聚类包围盒高清裁剪（剔除流程图内散落文字，生成受鉴权图片引用）。
+      - **DOCX**：改为遍历 `doc.element.body` 原序子元素（彻底修复文表错序），支持编号/无序列表、原位嵌入图片提取、合并单元格 HTML `<table>` 与 Word 原生 OMML 公式递归转标准 LaTeX。
+      - **XLSX**：移除 500 行硬截断，非 `read_only` 模式展开 `ws.merged_cells.ranges`（含 `rowspan`/`colspan` 多级表头输出语义 HTML `<table>`，简单表输出 Markdown），按每 80 行分段并每段自动续带原表头，提取 `ws._images` 内嵌图片并兼容未缓存公式提示。
+    - `app/worker/tasks.py` 将解析资产统一上传 MinIO `kb-assets/{kbId}/{fileId}/{assetName}`；`app/services/doc_export.py` 同步支持拉取 `/assets/{fileId}/{assetName}` 供 DOCX/PDF/PPTX 导出内嵌。
+  - **模块 B（`chunker.py` 阅读流与结构感知 RAG 切片解耦）**：
+    - `extract_basic_outline` 产出零 `chunk_overlap` 完整结构化阅读正文（超长单节按块级边界无重叠拆分）；
+    - `chunk_parsed_document` 升级为 Markdown 结构感知切分器：保护代码块、块级公式与 Callout 不劈断，大型 Markdown/HTML 表格拆分时**每个子分块自动续带原表头行（header+sep / `<thead>`）**，写入 Qdrant 前剥离图片 URL 仅保留 `[图片: alt]` 描述。
+  - **模块 C（`backend/core-java/` 受鉴权资产代理与级联清理）**：
+    - 在 `KnowledgeBaseController` 与 `KnowledgeDocumentService` 新增 `GET /api/v1/knowledge-bases/{kbId}/assets/{fileId}/{assetName}`（严格归属权校验跨用户返回 `403`、正则阻断路径穿越、正确 `Content-Type` 与 `Cache-Control: max-age=3600, private`）；
+    - 在 `MinioStorageService` 新增 `removeObjectsByPrefixQuietly`，并在 `KnowledgeBaseService.deleteSourceFile` 无保留引用节点时一致性清理 `kb-assets/{kbId}/{fileId}/` 前缀。
+  - **模块 D（`frontend/` 阅读流对齐、鉴权图片回显与高级格式渲染）**：
+    - `KnowledgeDetailView.vue` 与 `knowledgeDocAggregator.ts` 优先渲染无重叠结构化节点正文（仅旧版 24 节点截断文档按需回退且做首尾 overlap 去重），并在阅读流与 `ImmersiveReaderOverlay.vue` 自动调用 `hydrateAuthorizedImagesInElement` 激活 JWT 鉴权图片、支持阅读流内一键复制代码；
+    - `markdown.ts` 与 `common.css` 新增 GitHub 风格 Callout（`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`）、严格白名单 XSS 安全的 HTML 复杂合并表 `<table>` 及阅读流 `highlight.js` 双主题语法着色样式。
+  - **全栈单测与三类真实复杂文档实机验收**：
+    - Python `pytest -v`（新增 `test_high_fidelity_parsing.py`）：**33/33 通过**（`10.41s`）；
+    - Java `mvn test -DskipITs`（新增 `openParsedAsset` 鉴权与路径穿越测试）：**54/54 通过**（`21.69s`）；
+    - 前端 `npm --prefix frontend run build`：**0 错误通过**（`17.23s`）；
+    - 全栈实机 E2E（`verify_high_fidelity_parsing.py`，隔离 `core-java` + `ai-python` + `Taskiq Worker` + MySQL/Valkey/MinIO/Qdrant）：**5/5 全部通过**（`33s`，验证复杂 PDF 流程图/灰底代码/零重复/跨用户 `403`、复杂 DOCX 文表穿插/OMML/嵌图、复杂 XLSX 560 行/合并多级表头/69 条续带 `<thead>` Qdrant 切片/嵌图、删原件 MinIO 资产前缀清除 `404`）。
 - **`AGENTS.md` 补充问题定义校准与目标重述原则**
   - 在第 0 节首位新增第 1 条铁律「先校准问题定义，再动手执行（不盲从初始描述）」，要求各 AI Harness 先挖掘底层需求、甄别症状/原因与手段/目标、指出更值得解决的问题并用自己的话重述目标与核心问题。
 - **「AI 学习助手」5 项交互体验与双主题视觉升级（`TASK-017` 前置优化）**

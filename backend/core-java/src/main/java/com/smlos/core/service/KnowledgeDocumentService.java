@@ -49,6 +49,7 @@ public class KnowledgeDocumentService {
     private static final long MAX_IMAGE_SIZE_BYTES = 10L * 1024 * 1024;
     private static final Set<String> ALLOWED_IMAGE_EXTS = Set.of("png", "jpg", "jpeg", "webp", "gif");
     private static final Pattern SAFE_IMAGE_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{8,64}\\.(png|jpg|jpeg|webp|gif)$");
+    private static final Pattern SAFE_ASSET_NAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{2,120}\\.(png|jpg|jpeg|webp|gif)$");
     private static final long EDIT_PRESENCE_TTL_MILLIS = 60_000L;
 
     private final KnowledgeBaseMapper knowledgeBaseMapper;
@@ -351,6 +352,32 @@ public class KnowledgeDocumentService {
         String objectKey = buildImageObjectKey(kbId, imageId);
         InputStream stream = minioStorageService.downloadStream(minioStorageService.getRawBucket(), objectKey);
         return new DownloadedKbImage(imageId, resolveImageMimeType(ext), stream);
+    }
+
+    /**
+     * 受鉴权读取解析流水线提取的文档图片/流程图资产（kb-assets/{kbId}/{fileId}/{assetName}）。
+     */
+    public DownloadedKbImage openParsedAsset(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            Long fileId,
+            String assetName
+    ) {
+        requireOwnedKb(currentUser, kbId);
+        if (fileId == null || fileId <= 0) {
+            throw BusinessException.badRequest(40039, "非法的源文件标识");
+        }
+        if (assetName == null
+                || assetName.contains("..")
+                || assetName.contains("/")
+                || assetName.contains("\\")
+                || !SAFE_ASSET_NAME_PATTERN.matcher(assetName).matches()) {
+            throw BusinessException.badRequest(40040, "非法的文档资产文件名");
+        }
+        String ext = assetName.substring(assetName.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        String objectKey = "kb-assets/" + kbId + "/" + fileId + "/" + assetName;
+        InputStream stream = minioStorageService.downloadStream(minioStorageService.getRawBucket(), objectKey);
+        return new DownloadedKbImage(assetName, resolveImageMimeType(ext), stream);
     }
 
     private VectorSyncOutcome syncNodeVectorsIncremental(AuthenticatedUser currentUser, KbNode node) {

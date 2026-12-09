@@ -58,6 +58,7 @@ import {
   fetchKbOutline,
   fetchKbSourceFiles,
   fetchKnowledgeBaseDetail,
+  hydrateAuthorizedImagesInElement,
   triggerFileStage2Deepen,
   uploadKbSourceFiles,
   type FileChunkItem,
@@ -266,9 +267,15 @@ const acceptAttr =
  * 聚合计算属性
  * ============================================================================ */
 
+function needsLegacyChunkFallback(doc: AggregatedDoc): boolean {
+  // 彻底解耦阅读流与 RAG 切片：优先展示无重叠的完整结构化节点正文；
+  // 仅当遇到旧版解析器受 24 节点硬截断的历史超长文档时才按需回退拉取全量切片。
+  return Boolean(doc.pageCount && doc.pageCount > 28 && doc.totalChunks > 0 && doc.totalChunks <= 24)
+}
+
 const aggregatedDocs = computed<AggregatedDoc[]>(() =>
   aggregateKbDocuments(outlineTree.value, files.value).map((doc) => {
-    if (doc.fileId && fullChunksCache.value[doc.fileId]?.length) {
+    if (doc.fileId && needsLegacyChunkFallback(doc) && fullChunksCache.value[doc.fileId]?.length) {
       return applyFullChunksToDoc(doc, fullChunksCache.value[doc.fileId])
     }
     return doc
@@ -542,6 +549,8 @@ function syncActiveDocSelection() {
 async function ensureFullChunksLoaded(doc: AggregatedDoc | null) {
   if (!doc || !doc.fileId || !kbId.value) return
   if (doc.stage1Status !== 'COMPLETED') return
+  // 仅对历史被 24 节点硬截断的超长旧文档启用 Qdrant 全量切片兜底，避免带 overlap 的 RAG 切片污染新版无重叠正文
+  if (!needsLegacyChunkFallback(doc)) return
   if (fullChunksCache.value[doc.fileId] !== undefined) return
   loadingFullChunksId.value = doc.fileId
   try {
@@ -1209,8 +1218,31 @@ async function handleTriggerStage2Quick(file: KbSourceFileItem) {
   }
 }
 
-watch([activeTab, isEditing, viewingDraftMode, activeDocKey, visibleSectionLimit], () => {
-  void nextTick(() => setupScrollSpy())
+async function handleReaderContentClick(evt: MouseEvent) {
+  const target = evt.target as HTMLElement | null
+  const copyBtn = target?.closest<HTMLButtonElement>('[data-copy-code]')
+  if (!copyBtn) return
+  evt.stopPropagation()
+  const codeText = copyBtn.closest('.md-code-wrap')?.querySelector('pre code')?.textContent ?? ''
+  if (!codeText) return
+  try {
+    await navigator.clipboard.writeText(codeText)
+    copyBtn.classList.add('is-copied')
+    copyBtn.innerHTML = '<span>已复制 ✓</span>'
+    window.setTimeout(() => {
+      copyBtn.classList.remove('is-copied')
+      copyBtn.innerHTML = '<span>复制代码</span>'
+    }, 2000)
+  } catch {
+    ElMessage.warning('复制代码失败，请手动选中复制')
+  }
+}
+
+watch([activeTab, isEditing, viewingDraftMode, activeDocKey, visibleSectionLimit, outlineTree], () => {
+  void nextTick(() => {
+    setupScrollSpy()
+    void hydrateAuthorizedImagesInElement(readerScrollRef.value)
+  })
 })
 
 onMounted(() => {
@@ -1854,6 +1886,7 @@ onBeforeUnmount(() => {
               <div
                 ref="readerScrollRef"
                 class="doc-reading-scroll"
+                @click="handleReaderContentClick"
                 @dblclick="enterEditMode(false)"
               >
                 <!-- 可折叠 AI 全文导读与核心提炼卡片 -->

@@ -223,6 +223,33 @@ class KnowledgeDocumentServiceTest {
                 .hasMessageContaining("非法");
     }
 
+    @Test
+    void openParsedAssetEnforcesOwnershipAndPreventsPathTraversal() {
+        when(knowledgeBaseMapper.selectById(301L)).thenReturn(kb);
+        when(minioStorageService.getRawBucket()).thenReturn("smlos-raw-files");
+        when(minioStorageService.downloadStream("smlos-raw-files", "kb-assets/301/88/p1_fig1.png"))
+                .thenReturn(new java.io.ByteArrayInputStream(new byte[]{1, 2, 3}));
+
+        // 跨用户访问资产返回 403
+        assertThatThrownBy(() -> service.openParsedAsset(bob, 301L, 88L, "p1_fig1.png"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+        // 路径穿越 / 非法扩展名返回 400
+        assertThatThrownBy(() -> service.openParsedAsset(alice, 301L, 88L, "../secret.png"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("非法");
+        assertThatThrownBy(() -> service.openParsedAsset(alice, 301L, 88L, "shell.sh"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("非法");
+
+        // 所有者正常读取资产流
+        KnowledgeDocumentService.DownloadedKbImage asset = service.openParsedAsset(alice, 301L, 88L, "p1_fig1.png");
+        assertThat(asset.mimeType()).isEqualTo("image/png");
+        assertThat(asset.imageId()).isEqualTo("p1_fig1.png");
+        verify(minioStorageService).downloadStream("smlos-raw-files", "kb-assets/301/88/p1_fig1.png");
+    }
+
     private KbNode makeNode(Long id, String title, String md, int version) {
         KbNode node = new KbNode();
         node.setId(id);

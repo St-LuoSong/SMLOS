@@ -504,8 +504,25 @@ export function aggregateKbDocuments(
 }
 
 /**
- * 使用后端 /api/v1/knowledge-bases/{kbId}/files/{fileId}/chunks 拉取到的全量 Qdrant 切片
- * 升级单个文档对象（彻底解决 300+ 页大 PDF 仅显示前 24 个摘要节点的历史截断问题）。
+ * 去除历史回退切片相邻首尾重叠内容（chunk_overlap），避免半截单词重复拼接。
+ */
+function stripTrailingOverlap(prevText: string, nextText: string): string {
+  const prev = prevText.trimEnd()
+  const next = nextText.trimStart()
+  if (!prev || !next) return nextText
+  const maxCheck = Math.min(180, prev.length, next.length)
+  for (let len = maxCheck; len >= 18; len--) {
+    const suffix = prev.slice(-len)
+    if (next.startsWith(suffix)) {
+      return next.slice(len).trimStart()
+    }
+  }
+  return nextText
+}
+
+/**
+ * 仅用于兼容历史上受旧版 max_nodes=24 截断的超大旧 PDF 文档兜底升级；
+ * 新版阶段 1 已将无重叠完整结构化正文直接写入 kb_node，默认无需用带 overlap 的 Qdrant 切片覆写阅读流。
  */
 export function applyFullChunksToDoc(
   baseDoc: AggregatedDoc,
@@ -520,10 +537,14 @@ export function applyFullChunksToDoc(
   const contentChunks: DocChunkItem[] = []
   const fileIdStr = baseDoc.fileId || ''
   const idSeed = baseDoc.fileId || baseDoc.rootNodeId || 'doc'
+  let prevRawText = ''
 
   for (let i = 0; i < sorted.length; i++) {
     const raw = sorted[i]
-    const rawText = (raw.text || '').trim()
+    const rawOriginal = (raw.text || '').trim()
+    if (!rawOriginal) continue
+    const rawText = prevRawText ? stripTrailingOverlap(prevRawText, rawOriginal) : rawOriginal
+    prevRawText = rawOriginal
     if (!rawText) continue
     const displayTitle = cleanDisplayTitle(
       raw.sectionTitle || raw.locationLabel || (raw.pageNo ? `第 ${raw.pageNo} 页` : `片段 ${i + 1}`),

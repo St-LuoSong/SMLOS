@@ -47,7 +47,7 @@ async def test_parse_docx_pptx_and_xlsx():
     doc.save(docx_buf)
 
     parsed_docx = await parse_document_bytes(docx_buf.getvalue(), "docx")
-    assert parsed_docx.parser_used == "python-docx"
+    assert any(k in parsed_docx.parser_used for k in ("docling", "python-docx"))
     assert any("红黑树" in seg.text and "O(log n)" in seg.text for seg in parsed_docx.segments)
 
     # PPTX
@@ -59,7 +59,7 @@ async def test_parse_docx_pptx_and_xlsx():
     prs.save(pptx_buf)
 
     parsed_pptx = await parse_document_bytes(pptx_buf.getvalue(), "pptx")
-    assert parsed_pptx.parser_used == "python-pptx"
+    assert "pptx" in parsed_pptx.parser_used
     assert parsed_pptx.page_count == 1
     assert parsed_pptx.segments[0].location_label == "幻灯片 1"
     assert "时间片轮转" in parsed_pptx.segments[0].text
@@ -74,7 +74,7 @@ async def test_parse_docx_pptx_and_xlsx():
     wb.save(xlsx_buf)
 
     parsed_xlsx = await parse_document_bytes(xlsx_buf.getvalue(), "xlsx")
-    assert parsed_xlsx.parser_used == "openpyxl"
+    assert "openpyxl" in parsed_xlsx.parser_used
     assert parsed_xlsx.segments[0].location_label == "Sheet: 考点权重"
     assert "计算机网络" in parsed_xlsx.segments[0].text
 

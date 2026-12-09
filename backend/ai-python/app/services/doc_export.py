@@ -36,6 +36,7 @@ M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 INTERNAL_IMAGE_RE = re.compile(r"/api/v1/knowledge-bases/(\d+)/images/([a-zA-Z0-9_-]+\.(?:png|jpg|jpeg|webp|gif))")
+INTERNAL_ASSET_RE = re.compile(r"/api/v1/knowledge-bases/(\d+)/assets/(\d+)/([a-zA-Z0-9_-]+\.(?:png|jpg|jpeg|webp|gif))")
 MD_IMAGE_LINE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
 BLOCK_MATH_RE = re.compile(r"\$\$\s*\n?([\s\S]*?)\n?\s*\$\$")
 INLINE_MATH_RE = re.compile(r"(?<!\$)\$([^$\n]+)\$(?!\$)")
@@ -202,7 +203,7 @@ def _prettify_latex_unicode(latex: str) -> str:
 
 
 def _collect_minio_images(nodes: list[dict[str, Any]], raw_bucket: str) -> dict[str, bytes]:
-    """从节点 Markdown 中识别站内 MinIO 授权图片引用并预先拉取字节，供 DOCX/PDF/PPTX 真实内嵌。"""
+    """从节点 Markdown 中识别站内 MinIO 授权图片与解析资产引用并预先拉取字节，供 DOCX/PDF/PPTX 真实内嵌。"""
     cache: dict[str, bytes] = {}
     for node in nodes:
         md = str(node.get("content_markdown") or "")
@@ -217,6 +218,18 @@ def _collect_minio_images(nodes: list[dict[str, Any]], raw_bucket: str) -> dict[
                 cache[url] = download_object_bytes(raw_bucket, obj_key)
             except Exception as exc:
                 logger.warning("Export image fetch skipped for %s: %s", obj_key, exc)
+        for match in INTERNAL_ASSET_RE.finditer(md):
+            url = match.group(0)
+            if url in cache:
+                continue
+            kb_id = match.group(1)
+            file_id = match.group(2)
+            asset_name = match.group(3)
+            obj_key = f"kb-assets/{kb_id}/{file_id}/{asset_name}"
+            try:
+                cache[url] = download_object_bytes(raw_bucket, obj_key)
+            except Exception as exc:
+                logger.warning("Export parsed asset fetch skipped for %s: %s", obj_key, exc)
     return cache
 
 

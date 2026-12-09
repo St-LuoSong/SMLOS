@@ -60,3 +60,371 @@ html.dark .smlos-surface-card {
 .smlos-thin-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.54);
 }
+
+/* ============================================================================
+ * 高保真结构化 Markdown 通用渲染样式（GitHub Callout / 复杂合并表 / 代码块高亮 / 鉴权图）
+ * 统一适配日间浅色与夜间深色双主题
+ * ============================================================================ */
+
+/* GitHub 风格 Callout 关键文本块（> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]） */
+.markdown-prose .md-callout {
+  margin: 14px 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  border-left: 4px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.06);
+}
+
+.markdown-prose .md-callout-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #2563eb;
+  margin-bottom: 6px;
+}
+
+.markdown-prose .md-callout-body p {
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.markdown-prose .md-callout-body p:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-prose .md-callout.is-tip {
+  border-color: rgba(16, 185, 129, 0.28);
+  border-left-color: #10b981;
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.markdown-prose .md-callout.is-tip .md-callout-title {
+  color: #059669;
+}
+
+.markdown-prose .md-callout.is-important {
+  border-color: rgba(124, 58, 237, 0.28);
+  border-left-color: #7c3aed;
+  background: rgba(124, 58, 237, 0.06);
+}
+
+.markdown-prose .md-callout.is-important .md-callout-title {
+  color: #6d28d9;
+}
+
+.markdown-prose .md-callout.is-warning {
+  border-color: rgba(245, 158, 11, 0.34);
+  border-left-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.markdown-prose .md-callout.is-warning .md-callout-title {
+  color: #d97706;
+}
+
+.markdown-prose .md-callout.is-caution {
+  border-color: rgba(239, 68, 68, 0.32);
+  border-left-color: #ef4444;
+  background: rgba(239, 68, 68, 0.07);
+}
+
+.markdown-prose .md-callout.is-caution .md-callout-title {
+  color: #dc2626;
+}
+
+html.dark .markdown-prose .md-callout.is-note {
+  background: rgba(59, 130, 246, 0.13);
+  border-color: rgba(96, 165, 250, 0.28);
+  border-left-color: #60a5fa;
+}
+
+html.dark .markdown-prose .md-callout.is-note .md-callout-title {
+  color: #93c5fd;
+}
+
+html.dark .markdown-prose .md-callout.is-tip {
+  background: rgba(16, 185, 129, 0.13);
+  border-color: rgba(52, 211, 153, 0.28);
+  border-left-color: #34d399;
+}
+
+html.dark .markdown-prose .md-callout.is-tip .md-callout-title {
+  color: #6ee7b7;
+}
+
+html.dark .markdown-prose .md-callout.is-important {
+  background: rgba(139, 92, 246, 0.15);
+  border-color: rgba(167, 139, 250, 0.3);
+  border-left-color: #a78bfa;
+}
+
+html.dark .markdown-prose .md-callout.is-important .md-callout-title {
+  color: #c4b5fd;
+}
+
+html.dark .markdown-prose .md-callout.is-warning {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.32);
+  border-left-color: #fbbf24;
+}
+
+html.dark .markdown-prose .md-callout.is-warning .md-callout-title {
+  color: #fcd34d;
+}
+
+html.dark .markdown-prose .md-callout.is-caution {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.32);
+  border-left-color: #f87171;
+}
+
+html.dark .markdown-prose .md-callout.is-caution .md-callout-title {
+  color: #fca5a5;
+}
+
+/* 复杂 HTML 合并表（含 rowspan / colspan 多级表头）与标准 Markdown 表格 */
+.markdown-prose .md-table-wrap {
+  margin: 14px 0;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: var(--color-surface, #ffffff);
+}
+
+html.dark .markdown-prose .md-table-wrap {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.markdown-prose .md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.markdown-prose .md-table th,
+.markdown-prose .md-table td {
+  padding: 8px 12px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.markdown-prose .md-table.is-html-table th {
+  text-align: center;
+  font-weight: 700;
+  background: rgba(79, 110, 247, 0.09);
+  color: var(--color-text, #0f172a);
+}
+
+.markdown-prose .md-table thead th {
+  background: rgba(79, 110, 247, 0.08);
+  font-weight: 600;
+}
+
+html.dark .markdown-prose .md-table th,
+html.dark .markdown-prose .md-table td {
+  border-color: rgba(148, 163, 184, 0.18);
+}
+
+html.dark .markdown-prose .md-table thead th,
+html.dark .markdown-prose .md-table.is-html-table th {
+  background: rgba(99, 102, 241, 0.18);
+  color: #e2e8f0;
+}
+
+.markdown-prose .md-table tbody tr:nth-child(even) {
+  background: rgba(148, 163, 184, 0.04);
+}
+
+html.dark .markdown-prose .md-table tbody tr:nth-child(even) {
+  background: rgba(30, 41, 59, 0.36);
+}
+
+/* 阅读流通用代码块顶栏 + highlight.js 深浅双主题语法着色 */
+.markdown-prose .md-code-wrap {
+  position: relative;
+  margin: 14px 0;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+html.dark .markdown-prose .md-code-wrap {
+  background: #0b1220;
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+.markdown-prose .md-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  background: rgba(148, 163, 184, 0.12);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+html.dark .markdown-prose .md-code-header {
+  background: rgba(30, 41, 59, 0.85);
+  border-bottom-color: rgba(148, 163, 184, 0.16);
+}
+
+.markdown-prose .md-code-lang {
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #475569);
+  text-transform: lowercase;
+}
+
+.markdown-prose .md-code-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text-secondary, #475569);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+
+html.dark .markdown-prose .md-code-copy-btn {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #cbd5e1;
+}
+
+.markdown-prose .md-code-copy-btn:hover {
+  border-color: #4f6ef7;
+  color: #4f6ef7;
+}
+
+.markdown-prose .md-code-copy-btn.is-copied {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.markdown-prose pre.md-code-block {
+  margin: 0;
+  padding: 13px 15px;
+  overflow-x: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+  line-height: 1.62;
+  background: transparent;
+  border: none;
+}
+
+.markdown-prose .hljs-keyword,
+.markdown-prose .hljs-selector-tag {
+  color: #7c3aed;
+  font-weight: 600;
+}
+
+.markdown-prose .hljs-title,
+.markdown-prose .hljs-title.function_,
+.markdown-prose .hljs-title.class_ {
+  color: #2563eb;
+  font-weight: 600;
+}
+
+.markdown-prose .hljs-string,
+.markdown-prose .hljs-regexp {
+  color: #059669;
+}
+
+.markdown-prose .hljs-number,
+.markdown-prose .hljs-literal,
+.markdown-prose .hljs-type,
+.markdown-prose .hljs-built_in {
+  color: #d97706;
+}
+
+.markdown-prose .hljs-comment,
+.markdown-prose .hljs-quote {
+  color: #94a3b8;
+  font-style: italic;
+}
+
+.markdown-prose .hljs-attr,
+.markdown-prose .hljs-variable {
+  color: #0f766e;
+}
+
+html.dark .markdown-prose .hljs-keyword,
+html.dark .markdown-prose .hljs-selector-tag {
+  color: #c084fc;
+}
+
+html.dark .markdown-prose .hljs-title,
+html.dark .markdown-prose .hljs-title.function_,
+html.dark .markdown-prose .hljs-title.class_ {
+  color: #60a5fa;
+}
+
+html.dark .markdown-prose .hljs-string,
+html.dark .markdown-prose .hljs-regexp {
+  color: #34d399;
+}
+
+html.dark .markdown-prose .hljs-number,
+html.dark .markdown-prose .hljs-literal,
+html.dark .markdown-prose .hljs-type,
+html.dark .markdown-prose .hljs-built_in {
+  color: #fbbf24;
+}
+
+html.dark .markdown-prose .hljs-comment,
+html.dark .markdown-prose .hljs-quote {
+  color: #64748b;
+}
+
+html.dark .markdown-prose .hljs-attr,
+html.dark .markdown-prose .hljs-variable {
+  color: #38bdf8;
+}
+
+/* 解析提取的高清图片与流程图 Figure 卡片 */
+.markdown-prose .md-img-figure {
+  margin: 16px auto;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(248, 250, 252, 0.8);
+  text-align: center;
+  max-width: 100%;
+}
+
+html.dark .markdown-prose .md-img-figure {
+  background: rgba(15, 23, 42, 0.65);
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+.markdown-prose .md-img-asset {
+  max-width: 100%;
+  max-height: 540px;
+  object-fit: contain;
+  border-radius: 8px;
+  display: block;
+  margin: 0 auto;
+  background: #ffffff;
+}
+
+.markdown-prose .md-img-figure figcaption {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--color-text-muted, #64748b);
+}

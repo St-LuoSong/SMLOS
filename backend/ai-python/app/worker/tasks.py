@@ -82,7 +82,30 @@ async def process_stage1_document(payload: dict[str, Any]) -> dict[str, Any]:
             await report("CANCELLED", "CANCELLED", "已取消", 15)
             return {"status": "CANCELLED", "task_uuid": task_uuid}
 
-        parsed = await parse_document_bytes(raw_bytes, file_ext, vision_provider=vision_provider)
+        asset_url_prefix = f"/api/v1/knowledge-bases/{kb_id}/assets/{file_id}"
+        parsed = await parse_document_bytes(
+            raw_bytes,
+            file_ext,
+            vision_provider=vision_provider,
+            asset_url_prefix=asset_url_prefix,
+        )
+
+        # 将高保真解析提取的图片/流程图资产统一落盘至 MinIO（kb-assets/{kbId}/{fileId}/{assetName}）
+        uploaded_assets = 0
+        for asset in parsed.assets:
+            asset_key = f"kb-assets/{kb_id}/{file_id}/{asset.asset_name}"
+            try:
+                await asyncio.to_thread(
+                    upload_object_bytes,
+                    bucket,
+                    asset_key,
+                    asset.data,
+                    asset.mime_type,
+                )
+                uploaded_assets += 1
+            except Exception as exc:
+                logger.warning("Failed to upload parsed asset %s: %s", asset_key, exc)
+
         chunks = chunk_parsed_document(parsed)
         outline = extract_basic_outline(parsed)
 
@@ -115,6 +138,7 @@ async def process_stage1_document(payload: dict[str, Any]) -> dict[str, Any]:
             "parser_used": parsed.parser_used,
             "page_count": parsed.page_count,
             "chunk_count": index_info["indexed_chunks"],
+            "asset_count": uploaded_assets,
             "collection": index_info["collection"],
             "embedding_mode": index_info["embedding_mode"],
             "vector_dim": index_info["vector_dim"],

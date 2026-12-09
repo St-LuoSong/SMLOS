@@ -9,6 +9,7 @@ import {
   Sun,
   X,
 } from 'lucide-vue-next'
+import { hydrateAuthorizedImagesInElement } from '@/services/knowledge'
 import type { AggregatedDoc, LocalDocDraft } from '@/utils/knowledgeDocAggregator'
 import { renderSafeMarkdown } from '@/utils/markdown'
 
@@ -81,6 +82,7 @@ function setupObservers() {
   sentinelObserver?.disconnect()
   spyObserver?.disconnect()
   if (!props.visible || !scrollContainerRef.value) return
+  void hydrateAuthorizedImagesInElement(scrollContainerRef.value)
 
   if (sentinelRef.value) {
     sentinelObserver = new IntersectionObserver(

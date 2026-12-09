@@ -329,6 +329,11 @@ public class KnowledgeBaseService {
 
         sourceFileMapper.deleteById(file.getId());
         minioStorageService.removeObjectQuietly(file.getMinioBucket(), file.getMinioObjectKey());
+        // 一致性资产清理：若该原件无保留节点继续引用，同步清除解析产生的 MinIO 图片/流程图资产前缀
+        if (preservedMarked == 0) {
+            String assetPrefix = "kb-assets/" + kbId + "/" + fileId + "/";
+            minioStorageService.removeObjectsByPrefixQuietly(minioStorageService.getRawBucket(), assetPrefix);
+        }
         AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
         if (pyClient != null) {
             pyClient.deleteVectorsByFileQuietly(kbId, fileId);

@@ -4,10 +4,13 @@ import com.smlos.core.common.BusinessException;
 import com.smlos.core.config.SmlosProperties;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
+import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
+import io.minio.Result;
+import io.minio.messages.Item;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -89,6 +92,32 @@ public class MinioStorageService {
         } catch (Exception ex) {
             log.warn("Failed to remove MinIO object bucket={} key={}: {}", bucket, objectKey, ex.getMessage());
         }
+    }
+
+    public int removeObjectsByPrefixQuietly(String bucket, String prefix) {
+        if (prefix == null || prefix.isBlank()) {
+            return 0;
+        }
+        int removed = 0;
+        try {
+            Iterable<Result<Item>> results = minioClient.listObjects(
+                    ListObjectsArgs.builder()
+                            .bucket(bucket)
+                            .prefix(prefix)
+                            .recursive(true)
+                            .build()
+            );
+            for (Result<Item> result : results) {
+                Item item = result.get();
+                if (item != null && item.objectName() != null && !item.isDir()) {
+                    removeObjectQuietly(bucket, item.objectName());
+                    removed++;
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to clean MinIO prefix bucket={} prefix={}: {}", bucket, prefix, ex.getMessage());
+        }
+        return removed;
     }
 
     private void ensureBucketExists(String bucket) throws Exception {

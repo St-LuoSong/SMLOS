@@ -19,6 +19,7 @@ import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import java.util.concurrent.TimeUnit;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -324,6 +325,21 @@ public class KnowledgeBaseController {
                 .cacheControl(CacheControl.noCache().cachePrivate())
                 .contentType(MediaType.parseMediaType(image.mimeType()))
                 .body(new InputStreamResource(image.stream()));
+    }
+
+    @GetMapping("/{kbId}/assets/{fileId}/{assetName}")
+    public ResponseEntity<InputStreamResource> getParsedAsset(
+            @PathVariable Long kbId,
+            @PathVariable Long fileId,
+            @PathVariable String assetName
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        KnowledgeDocumentService.DownloadedKbImage asset =
+                knowledgeDocumentService.openParsedAsset(currentUser, kbId, fileId, assetName);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePrivate())
+                .contentType(MediaType.parseMediaType(asset.mimeType()))
+                .body(new InputStreamResource(asset.stream()));
     }
 
     @PostMapping("/{kbId}/export/pptx-outline")
