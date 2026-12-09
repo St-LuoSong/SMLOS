@@ -261,3 +261,167 @@ export async function fetchKbFileChunks(
   )
   return data.data
 }
+
+/* ============================================================================
+ * TASK-014: 阶段 2 知识深化触发 & 多级知识目录树管理接口
+ * ============================================================================ */
+
+export interface Stage2TriggerPayload {
+  pageStart?: number | null
+  pageEnd?: number | null
+  customInstruction?: string
+}
+
+export interface CreateKbNodePayload {
+  parentId?: number | null
+  nodeType?: 'CHAPTER' | 'CONCEPT' | 'NOTE_DOC'
+  title: string
+  summary?: string
+  contentMarkdown?: string
+}
+
+export interface UpdateKbNodePayload {
+  title?: string
+  nodeType?: 'CHAPTER' | 'CONCEPT' | 'NOTE_DOC'
+  summary?: string
+  contentMarkdown?: string
+  expectedVersion?: number
+}
+
+export interface ReorderKbNodePayload {
+  nodeId: number
+  targetParentId?: number | null
+  targetIndex?: number
+}
+
+export interface MergeKbNodesPayload {
+  nodeIds: number[]
+  targetTitle?: string
+  targetNodeType?: 'CHAPTER' | 'CONCEPT' | 'NOTE_DOC'
+}
+
+export interface SplitSectionInput {
+  title: string
+  summary?: string
+  contentMarkdown?: string
+}
+
+export interface SplitKbNodePayload {
+  mode?: 'CHILDREN' | 'SIBLINGS'
+  sections?: SplitSectionInput[]
+}
+
+export interface ReorganizeKbNodePayload {
+  instruction?: string
+  suggestChildren?: boolean
+  applyImmediately?: boolean
+  providerId?: number | null
+}
+
+export interface ReorganizeKbNodeResponse {
+  node: KbNodeItem
+  mode: string
+  keywords: string[]
+  suggestedChildren: SplitSectionInput[]
+  createdChildren: KbNodeItem[]
+}
+
+export interface DeleteKbNodeResult {
+  nodeId: string
+  deletedCount: number
+  promotedChildrenCount: number
+}
+
+export async function triggerFileStage2Deepen(
+  kbId: string,
+  fileId: string,
+  payload?: Stage2TriggerPayload,
+): Promise<{ taskUuid: string; status: string; stageLabel: string }> {
+  const { data } = await http.post<ApiEnvelope<{ taskUuid: string; status: string; stageLabel: string }>>(
+    `/api/v1/knowledge-bases/${kbId}/files/${fileId}/stage2`,
+    payload || {},
+  )
+  return data.data
+}
+
+export async function createKbNode(
+  kbId: string,
+  payload: CreateKbNodePayload,
+): Promise<KbNodeItem> {
+  const { data } = await http.post<ApiEnvelope<KbNodeItem>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes`,
+    payload,
+  )
+  return data.data
+}
+
+export async function updateKbNode(
+  kbId: string,
+  nodeId: string,
+  payload: UpdateKbNodePayload,
+): Promise<KbNodeItem> {
+  const { data } = await http.patch<ApiEnvelope<KbNodeItem>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}`,
+    payload,
+  )
+  return data.data
+}
+
+export async function reorderKbNode(
+  kbId: string,
+  payload: ReorderKbNodePayload,
+): Promise<KbOutlineResponse> {
+  const { data } = await http.post<ApiEnvelope<KbOutlineResponse>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/reorder`,
+    payload,
+  )
+  return data.data
+}
+
+export async function mergeKbNodes(
+  kbId: string,
+  payload: MergeKbNodesPayload,
+): Promise<KbNodeItem> {
+  const { data } = await http.post<ApiEnvelope<KbNodeItem>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/merge`,
+    payload,
+  )
+  return data.data
+}
+
+export async function splitKbNode(
+  kbId: string,
+  nodeId: string,
+  payload?: SplitKbNodePayload,
+): Promise<KbNodeItem[]> {
+  const { data } = await http.post<ApiEnvelope<KbNodeItem[]>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}/split`,
+    payload || {},
+  )
+  return data.data
+}
+
+export async function deleteKbNode(
+  kbId: string,
+  nodeId: string,
+  cascadeChildren = true,
+): Promise<DeleteKbNodeResult> {
+  const { data } = await http.delete<ApiEnvelope<DeleteKbNodeResult>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}`,
+    { params: { cascadeChildren } },
+  )
+  return data.data
+}
+
+export async function reorganizeKbNode(
+  kbId: string,
+  nodeId: string,
+  payload?: ReorganizeKbNodePayload,
+): Promise<ReorganizeKbNodeResponse> {
+  const { data } = await http.post<ApiEnvelope<ReorganizeKbNodeResponse>>(
+    `/api/v1/knowledge-bases/${kbId}/nodes/${nodeId}/reorganize`,
+    payload || {},
+    { timeout: 100000 },
+  )
+  return data.data
+}

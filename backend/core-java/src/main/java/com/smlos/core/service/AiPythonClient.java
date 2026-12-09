@@ -61,6 +61,21 @@ public class AiPythonClient {
                 .toBodilessEntity();
     }
 
+    public void dispatchStage2Task(Map<String, Object> payload) {
+        String url = baseUrl() + "/internal/v1/tasks/stage2";
+        restClient.post()
+                .uri(url)
+                .header(InternalTokenFilter.HEADER_NAME, internalToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(payload)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    public JsonNode reorganizeNode(Map<String, Object> payload) {
+        return postInternalJson("/internal/v1/knowledge/reorganize-node", payload, Duration.ofSeconds(90));
+    }
+
     public void deleteVectorsByFileQuietly(Long kbId, Long fileId) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();

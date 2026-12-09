@@ -15,6 +15,7 @@ from app.services.exam_gen import generate_exam_questions, regenerate_single_que
 from app.services.exam_grade import grade_exam_items
 from app.services.parser import ProviderRuntime
 from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
+from app.services.stage2_deepen import reorganize_single_node
 from app.services.vector_store import (
     delete_vectors_by_file,
     delete_vectors_by_kb,
@@ -22,7 +23,7 @@ from app.services.vector_store import (
     search_kb_chunks,
 )
 from app.worker.broker import broker
-from app.worker.tasks import ping_worker, process_stage1_document
+from app.worker.tasks import ping_worker, process_stage1_document, process_stage2_deepening
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -152,6 +153,18 @@ class Stage1DispatchRequest(BaseModel):
     vision_provider: ProviderRuntimePayload | None = None
 
 
+class Stage2DispatchRequest(BaseModel):
+    task_uuid: str
+    idempotency_key: str
+    kb_id: str
+    file_id: str
+    original_filename: str
+    page_start: int | None = None
+    page_end: int | None = None
+    custom_instruction: str | None = None
+    chat_provider: dict[str, Any] | None = None
+
+
 class DeleteFileVectorsRequest(BaseModel):
     kb_id: str
     file_id: str | None = None
@@ -179,6 +192,16 @@ class ChatProviderPayload(BaseModel):
     api_base: str | None = None
     api_key: str | None = None
     supports_reasoning_effort: bool = False
+
+
+class NodeReorganizeRequest(BaseModel):
+    kb_id: str = ""
+    title: str = Field(..., min_length=1, max_length=255)
+    summary: str = ""
+    content_markdown: str = ""
+    instruction: str | None = None
+    suggest_children: bool = False
+    chat_provider: ChatProviderPayload | None = None
 
 
 class KbNodeContextPayload(BaseModel):
@@ -273,6 +296,39 @@ async def dispatch_stage1_task(payload: Stage1DispatchRequest) -> dict[str, str]
         "task_uuid": payload.task_uuid,
         "status": "QUEUED",
     }
+
+
+@app.post("/internal/v1/tasks/stage2", dependencies=[Depends(verify_internal_token)])
+async def dispatch_stage2_task(payload: Stage2DispatchRequest) -> dict[str, str]:
+    task = await process_stage2_deepening.kiq(payload.model_dump())
+    return {
+        "broker_task_id": task.task_id,
+        "task_uuid": payload.task_uuid,
+        "status": "QUEUED",
+    }
+
+
+@app.post("/internal/v1/knowledge/reorganize-node", dependencies=[Depends(verify_internal_token)])
+async def internal_reorganize_node(payload: NodeReorganizeRequest) -> dict[str, Any]:
+    chat_runtime = (
+        ChatProviderRuntime(
+            litellm_model=payload.chat_provider.litellm_model,
+            api_base=payload.chat_provider.api_base,
+            api_key=payload.chat_provider.api_key,
+            supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+        )
+        if payload.chat_provider
+        else None
+    )
+    return await reorganize_single_node(
+        kb_id=payload.kb_id,
+        title=payload.title,
+        summary=payload.summary,
+        content_markdown=payload.content_markdown,
+        instruction=payload.instruction,
+        suggest_children=payload.suggest_children,
+        chat_provider=chat_runtime,
+    )
 
 
 @app.post("/internal/v1/vectors/delete", dependencies=[Depends(verify_internal_token)])

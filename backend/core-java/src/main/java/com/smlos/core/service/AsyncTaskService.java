@@ -26,6 +26,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -182,6 +183,128 @@ public class AsyncTaskService {
     }
 
     @Transactional
+    public TaskDtos.TaskResponse triggerFileStage2Deepening(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            Long fileId,
+            TaskDtos.Stage2TriggerRequest request
+    ) {
+        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
+        if (kb == null) {
+            throw BusinessException.notFound(40420, "知识库不存在");
+        }
+        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
+            throw BusinessException.forbidden(40310, "无权操作他人的知识库");
+        }
+        KbSourceFile file = sourceFileMapper.selectById(fileId);
+        if (file == null || !kbId.equals(file.getKbId())) {
+            throw BusinessException.notFound(40421, "原始资料文件不存在");
+        }
+        if (!"COMPLETED".equalsIgnoreCase(file.getStage1Status())) {
+            throw BusinessException.badRequest(40052, "请先等待阶段 1 解析向量化完成后再启动阶段 2 知识深化");
+        }
+        Integer pageStart = request != null ? request.pageStart() : null;
+        Integer pageEnd = request != null ? request.pageEnd() : null;
+        if (pageStart != null && pageEnd != null && pageStart > pageEnd) {
+            throw BusinessException.badRequest(40053, "起始页码不能大于结束页码");
+        }
+        String customInstruction = request != null ? request.customInstruction() : null;
+        return enqueueStage2Deepening(currentUser, kb, file, pageStart, pageEnd, customInstruction);
+    }
+
+    @Transactional
+    public TaskDtos.TaskResponse enqueueStage2Deepening(
+            AuthenticatedUser currentUser,
+            KnowledgeBase kb,
+            KbSourceFile file,
+            Integer pageStart,
+            Integer pageEnd,
+            String customInstruction
+    ) {
+        String taskUuid = UUID.randomUUID().toString();
+        String idempotencyKey = "stage2:" + file.getId() + ":" + System.currentTimeMillis();
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("fileId", String.valueOf(file.getId()));
+        payload.put("filename", file.getOriginalFilename());
+        payload.put("fileExt", file.getFileExt());
+        if (pageStart != null) payload.put("pageStart", pageStart);
+        if (pageEnd != null) payload.put("pageEnd", pageEnd);
+        if (customInstruction != null && !customInstruction.isBlank()) {
+            payload.put("customInstruction", truncate(customInstruction.trim(), 500));
+        }
+
+        AsyncTask task = new AsyncTask();
+        task.setTaskUuid(taskUuid);
+        task.setIdempotencyKey(idempotencyKey);
+        task.setUserId(currentUser.userId());
+        task.setKbId(kb.getId());
+        task.setTaskType("DOC_STAGE2");
+        task.setStatus("QUEUED");
+        task.setStageLabel("已入队等待阶段 2 知识深化");
+        task.setProgressPercent(5);
+        task.setPayloadJson(writeJson(payload));
+        asyncTaskMapper.insert(task);
+
+        file.setStage2Status("EXTRACTING");
+        sourceFileMapper.updateById(file);
+
+        AsyncTask savedTask = asyncTaskMapper.selectById(task.getId());
+        TaskDtos.TaskResponse initialResponse = toTaskResponse(savedTask, Map.of(kb.getId(), kb.getName()));
+        taskSseHub.publishTaskUpdate(currentUser.userId(), initialResponse);
+
+        Map<String, Object> dispatchBody = new LinkedHashMap<>();
+        dispatchBody.put("task_uuid", taskUuid);
+        dispatchBody.put("idempotency_key", idempotencyKey);
+        dispatchBody.put("kb_id", String.valueOf(kb.getId()));
+        dispatchBody.put("file_id", String.valueOf(file.getId()));
+        dispatchBody.put("original_filename", file.getOriginalFilename());
+        if (pageStart != null) dispatchBody.put("page_start", pageStart);
+        if (pageEnd != null) dispatchBody.put("page_end", pageEnd);
+        if (customInstruction != null && !customInstruction.isBlank()) {
+            dispatchBody.put("custom_instruction", truncate(customInstruction.trim(), 500));
+        }
+
+        Map<String, Object> chatRuntime = tryResolveProviderRuntime(currentUser, "CHAT", "DOC_STAGE2");
+        if (chatRuntime != null) {
+            dispatchBody.put("chat_provider", chatRuntime);
+        }
+
+        Runnable dispatchAction = () -> {
+            try {
+                aiPythonClient.dispatchStage2Task(dispatchBody);
+            } catch (Exception ex) {
+                String err = "投递阶段 2 深化队列失败（请确认 ai-python 与 Worker 已启动）：" + ex.getMessage();
+                log.warn("Failed to dispatch stage2 task {}: {}", taskUuid, ex.getMessage());
+                savedTask.setStatus("FAILED");
+                savedTask.setStageLabel("深化投递失败");
+                savedTask.setProgressPercent(0);
+                savedTask.setErrorMessage(truncate(err, 950));
+                asyncTaskMapper.updateById(savedTask);
+
+                file.setStage2Status("FAILED");
+                sourceFileMapper.updateById(file);
+
+                TaskDtos.TaskResponse failedResp = toTaskResponse(savedTask, Map.of(kb.getId(), kb.getName()));
+                taskSseHub.publishTaskUpdate(currentUser.userId(), failedResp);
+            }
+        };
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatchAction.run();
+                }
+            });
+        } else {
+            dispatchAction.run();
+        }
+
+        return initialResponse;
+    }
+
+    @Transactional
     public Map<String, Object> handleTaskCallback(String taskUuid, TaskDtos.TaskCallbackRequest request) {
         AsyncTask task = asyncTaskMapper.selectOne(
                 new LambdaQueryWrapper<AsyncTask>().eq(AsyncTask::getTaskUuid, taskUuid)
@@ -219,33 +342,62 @@ public class AsyncTaskService {
             fileId = extractFileIdFromPayload(task.getPayloadJson());
         }
 
+        boolean shouldAutoChainStage2 = false;
+        KbSourceFile autoChainFile = null;
+
         if (fileId != null) {
             KbSourceFile file = sourceFileMapper.selectById(fileId);
             if (file != null) {
-                if (request.fileStage1Status() != null) {
-                    file.setStage1Status(request.fileStage1Status().toUpperCase());
-                } else {
-                    file.setStage1Status(nextStatus);
-                }
-                if (request.pageCount() != null && request.pageCount() > 0) {
-                    file.setPageCount(request.pageCount());
-                }
-                if ("FAILED".equals(nextStatus)) {
-                    file.setParseError(truncate(request.errorMessage(), 950));
-                } else if ("COMPLETED".equals(nextStatus)) {
-                    file.setParseError(null);
-                    // REQ-003 2.4 智能分层：超大文档（超过系统阈值页数）标记为 AWAITING_CONFIRM 等待手动确认
-                    int largeThreshold = systemSettingService.getLargeDocPageThreshold();
-                    if (!"SKIPPED".equalsIgnoreCase(file.getStage2Status())
-                            && file.getPageCount() != null
-                            && file.getPageCount() > largeThreshold) {
-                        file.setStage2Status("AWAITING_CONFIRM");
+                if ("DOC_STAGE2".equalsIgnoreCase(task.getTaskType())) {
+                    if (request.fileStage2Status() != null) {
+                        file.setStage2Status(request.fileStage2Status().toUpperCase());
+                    } else if ("COMPLETED".equals(nextStatus)) {
+                        file.setStage2Status("COMPLETED");
+                    } else if ("FAILED".equals(nextStatus)) {
+                        file.setStage2Status("FAILED");
+                    } else if ("CANCELLED".equals(nextStatus)) {
+                        file.setStage2Status("SKIPPED");
+                    } else {
+                        file.setStage2Status("EXTRACTING");
                     }
-                }
-                sourceFileMapper.updateById(file);
+                    sourceFileMapper.updateById(file);
 
-                if ("COMPLETED".equals(nextStatus) && request.outlineNodes() != null && !request.outlineNodes().isEmpty()) {
-                    syncBasicOutlineNodes(task.getUserId(), file, request.outlineNodes());
+                    if ("COMPLETED".equals(nextStatus)
+                            && request.deepenedTree() != null
+                            && !request.deepenedTree().isEmpty()) {
+                        syncDeepenedOutlineNodes(task.getUserId(), file, request.deepenedTree());
+                    }
+                } else {
+                    if (request.fileStage1Status() != null) {
+                        file.setStage1Status(request.fileStage1Status().toUpperCase());
+                    } else {
+                        file.setStage1Status(nextStatus);
+                    }
+                    if (request.pageCount() != null && request.pageCount() > 0) {
+                        file.setPageCount(request.pageCount());
+                    }
+                    if ("FAILED".equals(nextStatus)) {
+                        file.setParseError(truncate(request.errorMessage(), 950));
+                    } else if ("COMPLETED".equals(nextStatus)) {
+                        file.setParseError(null);
+                        // REQ-003 2.4 智能分层：超大文档标记 AWAITING_CONFIRM 等待手动确认；中小型文档若未跳过则自动衔接阶段 2
+                        int largeThreshold = systemSettingService.getLargeDocPageThreshold();
+                        if (!"SKIPPED".equalsIgnoreCase(file.getStage2Status())
+                                && file.getPageCount() != null
+                                && file.getPageCount() > largeThreshold) {
+                            file.setStage2Status("AWAITING_CONFIRM");
+                        } else if ("PENDING".equalsIgnoreCase(file.getStage2Status())
+                                && request.outlineNodes() != null
+                                && !request.outlineNodes().isEmpty()) {
+                            shouldAutoChainStage2 = true;
+                            autoChainFile = file;
+                        }
+                    }
+                    sourceFileMapper.updateById(file);
+
+                    if ("COMPLETED".equals(nextStatus) && request.outlineNodes() != null && !request.outlineNodes().isEmpty()) {
+                        syncBasicOutlineNodes(task.getUserId(), file, request.outlineNodes());
+                    }
                 }
             }
         }
@@ -254,6 +406,16 @@ public class AsyncTaskService {
         Map<Long, String> kbNames = resolveKbNames(List.of(refreshed));
         TaskDtos.TaskResponse response = toTaskResponse(refreshed, kbNames);
         taskSseHub.publishTaskUpdate(task.getUserId(), response);
+
+        if (shouldAutoChainStage2 && autoChainFile != null && task.getKbId() != null) {
+            KnowledgeBase kb = knowledgeBaseMapper.selectById(task.getKbId());
+            if (kb != null) {
+                AuthenticatedUser ownerActor = new AuthenticatedUser(
+                        task.getUserId(), "system-chain", "USER", 0L, "auto-stage2", java.time.Instant.now().plusSeconds(300)
+                );
+                enqueueStage2Deepening(ownerActor, kb, autoChainFile, null, null, null);
+            }
+        }
 
         return Map.of("status", "accepted", "taskUuid", taskUuid, "taskStatus", nextStatus);
     }
@@ -285,6 +447,20 @@ public class AsyncTaskService {
         Long fileId = extractFileIdFromPayload(task.getPayloadJson());
         if (fileId == null || task.getKbId() == null) {
             throw BusinessException.badRequest(40050, "该任务缺少关联原件信息，无法重试");
+        }
+        if ("DOC_STAGE2".equalsIgnoreCase(task.getTaskType())) {
+            Map<String, Object> oldPayload = readMap(task.getPayloadJson());
+            Integer pageStart = oldPayload.get("pageStart") instanceof Number n ? n.intValue() : null;
+            Integer pageEnd = oldPayload.get("pageEnd") instanceof Number n ? n.intValue() : null;
+            String customInstruction = oldPayload.get("customInstruction") != null
+                    ? String.valueOf(oldPayload.get("customInstruction"))
+                    : null;
+            return triggerFileStage2Deepening(
+                    currentUser,
+                    task.getKbId(),
+                    fileId,
+                    new TaskDtos.Stage2TriggerRequest(pageStart, pageEnd, customInstruction)
+            );
         }
         return triggerFileParse(currentUser, task.getKbId(), fileId);
     }
@@ -395,6 +571,100 @@ public class AsyncTaskService {
             child.setVersion(1);
             child.setLastModifiedBy(userId);
             kbNodeMapper.insert(child);
+        }
+    }
+
+    private void syncDeepenedOutlineNodes(
+            Long userId,
+            KbSourceFile file,
+            List<TaskDtos.DeepenedNodePayload> deepenedTree
+    ) {
+        // 严格保护 is_user_edited = 1 的人工成果，仅清理该原件此前自动生成且未被编辑的节点
+        String fileIdStr = String.valueOf(file.getId());
+        List<KbNode> existingNodes = kbNodeMapper.selectList(
+                new LambdaQueryWrapper<KbNode>()
+                        .eq(KbNode::getKbId, file.getKbId())
+                        .eq(KbNode::getIsUserEdited, 0)
+        );
+        for (KbNode node : existingNodes) {
+            if (referencesOnlyFile(node.getSourceAnchorsJson(), fileIdStr)) {
+                kbNodeMapper.deleteById(node.getId());
+            }
+        }
+
+        KbNode rootNode = new KbNode();
+        rootNode.setKbId(file.getKbId());
+        rootNode.setParentId(0L);
+        rootNode.setNodeType("CHAPTER");
+        rootNode.setTitle(truncate(file.getOriginalFilename(), 240));
+        rootNode.setSummary("阶段 2 知识深化结构树（共 " + deepenedTree.size() + " 个核心章节）");
+        rootNode.setSourceAnchorsJson(buildAnchorJson(file.getId(), file.getOriginalFilename(), 1, "文档首页"));
+        rootNode.setIsUserEdited(0);
+        rootNode.setSourceFileRemoved(0);
+        rootNode.setSortOrder(0);
+        rootNode.setVersion(1);
+        rootNode.setLastModifiedBy(userId);
+        kbNodeMapper.insert(rootNode);
+
+        insertDeepenedChildren(userId, file, rootNode.getId(), deepenedTree, 1);
+    }
+
+    private void insertDeepenedChildren(
+            Long userId,
+            KbSourceFile file,
+            Long parentId,
+            List<TaskDtos.DeepenedNodePayload> items,
+            int depth
+    ) {
+        if (items == null || items.isEmpty() || depth > 5) {
+            return;
+        }
+        int sort = 1;
+        for (TaskDtos.DeepenedNodePayload item : items) {
+            KbNode node = new KbNode();
+            node.setKbId(file.getKbId());
+            node.setParentId(parentId);
+            String type = item.nodeType() != null && !item.nodeType().isBlank()
+                    ? item.nodeType().toUpperCase()
+                    : (depth == 1 ? "CHAPTER" : "CONCEPT");
+            node.setNodeType(type);
+            node.setTitle(truncate(item.title() != null ? item.title() : "知识点 " + sort, 240));
+            node.setSummary(truncate(item.summary(), 500));
+
+            StringBuilder md = new StringBuilder();
+            if (item.contentMarkdown() != null && !item.contentMarkdown().isBlank()) {
+                md.append(item.contentMarkdown().trim());
+            } else if (item.summary() != null) {
+                md.append(item.summary().trim());
+            }
+            if (item.relations() != null && !item.relations().isEmpty()) {
+                md.append("\n\n---\n**关联知识点**：");
+                List<String> relParts = new ArrayList<>();
+                for (Map<String, Object> rel : item.relations()) {
+                    Object target = rel.get("target_title");
+                    Object rtype = rel.get("relation_type");
+                    if (target != null && !String.valueOf(target).isBlank()) {
+                        relParts.add(target + (rtype != null ? "（" + rtype + "）" : ""));
+                    }
+                }
+                md.append(String.join("、", relParts));
+            }
+            node.setContentMarkdown(md.toString());
+            int pno = item.pageNo() != null ? item.pageNo() : 1;
+            String loc = item.locationLabel() != null && !item.locationLabel().isBlank()
+                    ? item.locationLabel()
+                    : "第 " + pno + " 页";
+            node.setSourceAnchorsJson(buildAnchorJson(file.getId(), file.getOriginalFilename(), pno, loc));
+            node.setIsUserEdited(0);
+            node.setSourceFileRemoved(0);
+            node.setSortOrder(sort++);
+            node.setVersion(1);
+            node.setLastModifiedBy(userId);
+            kbNodeMapper.insert(node);
+
+            if (item.children() != null && !item.children().isEmpty()) {
+                insertDeepenedChildren(userId, file, node.getId(), item.children(), depth + 1);
+            }
         }
     }
 

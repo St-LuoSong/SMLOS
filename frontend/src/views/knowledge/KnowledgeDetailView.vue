@@ -43,6 +43,7 @@ import KnowledgeDocEditor, {
   type EditorSavePayload,
 } from '@/components/knowledge/KnowledgeDocEditor.vue'
 import KnowledgeMindmapDialog from '@/components/knowledge/KnowledgeMindmapDialog.vue'
+import KnowledgeTreeWorkbench from '@/components/knowledge/KnowledgeTreeWorkbench.vue'
 import { createChatSession, streamChatMessage } from '@/services/chat'
 import { generateExamPaper } from '@/services/exams'
 import { extractApiError } from '@/services/http'
@@ -53,6 +54,7 @@ import {
   fetchKbOutline,
   fetchKbSourceFiles,
   fetchKnowledgeBaseDetail,
+  triggerFileStage2Deepen,
   uploadKbSourceFiles,
   type FileChunkItem,
   type KbNodeItem,
@@ -101,8 +103,10 @@ const files = ref<KbSourceFileItem[]>([])
 const outlineTree = ref<KbNodeItem[]>([])
 const outlineLoading = ref(false)
 
-// 主标签页切换
+// 主标签页切换 & 双视图模式（原文连续流 vs TASK-014 结构化多级知识树，彻底避免数据覆盖冲突）
 const activeTab = ref<'outline' | 'files'>('outline')
+const outlineViewMode = ref<'reader' | 'tree'>('reader')
+const triggeringStage2Id = ref<string | null>(null)
 
 // 前端聚合与手风琴文件树状态
 const outlineKeyword = ref('')
@@ -1101,6 +1105,25 @@ async function handleTriggerReparse(file: KbSourceFileItem) {
   }
 }
 
+async function handleTriggerStage2Quick(file: KbSourceFileItem) {
+  if (file.stage2Status === 'AWAITING_CONFIRM') {
+    activeTab.value = 'outline'
+    outlineViewMode.value = 'tree'
+    ElMessage.info('已切换至「结构化知识树」工作台，请在顶部横幅确认大文档深化页码范围')
+    return
+  }
+  triggeringStage2Id.value = file.id
+  try {
+    await triggerFileStage2Deepen(kbId.value, file.id, {})
+    ElMessage.success(`已投递「${file.originalFilename}」阶段 2 知识深化任务`)
+    await loadData()
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '触发阶段 2 知识深化失败'))
+  } finally {
+    triggeringStage2Id.value = null
+  }
+}
+
 watch([activeTab, isEditing, viewingDraftMode, activeDocKey, visibleSectionLimit], () => {
   void nextTick(() => setupScrollSpy())
 })
@@ -1244,6 +1267,33 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="ws-progress-right">
+          <!-- 双视图胶囊切换（原文连续流 vs 多级可拖拽结构化知识树） -->
+          <div v-if="activeTab === 'outline'" class="view-mode-capsule">
+            <button
+              type="button"
+              class="vm-btn"
+              :class="{ 'is-active': outlineViewMode === 'reader' }"
+              @click="outlineViewMode = 'reader'"
+            >
+              <BookOpen :size="13" />
+              <span>原文连续流</span>
+            </button>
+            <button
+              type="button"
+              class="vm-btn"
+              :class="{ 'is-active': outlineViewMode === 'tree' }"
+              @click="outlineViewMode = 'tree'"
+            >
+              <FolderTree :size="13" />
+              <span>结构化知识树</span>
+              <span
+                v-if="files.some((f) => f.stage2Status === 'AWAITING_CONFIRM')"
+                class="vm-alert-dot"
+                title="有超大文档待确认阶段 2 知识深化"
+              />
+            </button>
+          </div>
+
           <span v-if="overallMasteryStats.total > 0" class="mastery-summary">
             <CheckCircle2 :size="13" />
             已掌握 {{ overallMasteryStats.mastered }}/{{ overallMasteryStats.total }} 节（{{
@@ -1261,8 +1311,25 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- TAB 1: 飞书云文档式「知识目录浏览」双栏工作台 -->
-      <div v-if="activeTab === 'outline'" class="feishu-workbench" v-loading="outlineLoading">
+      <!-- TAB 1A: 结构化多级知识目录树工作台（TASK-014 阶段 2 深化、拖拽、合并/拆分、单节点 AI 重整） -->
+      <KnowledgeTreeWorkbench
+        v-if="activeTab === 'outline' && outlineViewMode === 'tree'"
+        :kb-id="kbId"
+        :outline-tree="outlineTree"
+        :files="files"
+        :is-dark="isDark"
+        @refresh="loadData"
+        @ask-ai-node="askAiAboutKb($event)"
+        @download-file="(fid, fname) => handleDownloadByFileId(fid, fname)"
+        @switch-to-reader="outlineViewMode = 'reader'"
+      />
+
+      <!-- TAB 1B: 飞书云文档式「原文连续流」双栏工作台 -->
+      <div
+        v-else-if="activeTab === 'outline'"
+        class="feishu-workbench"
+        v-loading="outlineLoading"
+      >
         <!-- 左栏：手风琴文件树 + 去重大纲 + ScrollSpy -->
         <aside class="outline-sidebar">
           <div class="sidebar-controls">
@@ -2029,9 +2096,30 @@ onBeforeUnmount(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="阶段 2（知识深化）" width="130">
+            <el-table-column label="阶段 2（知识深化）" width="165">
               <template #default="{ row }">
-                <span class="stage2-text">{{ stage2Label(row.stage2Status) }}</span>
+                <div class="stage2-col-cell">
+                  <span class="stage2-text">{{ stage2Label(row.stage2Status) }}</span>
+                  <el-button
+                    v-if="
+                      row.stage1Status === 'COMPLETED' &&
+                      row.stage2Status !== 'EXTRACTING'
+                    "
+                    link
+                    type="primary"
+                    size="small"
+                    :loading="triggeringStage2Id === row.id"
+                    @click="handleTriggerStage2Quick(row)"
+                  >
+                    {{
+                      row.stage2Status === 'AWAITING_CONFIRM'
+                        ? '确认深化'
+                        : row.stage2Status === 'COMPLETED'
+                          ? '重新深化'
+                          : '启动深化'
+                    }}
+                  </el-button>
+                </div>
               </template>
             </el-table-column>
 
@@ -2543,6 +2631,60 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.view-mode-capsule {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  gap: 2px;
+}
+
+.kb-detail-page.is-dark .view-mode-capsule {
+  background: rgba(15, 23, 42, 0.85);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.vm-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.vm-btn.is-active {
+  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(79, 110, 247, 0.28);
+}
+
+.vm-alert-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25);
+}
+
+.stage2-col-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-wrap: wrap;
 }
 

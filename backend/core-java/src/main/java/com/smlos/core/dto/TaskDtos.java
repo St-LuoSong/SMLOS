@@ -28,11 +28,29 @@ public final class TaskDtos {
             LocalDateTime updatedAt
     ) {}
 
+    public record Stage2TriggerRequest(
+            Integer pageStart,
+            Integer pageEnd,
+            String customInstruction
+    ) {}
+
     public record OutlineNodePayload(
             String title,
             String summary,
             @JsonProperty("page_no") Integer pageNo,
             @JsonProperty("location_label") String locationLabel
+    ) {}
+
+    public record DeepenedNodePayload(
+            String title,
+            @JsonProperty("node_type") String nodeType,
+            String summary,
+            @JsonProperty("content_markdown") String contentMarkdown,
+            List<String> keywords,
+            List<Map<String, Object>> relations,
+            @JsonProperty("page_no") Integer pageNo,
+            @JsonProperty("location_label") String locationLabel,
+            List<DeepenedNodePayload> children
     ) {}
 
     public record TaskCallbackRequest(
@@ -45,6 +63,38 @@ public final class TaskDtos {
             @JsonProperty("page_count") Integer pageCount,
             Map<String, Object> result,
             @JsonProperty("outline_nodes") List<OutlineNodePayload> outlineNodes,
-            @JsonProperty("error_message") String errorMessage
-    ) {}
+            @JsonProperty("error_message") String errorMessage,
+            @JsonProperty("file_stage2_status") String fileStage2Status,
+            @JsonProperty("deepened_tree") List<DeepenedNodePayload> deepenedTree,
+            @JsonProperty("token_usage") Map<String, Object> tokenUsage
+    ) {
+        public TaskCallbackRequest(
+                String idempotencyKey,
+                String fileId,
+                String status,
+                String fileStage1Status,
+                String stageLabel,
+                Integer progressPercent,
+                Integer pageCount,
+                Map<String, Object> result,
+                List<OutlineNodePayload> outlineNodes,
+                String errorMessage
+        ) {
+            this(
+                    idempotencyKey,
+                    fileId,
+                    status,
+                    fileStage1Status,
+                    stageLabel,
+                    progressPercent,
+                    pageCount,
+                    result,
+                    outlineNodes,
+                    errorMessage,
+                    null,
+                    null,
+                    null
+            );
+        }
+    }
 }

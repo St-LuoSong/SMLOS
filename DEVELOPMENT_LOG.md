@@ -35,7 +35,7 @@
 ### M3：知识深化、文档编辑导出与协同完善（P2）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-014` | 阶段 2 知识深化管道与多级知识目录拖拽整理 | `REQ-003` | `ai-python` / `core-java` / `frontend` | `TODO` | 增量更新与节点重整 |
+| `TASK-014` | 阶段 2 知识深化管道与多级知识目录拖拽整理 | `REQ-003` | `ai-python` / `core-java` / `frontend` | `DONE` | 阶段 2 深化管道、智能分层自动/手动触发、多级目录拖拽/合并/拆分/AI 重整及双视图零冲突工作台（实测 10/10 通过） |
 | `TASK-015` | Tiptap + MathLive 在线知识文档编辑、版本管理与增量索引 | `REQ-003` | `frontend` / `core-java` / `ai-python` | `TODO` | 统一纳入 RAG 检索 |
 | `TASK-016` | 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD） | `REQ-003` | `ai-python` / `frontend` | `TODO` | 含公式兼容转换方案 |
 | `TASK-017` | 工作组 RBAC 协作授权、学习诊断看板与全链路集成测试 | `REQ-002`~`006` | `all` | `TODO` | M3 最终交付验收 |
@@ -43,6 +43,17 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **`TASK-014` 阶段 2 知识深化管道与多级知识目录拖拽整理（`REQ-003` 2.4/2.6，M3 首项完成）**
+  - **`backend/ai-python/`**：
+    - 新增 `app/services/stage2_deepen.py`：从 Qdrant 拉取文档全量切片，支持超大文档按 `page_start`~`page_end` 裁剪页码范围、自动剔除 PDF 点线目录噪声页，经 LiteLLM 提炼两级结构化 `CHAPTER → CONCEPT` 知识树（含核心摘要、关键词、Markdown 笔记与跨节点关联关系），未配置对话模型时自动降级为确定性结构深化；同步实现 `reorganize_single_node` 单节点 AI 重整（可选拆分建议子知识点）。
+    - 在 `worker/tasks.py` 新增 `process_stage2_deepening` Taskiq 异步任务，在 `main.py` 暴露 `/internal/v1/tasks/stage2` 与 `/internal/v1/knowledge/reorganize-node`（强制 `X-Internal-Token` 无状态校验）；新增 `tests/test_stage2_deepen.py`，`pytest -v` 全部 **24/24** 通过。
+  - **`backend/core-java/`**：
+    - 扩展 `TaskDtos`、`AiPythonClient`、`AsyncTaskService` 与 `AsyncTaskController`：新增 `POST /api/v1/knowledge-bases/{kbId}/files/{fileId}/stage2`，落地 `REQ-003` 2.4 智能分层触发（中小型文档阶段 1 完成后自动衔接阶段 2，超大文档保持 `AWAITING_CONFIRM` 待人工选页确认）；阶段 2 回调 `syncDeepenedOutlineNodes` 严格保护 `is_user_edited = 1` 人工成果，仅替换未编辑自动节点。
+    - 新增 `KnowledgeNodeDtos` 与 `KnowledgeNodeService`，在 `KnowledgeBaseController` 暴露全套多级目录树接口：新建节点（`POST /nodes`）、编辑与 `@Version` 乐观锁保护（`PATCH /nodes/{id}`，`409/40930`）、跨级拖拽重排与环路拦截（`POST /nodes/reorder`，`400/40031`）、多节点合并与原文锚点去重（`POST /nodes/merge`）、自动/手动拆分（`POST /nodes/{id}/split`）、级联/提级删除（`DELETE /nodes/{id}`）及单节点 AI 重整（`POST /nodes/{id}/reorganize`）；新增 `KnowledgeNodeServiceTest`，`mvn package -DskipITs` 全部 **47/47** 通过。
+  - **`frontend/`**：
+    - 扩展 `services/knowledge.ts`，新增独立工作台组件 `KnowledgeTreeWorkbench.vue`（顶部大文档阶段 2 页码范围确认横幅、左侧可拖拽多级 `el-tree`、多选合并模式、新建/编辑/拆分/AI 单节点重整弹窗与原文锚点回溯）。
+    - 在 `KnowledgeDetailView.vue` 采用「**原文连续流** / **结构化知识树**」双视图胶囊切换，完整保留此前落地的飞书式 1082 切片连续阅读、沉浸阅读、富文本编辑与批量删除能力（零数据覆盖冲突），并在原件列表新增阶段 2 深化快捷入口；`npm --prefix frontend run build` 零错误通过（`14.80s`）。
+  - **端到端实机验收（10/10 断言通过）**：联调隔离端口 `core-java`、`ai-python`、`Taskiq Worker` 与 MySQL 8.4 / Valkey 8 / MinIO / Qdrant，实测验证上传文档自动串联阶段 1 → 阶段 2 深化入库 → 全量切片与深化多级树可读 → 人工节点编辑与 `@Version` 409 乐观锁冲突 → 重新触发阶段 2 深化严格保护 `is_user_edited=1` 节点 → 节点自动拆分 → 拖拽重排与父拖入子 400 环路拦截 → 多节点合并与单节点 AI 重整 → 级联删节点与删任务 → 跨用户 7 个核心接口全部返回 `403`。
 - **知识库详情页与任务管理页 5 项功能升级及 300+ 页大 PDF 截断修复（`TASK-008` / `TASK-009` 全栈完善，`TASK-014` 前置）**
   - **修复大体积 PDF（11MB / 316 页 / 1082 切片）预览仅显示 4 个节点的问题**：
     - 定位并移除 `backend/ai-python/app/services/chunker.py` 中 `extract_basic_outline()` 的 `max_nodes=24` 与 `[:220]` 硬截断，保留完整分段文本。

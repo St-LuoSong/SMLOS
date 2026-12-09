@@ -7,6 +7,8 @@ from typing import Any
 from app.services.callback import is_task_cancelled, post_task_callback
 from app.services.chunker import chunk_parsed_document, extract_basic_outline
 from app.services.parser import ProviderRuntime, parse_document_bytes
+from app.services.rag_chat import ChatProviderRuntime
+from app.services.stage2_deepen import deepen_file_knowledge
 from app.services.storage import download_object_bytes
 from app.services.vector_store import index_document_chunks
 from app.worker.broker import broker
@@ -152,6 +154,114 @@ async def process_stage1_document(payload: dict[str, Any]) -> dict[str, Any]:
             "FAILED",
             "FAILED",
             "解析或索引失败",
+            100,
+            {"error_message": err_msg},
+        )
+        return {"status": "FAILED", "task_uuid": task_uuid, "error": err_msg}
+
+
+def _to_chat_runtime(raw: dict[str, Any] | None) -> ChatProviderRuntime | None:
+    if not raw or not raw.get("litellm_model"):
+        return None
+    return ChatProviderRuntime(
+        litellm_model=str(raw["litellm_model"]),
+        api_base=raw.get("api_base"),
+        api_key=raw.get("api_key"),
+        supports_reasoning_effort=bool(raw.get("supports_reasoning_effort", False)),
+    )
+
+
+@broker.task
+async def process_stage2_deepening(payload: dict[str, Any]) -> dict[str, Any]:
+    """
+    STAGE 2 异步知识深化抽取管道（TASK-014 / REQ-003 2.4）：
+    QUEUED -> RUNNING (EXTRACTING) -> COMPLETED / FAILED / CANCELLED
+    """
+    task_uuid = str(payload["task_uuid"])
+    idempotency_key = str(payload.get("idempotency_key") or task_uuid)
+    kb_id = str(payload["kb_id"])
+    file_id = str(payload["file_id"])
+    filename = str(payload.get("original_filename") or f"file-{file_id}")
+    page_start = payload.get("page_start")
+    page_end = payload.get("page_end")
+    custom_instruction = payload.get("custom_instruction")
+    chat_provider = _to_chat_runtime(payload.get("chat_provider"))
+
+    async def report(
+        task_status: str,
+        file_stage2_status: str,
+        stage_label: str,
+        progress: int,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        body: dict[str, Any] = {
+            "idempotency_key": idempotency_key,
+            "file_id": file_id,
+            "status": task_status,
+            "file_stage2_status": file_stage2_status,
+            "stage_label": stage_label,
+            "progress_percent": progress,
+        }
+        if extra:
+            body.update(extra)
+        await post_task_callback(task_uuid, body)
+
+    try:
+        if await is_task_cancelled(task_uuid):
+            await report("CANCELLED", "SKIPPED", "已取消阶段 2 深化", 0)
+            return {"status": "CANCELLED", "task_uuid": task_uuid}
+
+        await report("RUNNING", "EXTRACTING", "正在拉取全量切片并过滤目录噪声", 20)
+        deepen_res = await deepen_file_knowledge(
+            kb_id=kb_id,
+            file_id=file_id,
+            filename=filename,
+            chat_provider=chat_provider,
+            page_start=int(page_start) if page_start is not None else None,
+            page_end=int(page_end) if page_end is not None else None,
+            custom_instruction=str(custom_instruction) if custom_instruction else None,
+        )
+
+        if await is_task_cancelled(task_uuid):
+            await report("CANCELLED", "SKIPPED", "已取消阶段 2 深化", 60)
+            return {"status": "CANCELLED", "task_uuid": task_uuid}
+
+        await report("RUNNING", "EXTRACTING", "正在写回多级结构化知识目录树", 85)
+
+        result_payload = {
+            "mode": deepen_res["mode"],
+            "chapter_count": deepen_res["chapter_count"],
+            "concept_count": deepen_res["concept_count"],
+            "relation_count": deepen_res["relation_count"],
+            "toc_skipped": deepen_res["toc_skipped"],
+            "chunks_analyzed": deepen_res["chunks_analyzed"],
+            "page_start": page_start,
+            "page_end": page_end,
+        }
+        done_label = (
+            f"深化完成（{deepen_res['chapter_count']} 章 / {deepen_res['concept_count']} 知识点）"
+            if deepen_res["chapter_count"] > 0
+            else "深化完成（选定范围内无正文内容）"
+        )
+        await report(
+            "COMPLETED",
+            "COMPLETED",
+            done_label,
+            100,
+            {
+                "result": result_payload,
+                "deepened_tree": deepen_res["deepened_tree"],
+                "token_usage": deepen_res.get("token_usage"),
+            },
+        )
+        return {"status": "COMPLETED", "task_uuid": task_uuid, **result_payload}
+    except Exception as exc:
+        logger.exception("Stage 2 deepening failed for task=%s file=%s", task_uuid, file_id)
+        err_msg = f"{type(exc).__name__}: {exc}"[:950]
+        await report(
+            "FAILED",
+            "FAILED",
+            "阶段 2 知识深化失败",
             100,
             {"error_message": err_msg},
         )

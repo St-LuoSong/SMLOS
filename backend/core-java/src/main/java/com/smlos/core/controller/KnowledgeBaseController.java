@@ -2,9 +2,11 @@ package com.smlos.core.controller;
 
 import com.smlos.core.common.ApiResponse;
 import com.smlos.core.dto.KnowledgeBaseDtos;
+import com.smlos.core.dto.KnowledgeNodeDtos;
 import com.smlos.core.security.AuthenticatedUser;
 import com.smlos.core.security.SecurityContextHelper;
 import com.smlos.core.service.KnowledgeBaseService;
+import com.smlos.core.service.KnowledgeNodeService;
 import jakarta.validation.Valid;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.ContentDisposition;
@@ -32,9 +34,14 @@ import java.util.Map;
 public class KnowledgeBaseController {
 
     private final KnowledgeBaseService knowledgeBaseService;
+    private final KnowledgeNodeService knowledgeNodeService;
 
-    public KnowledgeBaseController(KnowledgeBaseService knowledgeBaseService) {
+    public KnowledgeBaseController(
+            KnowledgeBaseService knowledgeBaseService,
+            KnowledgeNodeService knowledgeNodeService
+    ) {
         this.knowledgeBaseService = knowledgeBaseService;
+        this.knowledgeNodeService = knowledgeNodeService;
     }
 
     @GetMapping
@@ -157,5 +164,72 @@ public class KnowledgeBaseController {
     ) {
         AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
         return ApiResponse.ok(knowledgeBaseService.getKnowledgeBaseNode(currentUser, kbId, nodeId));
+    }
+
+    @PostMapping("/{kbId}/nodes")
+    public ApiResponse<KnowledgeBaseDtos.KbNodeResponse> createNode(
+            @PathVariable Long kbId,
+            @Valid @RequestBody KnowledgeNodeDtos.CreateNodeRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeNodeService.createNode(currentUser, kbId, request));
+    }
+
+    @PatchMapping("/{kbId}/nodes/{nodeId}")
+    public ApiResponse<KnowledgeBaseDtos.KbNodeResponse> updateNode(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId,
+            @Valid @RequestBody KnowledgeNodeDtos.UpdateNodeRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeNodeService.updateNode(currentUser, kbId, nodeId, request));
+    }
+
+    @PostMapping("/{kbId}/nodes/reorder")
+    public ApiResponse<KnowledgeBaseDtos.KbOutlineResponse> reorderNode(
+            @PathVariable Long kbId,
+            @Valid @RequestBody KnowledgeNodeDtos.ReorderNodeRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeNodeService.reorderNode(currentUser, kbId, request));
+    }
+
+    @PostMapping("/{kbId}/nodes/merge")
+    public ApiResponse<KnowledgeBaseDtos.KbNodeResponse> mergeNodes(
+            @PathVariable Long kbId,
+            @Valid @RequestBody KnowledgeNodeDtos.MergeNodesRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeNodeService.mergeNodes(currentUser, kbId, request));
+    }
+
+    @PostMapping("/{kbId}/nodes/{nodeId}/split")
+    public ApiResponse<List<KnowledgeBaseDtos.KbNodeResponse>> splitNode(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId,
+            @RequestBody(required = false) KnowledgeNodeDtos.SplitNodeRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeNodeService.splitNode(currentUser, kbId, nodeId, request));
+    }
+
+    @DeleteMapping("/{kbId}/nodes/{nodeId}")
+    public ApiResponse<KnowledgeNodeDtos.DeleteNodeResult> deleteNode(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId,
+            @RequestParam(defaultValue = "true") boolean cascadeChildren
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeNodeService.deleteNode(currentUser, kbId, nodeId, cascadeChildren));
+    }
+
+    @PostMapping("/{kbId}/nodes/{nodeId}/reorganize")
+    public ApiResponse<KnowledgeNodeDtos.ReorganizeNodeResponse> reorganizeNode(
+            @PathVariable Long kbId,
+            @PathVariable Long nodeId,
+            @RequestBody(required = false) KnowledgeNodeDtos.ReorganizeNodeRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeNodeService.reorganizeNode(currentUser, kbId, nodeId, request));
     }
 }
