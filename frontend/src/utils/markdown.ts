@@ -1,6 +1,7 @@
 /**
- * 轻量、XSS 安全的 Markdown 渲染器（专为流式 RAG 问答与知识节点预览设计）。
- * 支持标题、段落、粗体/斜体、行内代码、围栏代码块、引用块、列表、分隔线及可点击 [1] 来源引用角标。
+ * 轻量、XSS 安全的 Markdown 渲染器（专为流式 RAG 问答、知识文档连贯阅读与预览设计）。
+ * 支持标题、段落、粗体/斜体/高亮(==text==)、行内代码、围栏代码块、引用块、列表、表格、
+ * 分隔线、行内/多行块级 LaTeX 公式以及可点击 [1] 来源引用角标。
  */
 function escapeHtml(raw: string): string {
   return raw
@@ -9,6 +10,47 @@ function escapeHtml(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
+}
+
+/**
+ * 将常见 LaTeX 符号做轻量排版美化（在未引入外部字体包时仍能提供清晰优雅的公式阅读体验）
+ */
+function prettifyLatexSymbols(escapedLatex: string): string {
+  return escapedLatex
+    .replace(/\\times/g, '×')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\pm/g, '±')
+    .replace(/\\leq|\\le\b/g, '≤')
+    .replace(/\\geq|\\ge\b/g, '≥')
+    .replace(/\\neq|\\ne\b/g, '≠')
+    .replace(/\\approx/g, '≈')
+    .replace(/\\infty/g, '∞')
+    .replace(/\\rightarrow|\\to\b/g, '→')
+    .replace(/\\Rightarrow/g, '⇒')
+    .replace(/\\leftarrow/g, '←')
+    .replace(/\\sum/g, '∑')
+    .replace(/\\prod/g, '∏')
+    .replace(/\\int/g, '∫')
+    .replace(/\\partial/g, '∂')
+    .replace(/\\nabla/g, '∇')
+    .replace(/\\alpha/g, 'α')
+    .replace(/\\beta/g, 'β')
+    .replace(/\\gamma/g, 'γ')
+    .replace(/\\delta/g, 'δ')
+    .replace(/\\Delta/g, 'Δ')
+    .replace(/\\epsilon|\\varepsilon/g, 'ε')
+    .replace(/\\theta/g, 'θ')
+    .replace(/\\lambda/g, 'λ')
+    .replace(/\\mu/g, 'μ')
+    .replace(/\\pi/g, 'π')
+    .replace(/\\sigma/g, 'σ')
+    .replace(/\\Sigma/g, 'Σ')
+    .replace(/\\omega/g, 'ω')
+    .replace(/\\Omega/g, 'Ω')
+    .replace(/\\in\b/g, '∈')
+    .replace(/\\subset/g, '⊂')
+    .replace(/\\forall/g, '∀')
+    .replace(/\\exists/g, '∃')
 }
 
 function renderInline(escaped: string, enableCitations: boolean): string {
@@ -21,12 +63,12 @@ function renderInline(escaped: string, enableCitations: boolean): string {
   })
   out = out.replace(/\$\$([^$\n]+)\$\$/g, (_m, expr: string) => {
     const idx = codeSlots.length
-    codeSlots.push(`<span class="md-math-block">${expr.trim()}</span>`)
+    codeSlots.push(`<span class="md-math-block">${prettifyLatexSymbols(expr.trim())}</span>`)
     return `\u0000CODE${idx}\u0000`
   })
   out = out.replace(/(?<!\$)\$([^$\n]+)\$(?!\$)/g, (_m, expr: string) => {
     const idx = codeSlots.length
-    codeSlots.push(`<span class="md-math-inline">${expr.trim()}</span>`)
+    codeSlots.push(`<span class="md-math-inline">${prettifyLatexSymbols(expr.trim())}</span>`)
     return `\u0000CODE${idx}\u0000`
   })
 
@@ -35,6 +77,8 @@ function renderInline(escaped: string, enableCitations: boolean): string {
     /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
     '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
   )
+  // 高亮 ==text==
+  out = out.replace(/==([^=\n]+)==/g, '<mark class="md-highlight">$1</mark>')
   // 粗体与斜体
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
   out = out.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>')
@@ -51,13 +95,30 @@ function renderInline(escaped: string, enableCitations: boolean): string {
   return out
 }
 
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim()
+  if (!trimmed.includes('|') || !trimmed.includes('-')) return false
+  const cleaned = trimmed.replace(/^\|/, '').replace(/\|$/, '')
+  const cells = cleaned.split('|').map((c) => c.trim())
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c))
+}
+
+function splitTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim())
+}
+
 export function renderSafeMarkdown(source: string, enableCitations = true): string {
   if (!source) return ''
   const normalized = source.replace(/\r\n/g, '\n')
 
   // 先提取围栏代码块
   const fencedBlocks: string[] = []
-  const textWithPlaceholders = normalized.replace(
+  let textWithPlaceholders = normalized.replace(
     /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g,
     (_match, lang: string, code: string) => {
       const idx = fencedBlocks.length
@@ -71,6 +132,20 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
     },
   )
 
+  // 提取多行块级公式 $$\n...\n$$
+  const mathBlocks: string[] = []
+  textWithPlaceholders = textWithPlaceholders.replace(
+    /\$\$\s*\n([\s\S]*?)\n\s*\$\$/g,
+    (_match, expr: string) => {
+      const idx = mathBlocks.length
+      const safeExpr = prettifyLatexSymbols(escapeHtml(expr.trim()))
+      mathBlocks.push(
+        `<div class="md-math-card"><span class="md-math-badge">Formula</span><div class="md-math-formula">${safeExpr}</div></div>`,
+      )
+      return `\n\u0000MATH${idx}\u0000\n`
+    },
+  )
+
   const lines = textWithPlaceholders.split('\n')
   const html: string[] = []
   let inUl = false
@@ -80,7 +155,9 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
 
   const flushParagraph = () => {
     if (paragraphLines.length === 0) return
-    const joined = paragraphLines.map((l) => renderInline(escapeHtml(l), enableCitations)).join('<br />')
+    const joined = paragraphLines
+      .map((l) => renderInline(escapeHtml(l), enableCitations))
+      .join('<br />')
     html.push(`<p>${joined}</p>`)
     paragraphLines = []
   }
@@ -101,7 +178,8 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
     }
   }
 
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i]
     const trimmed = rawLine.trim()
     if (!trimmed) {
       flushParagraph()
@@ -119,6 +197,49 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
       continue
     }
 
+    const mathMatch = trimmed.match(/^\u0000MATH(\d+)\u0000$/)
+    if (mathMatch) {
+      flushParagraph()
+      closeLists()
+      closeQuote()
+      html.push(mathBlocks[Number(mathMatch[1])] || '')
+      continue
+    }
+
+    // Markdown 表格检测（header + separator + rows）
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      isTableSeparatorLine(lines[i + 1])
+    ) {
+      flushParagraph()
+      closeLists()
+      closeQuote()
+      const headers = splitTableRow(trimmed)
+      const bodyRows: string[][] = []
+      i += 2
+      while (i < lines.length && lines[i].trim().includes('|') && lines[i].trim() !== '') {
+        bodyRows.push(splitTableRow(lines[i]))
+        i++
+      }
+      i-- // 循环结束后会 i++
+      const thHtml = headers
+        .map((cell) => `<th>${renderInline(escapeHtml(cell), enableCitations)}</th>`)
+        .join('')
+      const trHtml = bodyRows
+        .map(
+          (row) =>
+            `<tr>${headers
+              .map((_, colIdx) => `<td>${renderInline(escapeHtml(row[colIdx] || ''), enableCitations)}</td>`)
+              .join('')}</tr>`,
+        )
+        .join('')
+      html.push(
+        `<div class="md-table-wrap"><table class="md-table"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
+      )
+      continue
+    }
+
     if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
       flushParagraph()
       closeLists()
@@ -133,7 +254,9 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
       closeLists()
       closeQuote()
       const level = headingMatch[1].length
-      html.push(`<h${level}>${renderInline(escapeHtml(headingMatch[2]), enableCitations)}</h${level}>`)
+      html.push(
+        `<h${level}>${renderInline(escapeHtml(headingMatch[2]), enableCitations)}</h${level}>`,
+      )
       continue
     }
 
