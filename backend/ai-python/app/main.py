@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from app.core.config import get_settings
+from app.services.doc_export import generate_pptx_outline
 from app.services.exam_gen import generate_exam_questions, regenerate_single_question
 from app.services.exam_grade import grade_exam_items
 from app.services.parser import ProviderRuntime
@@ -25,7 +26,12 @@ from app.services.vector_store import (
     upsert_node_chunks,
 )
 from app.worker.broker import broker
-from app.worker.tasks import ping_worker, process_stage1_document, process_stage2_deepening
+from app.worker.tasks import (
+    ping_worker,
+    process_doc_export,
+    process_stage1_document,
+    process_stage2_deepening,
+)
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -568,3 +574,67 @@ async def internal_exam_grade_subjective(payload: ExamGradeSubjectiveRequest) ->
     except Exception as exc:
         logger.exception("Subjective exam grading failed: %s", exc)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+class ExportNodeItemPayload(BaseModel):
+    node_id: str = ""
+    level: int = 1
+    title: str
+    summary: str = ""
+    content_markdown: str = ""
+    source_anchors: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PptxOutlineRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=240)
+    kb_name: str = ""
+    mode: str = "DIRECT_MAP"
+    custom_instruction: str | None = None
+    nodes: list[ExportNodeItemPayload] = Field(min_length=1, max_length=200)
+    chat_provider: ChatProviderPayload | None = None
+
+
+class DocExportDispatchRequest(BaseModel):
+    task_uuid: str
+    idempotency_key: str
+    kb_id: str
+    kb_name: str = ""
+    title: str
+    format: str = "DOCX"
+    nodes: list[ExportNodeItemPayload] = Field(min_length=1, max_length=200)
+    options: dict[str, Any] = Field(default_factory=dict)
+    custom_slides: list[dict[str, Any]] | None = None
+    raw_bucket: str = "smlos-raw-files"
+    exports_bucket: str = "smlos-exports"
+
+
+@app.post("/internal/v1/export/pptx-outline", dependencies=[Depends(verify_internal_token)])
+async def internal_generate_pptx_outline(payload: PptxOutlineRequest) -> dict[str, Any]:
+    chat_runtime = (
+        ChatProviderRuntime(
+            litellm_model=payload.chat_provider.litellm_model,
+            api_base=payload.chat_provider.api_base,
+            api_key=payload.chat_provider.api_key,
+            supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+        )
+        if payload.chat_provider
+        else None
+    )
+    return await generate_pptx_outline(
+        title=payload.title,
+        kb_name=payload.kb_name,
+        nodes=[n.model_dump() for n in payload.nodes],
+        mode=payload.mode,
+        custom_instruction=payload.custom_instruction,
+        chat_provider=chat_runtime,
+    )
+
+
+@app.post("/internal/v1/tasks/export", dependencies=[Depends(verify_internal_token)])
+async def dispatch_doc_export_task(payload: DocExportDispatchRequest) -> dict[str, str]:
+    task = await process_doc_export.kiq(payload.model_dump())
+    return {
+        "broker_task_id": task.task_id,
+        "task_uuid": payload.task_uuid,
+        "status": "QUEUED",
+    }

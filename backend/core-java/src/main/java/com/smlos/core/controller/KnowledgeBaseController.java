@@ -3,11 +3,14 @@ package com.smlos.core.controller;
 import com.smlos.core.common.ApiResponse;
 import com.smlos.core.dto.KnowledgeBaseDtos;
 import com.smlos.core.dto.KnowledgeDocumentDtos;
+import com.smlos.core.dto.KnowledgeExportDtos;
 import com.smlos.core.dto.KnowledgeNodeDtos;
+import com.smlos.core.dto.TaskDtos;
 import com.smlos.core.security.AuthenticatedUser;
 import com.smlos.core.security.SecurityContextHelper;
 import com.smlos.core.service.KnowledgeBaseService;
 import com.smlos.core.service.KnowledgeDocumentService;
+import com.smlos.core.service.KnowledgeExportService;
 import com.smlos.core.service.KnowledgeNodeService;
 import jakarta.validation.Valid;
 import org.springframework.core.io.InputStreamResource;
@@ -39,15 +42,18 @@ public class KnowledgeBaseController {
     private final KnowledgeBaseService knowledgeBaseService;
     private final KnowledgeNodeService knowledgeNodeService;
     private final KnowledgeDocumentService knowledgeDocumentService;
+    private final KnowledgeExportService knowledgeExportService;
 
     public KnowledgeBaseController(
             KnowledgeBaseService knowledgeBaseService,
             KnowledgeNodeService knowledgeNodeService,
-            KnowledgeDocumentService knowledgeDocumentService
+            KnowledgeDocumentService knowledgeDocumentService,
+            KnowledgeExportService knowledgeExportService
     ) {
         this.knowledgeBaseService = knowledgeBaseService;
         this.knowledgeNodeService = knowledgeNodeService;
         this.knowledgeDocumentService = knowledgeDocumentService;
+        this.knowledgeExportService = knowledgeExportService;
     }
 
     @GetMapping
@@ -318,5 +324,23 @@ public class KnowledgeBaseController {
                 .cacheControl(CacheControl.noCache().cachePrivate())
                 .contentType(MediaType.parseMediaType(image.mimeType()))
                 .body(new InputStreamResource(image.stream()));
+    }
+
+    @PostMapping("/{kbId}/export/pptx-outline")
+    public ApiResponse<KnowledgeExportDtos.PptxOutlineResponse> previewPptxOutline(
+            @PathVariable Long kbId,
+            @Valid @RequestBody(required = false) KnowledgeExportDtos.PptxOutlineRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeExportService.previewPptxOutline(currentUser, kbId, request));
+    }
+
+    @PostMapping("/{kbId}/export")
+    public ApiResponse<TaskDtos.TaskResponse> createExportTask(
+            @PathVariable Long kbId,
+            @Valid @RequestBody(required = false) KnowledgeExportDtos.CreateExportRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(knowledgeExportService.createExportTask(currentUser, kbId, request));
     }
 }

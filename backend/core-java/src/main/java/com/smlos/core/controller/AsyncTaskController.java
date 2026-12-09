@@ -5,8 +5,13 @@ import com.smlos.core.dto.TaskDtos;
 import com.smlos.core.security.AuthenticatedUser;
 import com.smlos.core.security.SecurityContextHelper;
 import com.smlos.core.service.AsyncTaskService;
+import com.smlos.core.service.KnowledgeExportService;
 import com.smlos.core.service.TaskSseHub;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @RestController
@@ -24,10 +30,16 @@ import java.util.List;
 public class AsyncTaskController {
 
     private final AsyncTaskService asyncTaskService;
+    private final KnowledgeExportService knowledgeExportService;
     private final TaskSseHub taskSseHub;
 
-    public AsyncTaskController(AsyncTaskService asyncTaskService, TaskSseHub taskSseHub) {
+    public AsyncTaskController(
+            AsyncTaskService asyncTaskService,
+            KnowledgeExportService knowledgeExportService,
+            TaskSseHub taskSseHub
+    ) {
         this.asyncTaskService = asyncTaskService;
+        this.knowledgeExportService = knowledgeExportService;
         this.taskSseHub = taskSseHub;
     }
 
@@ -77,6 +89,23 @@ public class AsyncTaskController {
         AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
         asyncTaskService.deleteTask(currentUser, taskUuid);
         return ApiResponse.ok(null);
+    }
+
+    @GetMapping("/tasks/{taskUuid}/export-download")
+    public ResponseEntity<InputStreamResource> downloadExportedFile(@PathVariable String taskUuid) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        KnowledgeExportService.DownloadedExportFile file =
+                knowledgeExportService.openExportedFileForDownload(currentUser, taskUuid);
+        ContentDisposition disposition = ContentDisposition.attachment()
+                .filename(file.filename(), StandardCharsets.UTF_8)
+                .build();
+        ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .contentType(MediaType.parseMediaType(file.mimeType()));
+        if (file.contentLength() >= 0) {
+            builder.contentLength(file.contentLength());
+        }
+        return builder.body(new InputStreamResource(file.stream()));
     }
 
     @GetMapping(value = "/tasks/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

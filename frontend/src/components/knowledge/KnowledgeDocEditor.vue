@@ -19,12 +19,14 @@ import {
   List,
   Loader2,
   Quote,
+  Redo2,
   RotateCcw,
   Save,
   Sigma,
   Sparkles,
   Table2,
   Trash2,
+  Undo2,
   Wand2,
   X,
 } from 'lucide-vue-next'
@@ -169,6 +171,96 @@ const aiTargetMode = ref<'replace' | 'insert'>('insert')
 let aiAbortController: AbortController | null = null
 let autoSaveTimer: number | null = null
 
+// 轻量级定长撤销 / 重做历史栈（最多保留 20 条，输入 450ms 防抖合并，离散操作立即记录）
+const MAX_HISTORY_SIZE = 20
+const HISTORY_DEBOUNCE_MS = 450
+const undoStack = ref<string[]>([])
+const redoStack = ref<string[]>([])
+let historyDebounceTimer: number | null = null
+
+const canUndo = computed(() => undoStack.value.length > 1)
+const canRedo = computed(() => redoStack.value.length > 0)
+
+function clearHistoryStacks() {
+  if (historyDebounceTimer !== null) {
+    window.clearTimeout(historyDebounceTimer)
+    historyDebounceTimer = null
+  }
+  undoStack.value = []
+  redoStack.value = []
+}
+
+function pushHistorySnapshot(html: string) {
+  const stack = undoStack.value
+  if (stack.length > 0 && stack[stack.length - 1] === html) {
+    return
+  }
+  stack.push(html)
+  if (stack.length > MAX_HISTORY_SIZE) {
+    stack.shift()
+  }
+  redoStack.value = []
+}
+
+function scheduleDebouncedHistory(html: string) {
+  if (historyDebounceTimer !== null) {
+    window.clearTimeout(historyDebounceTimer)
+  }
+  historyDebounceTimer = window.setTimeout(() => {
+    historyDebounceTimer = null
+    pushHistorySnapshot(html)
+  }, HISTORY_DEBOUNCE_MS)
+}
+
+function flushPendingHistorySnapshot() {
+  if (historyDebounceTimer !== null) {
+    window.clearTimeout(historyDebounceTimer)
+    historyDebounceTimer = null
+    if (canvasRef.value) {
+      pushHistorySnapshot(canvasRef.value.innerHTML)
+    }
+  }
+}
+
+function performUndo() {
+  flushPendingHistorySnapshot()
+  if (undoStack.value.length <= 1 || !canvasRef.value) return
+  const current = undoStack.value.pop()!
+  redoStack.value.push(current)
+  if (redoStack.value.length > MAX_HISTORY_SIZE) {
+    redoStack.value.shift()
+  }
+  const previousHtml = undoStack.value[undoStack.value.length - 1]
+  canvasRef.value.innerHTML = previousHtml
+  scheduleAutoSave('none')
+}
+
+function performRedo() {
+  if (redoStack.value.length === 0 || !canvasRef.value) return
+  if (historyDebounceTimer !== null) {
+    window.clearTimeout(historyDebounceTimer)
+    historyDebounceTimer = null
+  }
+  const nextHtml = redoStack.value.pop()!
+  undoStack.value.push(nextHtml)
+  if (undoStack.value.length > MAX_HISTORY_SIZE) {
+    undoStack.value.shift()
+  }
+  canvasRef.value.innerHTML = nextHtml
+  scheduleAutoSave('none')
+}
+
+function handleSaveAndExitAction() {
+  const payload = buildSavePayload()
+  clearHistoryStacks()
+  emit('save-and-exit', payload)
+}
+
+function handleCancelAction() {
+  clearHistoryStacks()
+  emit('cancel')
+}
+
 const SLASH_COMMANDS: SlashCommandItem[] = [
   { id: 'ai-compare-table', label: 'AI 生成对照表', desc: '基于当前章节自动提炼概念对比表格', tag: 'AI', kind: 'ai' },
   { id: 'ai-extract-points', label: 'AI 自动提取要点', desc: '总结当前内容的 3~5 条核心考点', tag: 'AI', kind: 'ai' },
@@ -193,6 +285,8 @@ function initCanvasContent() {
     canvasRef.value.innerHTML = html
     currentPlainText.value = canvasRef.value.innerText || ''
     syncHeadingsFromDom()
+    clearHistoryStacks()
+    undoStack.value = [canvasRef.value.innerHTML]
   }
 }
 
@@ -205,11 +299,22 @@ function buildSavePayload(): EditorSavePayload {
   }
 }
 
-function scheduleAutoSave() {
+function scheduleAutoSave(historyMode: 'immediate' | 'debounced' | 'none' = 'immediate') {
   if (!canvasRef.value) return
-  currentHtml.value = canvasRef.value.innerHTML
+  const latestHtml = canvasRef.value.innerHTML
+  currentHtml.value = latestHtml
   currentPlainText.value = canvasRef.value.innerText || ''
   syncHeadingsFromDom()
+
+  if (historyMode === 'immediate') {
+    if (historyDebounceTimer !== null) {
+      window.clearTimeout(historyDebounceTimer)
+      historyDebounceTimer = null
+    }
+    pushHistorySnapshot(latestHtml)
+  } else if (historyMode === 'debounced') {
+    scheduleDebouncedHistory(latestHtml)
+  }
 
   if (autoSaveTimer) window.clearTimeout(autoSaveTimer)
   autoSavedLabel.value = '正在自动保存...'
@@ -822,7 +927,7 @@ function handleCanvasMouseUp(evt: MouseEvent) {
 }
 
 function handleCanvasInput() {
-  scheduleAutoSave()
+  scheduleAutoSave('debounced')
   const sel = window.getSelection()
   if (sel && sel.rangeCount > 0) {
     const textBefore = sel.anchorNode?.textContent?.slice(0, sel.anchorOffset) || ''
@@ -902,9 +1007,21 @@ function executeSlashCommand(cmd: SlashCommandItem) {
 }
 
 function handleCanvasKeydown(evt: KeyboardEvent) {
-  if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === 's') {
+  const mod = evt.ctrlKey || evt.metaKey
+  const keyLower = evt.key.toLowerCase()
+  if (mod && keyLower === 'z' && !evt.shiftKey) {
     evt.preventDefault()
-    emit('save-and-exit', buildSavePayload())
+    performUndo()
+    return
+  }
+  if (mod && (keyLower === 'y' || (keyLower === 'z' && evt.shiftKey))) {
+    evt.preventDefault()
+    performRedo()
+    return
+  }
+  if (mod && keyLower === 's') {
+    evt.preventDefault()
+    handleSaveAndExitAction()
     return
   }
   if (evt.key === 'Escape') {
@@ -1076,6 +1193,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   aiAbortController?.abort()
   if (autoSaveTimer) window.clearTimeout(autoSaveTimer)
+  clearHistoryStacks()
 })
 </script>
 
@@ -1114,13 +1232,13 @@ onBeforeUnmount(() => {
           <Sparkles :size="13" />
           <span>AI 智能润色</span>
         </button>
-        <button type="button" class="ed-ghost-btn" @click="emit('cancel')">
+        <button type="button" class="ed-ghost-btn" @click="handleCancelAction">
           <span>取消</span>
         </button>
         <button
           type="button"
           class="ed-primary-btn"
-          @click="emit('save-and-exit', buildSavePayload())"
+          @click="handleSaveAndExitAction"
         >
           <Save :size="13" />
           <span>保存更改</span>
@@ -1128,9 +1246,33 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 吸顶单行分组玻璃态工具栏（竖线分隔，字体/字号/对齐/表格/图片/AI） -->
+    <!-- 吸顶单行分组玻璃态工具栏（竖线分隔，撤销重做/字体/字号/对齐/表格/图片/AI） -->
     <div class="editor-sticky-toolbar">
       <div class="toolbar-scroll-row">
+        <!-- 组 0: 撤销与重做（定长 20 条历史栈） -->
+        <div class="tb-group">
+          <button
+            type="button"
+            class="tb-btn"
+            :disabled="!canUndo"
+            title="撤销 (Ctrl+Z)"
+            @mousedown.prevent="performUndo"
+          >
+            <Undo2 :size="14" />
+          </button>
+          <button
+            type="button"
+            class="tb-btn"
+            :disabled="!canRedo"
+            title="重做 (Ctrl+Y / Ctrl+Shift+Z)"
+            @mousedown.prevent="performRedo"
+          >
+            <Redo2 :size="14" />
+          </button>
+        </div>
+
+        <span class="tb-divider" />
+
         <!-- 组 1: 标题层级 -->
         <div class="tb-group">
           <button type="button" class="tb-btn" title="一级标题" @mousedown.prevent="applyHeadingBlock('h1')">H1</button>
@@ -1536,6 +1678,10 @@ onBeforeUnmount(() => {
         <span>所见即所得富文本草稿已实时同步</span>
       </div>
       <div class="bottom-shortcuts">
+        <kbd>Ctrl+Z</kbd> 撤销
+        <span>·</span>
+        <kbd>Ctrl+Y</kbd> 重做
+        <span>·</span>
         <kbd>Ctrl+S</kbd> 保存
         <span>·</span>
         <kbd>Ctrl+V</kbd> 粘贴图片

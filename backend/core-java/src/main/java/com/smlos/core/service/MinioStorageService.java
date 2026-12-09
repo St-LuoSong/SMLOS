@@ -36,6 +36,13 @@ public class MinioStorageService {
         return "smlos-raw-files";
     }
 
+    public String getExportsBucket() {
+        if (properties.minio() != null && properties.minio().bucketExports() != null && !properties.minio().bucketExports().isBlank()) {
+            return properties.minio().bucketExports();
+        }
+        return "smlos-exports";
+    }
+
     public void uploadBytes(String bucket, String objectKey, byte[] content, String contentType) {
         try {
             ensureBucketExists(bucket);

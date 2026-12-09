@@ -6,10 +6,11 @@ from typing import Any
 
 from app.services.callback import is_task_cancelled, post_task_callback
 from app.services.chunker import chunk_parsed_document, extract_basic_outline
+from app.services.doc_export import export_knowledge_bundle
 from app.services.parser import ProviderRuntime, parse_document_bytes
 from app.services.rag_chat import ChatProviderRuntime
 from app.services.stage2_deepen import deepen_file_knowledge
-from app.services.storage import download_object_bytes
+from app.services.storage import download_object_bytes, upload_object_bytes
 from app.services.vector_store import index_document_chunks
 from app.worker.broker import broker
 
@@ -265,4 +266,92 @@ async def process_stage2_deepening(payload: dict[str, Any]) -> dict[str, Any]:
             100,
             {"error_message": err_msg},
         )
+        return {"status": "FAILED", "task_uuid": task_uuid, "error": err_msg}
+
+
+@broker.task
+async def process_doc_export(payload: dict[str, Any]) -> dict[str, Any]:
+    """
+    TASK-016 多节点知识整合与样式化导出异步任务：
+    QUEUED -> RUNNING (渲染 DOCX/PDF/PPTX/MD 并上传 MinIO smlos-exports) -> COMPLETED / FAILED / CANCELLED
+    """
+    task_uuid = str(payload["task_uuid"])
+    idempotency_key = str(payload.get("idempotency_key") or task_uuid)
+    kb_id = str(payload["kb_id"])
+    kb_name = str(payload.get("kb_name") or "课程知识库")
+    title = str(payload.get("title") or kb_name)
+    export_format = str(payload.get("format") or "DOCX").upper()
+    nodes = list(payload.get("nodes") or [])
+    options = dict(payload.get("options") or {})
+    custom_slides = payload.get("custom_slides")
+    raw_bucket = str(payload.get("raw_bucket") or "smlos-raw-files")
+    exports_bucket = str(payload.get("exports_bucket") or "smlos-exports")
+
+    async def report(
+        task_status: str,
+        stage_label: str,
+        progress: int,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        body: dict[str, Any] = {
+            "idempotency_key": idempotency_key,
+            "status": task_status,
+            "stage_label": stage_label,
+            "progress_percent": progress,
+        }
+        if extra:
+            body.update(extra)
+        await post_task_callback(task_uuid, body)
+
+    try:
+        if await is_task_cancelled(task_uuid):
+            await report("CANCELLED", "已取消导出", 0)
+            return {"status": "CANCELLED", "task_uuid": task_uuid}
+
+        await report("RUNNING", f"正在整合 {len(nodes)} 个知识节点并排版渲染 {export_format}", 25)
+        artifact = await asyncio.to_thread(
+            export_knowledge_bundle,
+            title=title,
+            kb_name=kb_name,
+            nodes=nodes,
+            export_format=export_format,
+            options=options,
+            custom_slides=custom_slides,
+            raw_bucket=raw_bucket,
+            hydrate_minio_images=True,
+        )
+
+        if await is_task_cancelled(task_uuid):
+            await report("CANCELLED", "已取消导出", 60)
+            return {"status": "CANCELLED", "task_uuid": task_uuid}
+
+        await report("RUNNING", "正在写入 MinIO 导出存储桶", 80)
+        object_key = f"exports/kb_{kb_id}/{task_uuid}/{artifact.filename}"
+        await asyncio.to_thread(
+            upload_object_bytes,
+            exports_bucket,
+            object_key,
+            artifact.content,
+            artifact.mime_type,
+        )
+
+        result_payload = {
+            "exportBucket": exports_bucket,
+            "exportObjectKey": object_key,
+            "outputFilename": artifact.filename,
+            "mimeType": artifact.mime_type,
+            "sizeBytes": len(artifact.content),
+            **artifact.meta,
+        }
+        await report(
+            "COMPLETED",
+            f"{export_format} 导出完成（{artifact.filename}）",
+            100,
+            {"result": result_payload},
+        )
+        return {"status": "COMPLETED", "task_uuid": task_uuid, **result_payload}
+    except Exception as exc:
+        logger.exception("Document export failed for task=%s format=%s", task_uuid, export_format)
+        err_msg = f"{type(exc).__name__}: {exc}"[:950]
+        await report("FAILED", f"{export_format} 导出失败", 100, {"error_message": err_msg})
         return {"status": "FAILED", "task_uuid": task_uuid, "error": err_msg}

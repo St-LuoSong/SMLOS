@@ -1,0 +1,62 @@
+/* ============================================================================
+ * SMLOS 公共基础样式模块（深浅色主题变量、通用卡片阴影、胶囊按钮与滚动条规范）
+ * ============================================================================ */
+
+:root {
+  --smlos-shadow-card: 0 8px 28px rgba(15, 23, 42, 0.05);
+  --smlos-shadow-card-dark: 0 12px 32px rgba(2, 6, 23, 0.42);
+  --smlos-shadow-soft: 0 4px 16px rgba(79, 110, 247, 0.14);
+  --smlos-brand-gradient: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
+  --smlos-collapse-ease: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 通用圆角卡片基底 */
+.smlos-surface-card {
+  border-radius: 16px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, rgba(148, 163, 184, 0.2));
+  box-shadow: var(--smlos-shadow-card);
+}
+
+html.dark .smlos-surface-card {
+  box-shadow: var(--smlos-shadow-card-dark);
+}
+
+/* 通用防换行胶囊按钮工具类 */
+.smlos-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.smlos-pill-btn.is-gradient {
+  background: var(--smlos-brand-gradient);
+  border: none;
+  color: #ffffff;
+  box-shadow: var(--smlos-shadow-soft);
+}
+
+/* 统一轻量自定义滚动条 */
+.smlos-thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.smlos-thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.smlos-thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.34);
+  border-radius: 999px;
+}
+
+.smlos-thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.54);
+}

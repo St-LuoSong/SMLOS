@@ -116,41 +116,53 @@ function isActive(path: string): boolean {
         <span class="brand-icon">
           <Sparkles :size="18" />
         </span>
-        <span v-if="!collapsed" class="brand-name">{{ appStore.brandName }}</span>
+        <span class="brand-name">{{ appStore.brandName }}</span>
       </div>
-      <button
-        class="collapse-btn"
-        type="button"
-        :title="collapsed ? '展开侧边栏' : '折叠侧边栏'"
-        @click="appStore.toggleSidebar"
+      <el-tooltip
+        :content="collapsed ? '展开导航栏' : '折叠导航栏'"
+        placement="right"
+        :show-after="200"
       >
-        <PanelLeftOpen v-if="collapsed" :size="16" />
-        <PanelLeftClose v-else :size="16" />
-      </button>
+        <button
+          class="collapse-btn"
+          type="button"
+          :aria-label="collapsed ? '展开侧边栏' : '折叠侧边栏'"
+          @click="appStore.toggleSidebar"
+        >
+          <PanelLeftOpen v-if="collapsed" :size="16" />
+          <PanelLeftClose v-else :size="16" />
+        </button>
+      </el-tooltip>
     </div>
 
-    <nav class="nav-scroll">
+    <nav class="nav-scroll smlos-thin-scroll">
       <div v-for="group in navGroups" :key="group.title" class="nav-group">
-        <div v-if="!collapsed" class="nav-group-title">{{ group.title }}</div>
-        <button
+        <div class="nav-group-title">{{ group.title }}</div>
+        <el-tooltip
           v-for="item in group.items"
           :key="item.to"
-          type="button"
-          class="nav-item"
-          :class="{ 'is-active': isActive(item.to) }"
-          :title="collapsed ? item.label : undefined"
-          @click="router.push(item.to)"
+          :content="item.badge ? `${item.label} (${item.badge})` : item.label"
+          placement="right"
+          :disabled="!collapsed"
+          :show-after="120"
         >
-          <component :is="item.icon" :size="18" class="nav-icon" />
-          <span v-if="!collapsed" class="nav-label">{{ item.label }}</span>
-          <span
-            v-if="!collapsed && item.badge"
-            class="nav-badge"
-            :class="item.badgeType ? `is-${item.badgeType}` : ''"
+          <button
+            type="button"
+            class="nav-item"
+            :class="{ 'is-active': isActive(item.to) }"
+            @click="router.push(item.to)"
           >
-            {{ item.badge }}
-          </span>
-        </button>
+            <component :is="item.icon" :size="18" class="nav-icon" />
+            <span class="nav-label">{{ item.label }}</span>
+            <span
+              v-if="item.badge"
+              class="nav-badge"
+              :class="item.badgeType ? `is-${item.badgeType}` : ''"
+            >
+              {{ item.badge }}
+            </span>
+          </button>
+        </el-tooltip>
       </div>
     </nav>
   </aside>
@@ -165,7 +177,8 @@ function isActive(path: string): boolean {
   border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
-  transition: width var(--transition-base);
+  overflow: hidden;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .sidebar.is-collapsed {
@@ -174,11 +187,19 @@ function isActive(path: string): boolean {
 
 .brand-bar {
   height: var(--topbar-height);
-  padding: 0 14px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   border-bottom: 1px solid var(--color-border);
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.is-collapsed .brand-bar {
+  padding: 0 8px;
+  justify-content: center;
+  gap: 2px;
 }
 
 .brand-identity {
@@ -186,7 +207,13 @@ function isActive(path: string): boolean {
   align-items: center;
   gap: 10px;
   cursor: pointer;
+  min-width: 0;
   overflow: hidden;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.is-collapsed .brand-identity {
+  gap: 0;
 }
 
 .brand-icon {
@@ -209,11 +236,21 @@ function isActive(path: string): boolean {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 150px;
+  opacity: 1;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.is-collapsed .brand-name {
+  max-width: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .collapse-btn {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -222,7 +259,7 @@ function isActive(path: string): boolean {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color var(--transition-fast), color var(--transition-fast);
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .collapse-btn:hover {
@@ -233,11 +270,22 @@ function isActive(path: string): boolean {
 .nav-scroll {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 14px 10px;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.is-collapsed .nav-scroll {
+  padding: 12px 8px;
 }
 
 .nav-group {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.is-collapsed .nav-group {
+  margin-bottom: 8px;
 }
 
 .nav-group-title {
@@ -246,6 +294,19 @@ function isActive(path: string): boolean {
   letter-spacing: 0.04em;
   color: var(--color-text-muted);
   padding: 0 10px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  max-height: 24px;
+  opacity: 1;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.is-collapsed .nav-group-title {
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .nav-item {
@@ -262,7 +323,14 @@ function isActive(path: string): boolean {
   align-items: center;
   gap: 10px;
   cursor: pointer;
-  transition: background-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
+  overflow: hidden;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.is-collapsed .nav-item {
+  padding: 0;
+  justify-content: center;
+  gap: 0;
 }
 
 .nav-item:hover {
@@ -297,6 +365,16 @@ function isActive(path: string): boolean {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 150px;
+  opacity: 1;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.is-collapsed .nav-label {
+  flex: 0;
+  max-width: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .nav-badge {
@@ -307,6 +385,20 @@ function isActive(path: string): boolean {
   background-color: var(--color-surface-soft);
   border: 1px solid var(--color-border);
   color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 60px;
+  opacity: 1;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar.is-collapsed .nav-badge {
+  max-width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-width: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .nav-badge.is-count {

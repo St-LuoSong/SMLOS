@@ -37,12 +37,26 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-014` | 阶段 2 知识深化管道与多级知识目录拖拽整理 | `REQ-003` | `ai-python` / `core-java` / `frontend` | `DONE` | 阶段 2 深化管道、智能分层自动/手动触发、多级目录拖拽/合并/拆分/AI 重整及双视图零冲突工作台（实测 10/10 通过） |
 | `TASK-015` | Tiptap + MathLive 在线知识文档编辑、版本管理与增量索引 | `REQ-003` | `frontend` / `core-java` / `ai-python` | `DONE` | 已落地 Flyway V6 版本快照、Tiptap+MathLive 编辑、乐观锁冲突快照、MinIO 授权图片与 Qdrant 增量同步（实测 9/9 通过） |
-| `TASK-016` | 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD） | `REQ-003` | `ai-python` / `frontend` | `TODO` | 含公式兼容转换方案 |
+| `TASK-016` | 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD） | `REQ-003` | `ai-python` / `core-java` / `frontend` | `DONE` | 4 套模板、Word 原生 OMML、Typst PDF、PPTX 双模式大纲与 MinIO 授权下载（实测 7/7 通过），并完成 4 项前端增强与样式模块化重构 |
 | `TASK-017` | 工作组 RBAC 协作授权、学习诊断看板与全链路集成测试 | `REQ-002`~`006` | `all` | `TODO` | M3 最终交付验收 |
 
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **`TASK-016` 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD，`REQ-003` 2.6 / `ADR-009`）+ 4 项前端体验增强、UI 修复与样式模块化重构**
+  - **`backend/ai-python/`**：
+    - 新增 `typst==0.15.2`（Apache-2.0 原生 Rust PDF 编译引擎）与 `latex2mathml==3.81.1` 依赖，在 `storage.py` 补充 MinIO `upload_object_bytes`。
+    - 新增 `app/services/doc_export.py` 多格式导出引擎：内置 4 套精选模板（`学术讲义` / `考前复习提纲` / `极简笔记` / `现代汇报演示`），支持纸张/方向/页边距/字体字号/目录/页眉页脚/页码/原文溯源配置及 MinIO 站内图片自动拉取内嵌；实现 **DOCX 原生 Word OMML 公式转换**（`latex2mathml` → `lxml` `m:oMathPara`/`m:oMath`，复杂宏降级保留 LaTeX 源码）、**Typst PDF 高速编译**（定向加载中文字体避免全盘扫描卡顿，含公式异常自动降级保护）、**PPTX 双模式**（`DIRECT_MAP` 零 Token 直接映射 vs `AI_OUTLINE` LiteLLM 提炼可编辑大纲 + 演讲备注保留 LaTeX）与 **Markdown** 整合输出。
+    - 在 `worker/tasks.py` 接入 `process_doc_export` Taskiq 异步任务并上传至 `smlos-exports`，在 `main.py` 暴露 `/internal/v1/export/pptx-outline` 与 `/internal/v1/tasks/export`；新增 `tests/test_doc_export.py`，`pytest -v` 全部 **29/29** 通过。
+  - **`backend/core-java/`**：
+    - 新增 `KnowledgeExportDtos`、`KnowledgeExportService` 并在 `KnowledgeBaseController` / `AsyncTaskController` 暴露 `POST /api/v1/knowledge-bases/{kbId}/export/pptx-outline`、`POST /api/v1/knowledge-bases/{kbId}/export` 与 `GET /api/v1/tasks/{taskUuid}/export-download`（严格校验归属权，跨用户返回 `403`）；在 `MinioStorageService` 与 `AiPythonClient` 补齐 `smlos-exports` 与导出调度接口；新增 `KnowledgeExportServiceTest`，`mvn test -DskipITs` 全部 **53/53** 通过。
+  - **`frontend/`（`TASK-016` 导出向导 + 4 项增强、修复与重构）**：
+    - 新增多节点样式化导出向导 `KnowledgeExportDialog.vue`（多级节点勾选树、4 格式卡片、4 模板预览、高频排版参数、PPTX 双模式与可编辑幻灯片大纲、导出进度轮询与授权下载），并接入知识库详情页、结构化知识树及任务中心 `DOC_EXPORT` 下载按钮。
+    - **文档编辑器轻量级撤销/重做**：在 `KnowledgeDocEditor.vue` 落地定长 20 条历史记录栈、输入 450ms 防抖合并、离散格式/表格/图片/AI 操作立即入栈、工具栏撤销/重做禁用态按钮、`Ctrl+Z` / `Ctrl+Y` / `Cmd+Shift+Z` 快捷键及保存/退出清空释放内存。
+    - **双侧边栏丝滑折叠态**：为全局导航栏（`AppSidebar.vue` + `stores/app.ts`：`232px ↔ 68px` 图标模式、悬停右侧 Tooltip、`opacity/max-width` 同步缓动）与知识库详情页左侧目录栏（`KnowledgeDetailView.vue`：`296px ↔ 0px` 隐藏、右侧撑满全宽、左上角「展开目录」按钮）统一应用 `0.25s cubic-bezier(0.4, 0, 0.2, 1)` 缓动与 `localStorage` 持久化。
+    - **任务表操作列防换行修复**：为 `TaskCenterView.vue` 操作列固定 `width="278" / min-width="268"`、`flex-wrap: nowrap; gap: 8px`、按钮强制 `white-space: nowrap; flex-shrink: 0` 并为长文本列启用单行省略号，根治按钮文字折行撑高问题。
+    - **重型页面样式模块化抽离**：新增公共基础样式 `src/styles/common.css`，并将 `TaskCenterView.vue`（694 行）、`AssistantView.vue`（1093 行）、`KnowledgeDetailView.vue`（2293 行）三大重型页面共 4080 行样式安全外置至 `src/styles/pages/{task-queue,ai-assistant,knowledge-detail}.css`，通过 `<style scoped src="@/styles/pages/xxx.css"></style>` 保持严格作用域隔离。`npm --prefix frontend run build` 零错误通过（`19.36s`）。
+  - **端到端实机验收（7/7 断言通过）**：联调 `core-java`（`:18086`）、`ai-python`（`:18006`）、`Taskiq Worker` 与 MySQL 8.4 / Valkey 8 / MinIO，实测通过 MinIO 图片内嵌 + 多级节点创建 → PPTX 大纲预览与自定义修改 → DOCX 异步导出（含原生 `oMath` 与 `word/media/` 图片）→ Typst PDF 异步导出（`%PDF-` 合法二进制）→ PPTX 自定义大纲导出（含演讲备注 LaTeX）→ Markdown 导出 → 跨用户全量导出/下载接口 `403` 隔离。
 - **`TASK-015` Tiptap + MathLive 在线知识文档编辑、版本管理、乐观锁冲突保护与增量 RAG 索引（`REQ-003` 2.6 / `ADR-007`）**
   - **数据库迁移（Flyway `V6`）**：新增 `V6__kb_node_versions_schema.sql`，落地 `kb_node_version` 不可变历史版本快照表（留存 `version_no`、`title`、`summary`、`content_markdown`、`content_json` ProseMirror 快照、`change_summary` 与 `editor_user_id`）。
   - **`backend/ai-python/`**：

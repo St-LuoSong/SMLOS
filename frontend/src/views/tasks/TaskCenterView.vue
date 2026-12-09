@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   AlertCircle,
   Clock,
+  Download,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
@@ -20,6 +21,7 @@ import {
   TrendingUp,
 } from 'lucide-vue-next'
 import { extractApiError } from '@/services/http'
+import { downloadExportedTaskFile } from '@/services/knowledge'
 import {
   cancelAsyncTask,
   deleteAsyncTask,
@@ -322,6 +324,18 @@ function jumpToAssistant(item: AsyncTaskItem) {
   }
 }
 
+async function handleDownloadExport(row: AsyncTaskItem) {
+  busyTaskUuid.value = row.taskUuid
+  try {
+    const outName = String(row.result?.outputFilename || row.filename || 'smlos-export')
+    await downloadExportedTaskFile(row.taskUuid, outName)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '下载导出文件失败'))
+  } finally {
+    busyTaskUuid.value = null
+  }
+}
+
 function syncAutoRefreshTimer() {
   if (autoRefreshTimer !== null) {
     window.clearInterval(autoRefreshTimer)
@@ -538,7 +552,7 @@ onBeforeUnmount(() => {
         class="modern-task-table"
         empty-text="暂无匹配的异步解析任务，前往知识库上传课程资料后将自动进入解析队列"
       >
-        <el-table-column label="文档与所属知识库" min-width="255">
+        <el-table-column label="文档与所属知识库" min-width="235">
           <template #default="{ row }">
             <div class="doc-row-cell">
               <span class="doc-type-badge" :class="`is-${getFileVisual(row.filename).tone}`">
@@ -561,7 +575,7 @@ onBeforeUnmount(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="解析进度 / 阶段" min-width="265">
+        <el-table-column label="解析进度 / 阶段" min-width="235">
           <template #default="{ row }">
             <div class="progress-stage-cell">
               <div class="progress-col">
@@ -586,7 +600,7 @@ onBeforeUnmount(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="索引产出 / 详情" min-width="215" show-overflow-tooltip>
+        <el-table-column label="索引产出 / 详情" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">
             <span v-if="row.errorMessage" class="err-summary">{{ row.errorMessage }}</span>
             <span v-else class="ok-summary">{{ formatResultSummary(row) }}</span>
@@ -599,12 +613,12 @@ onBeforeUnmount(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="248" align="right">
+        <el-table-column label="操作" width="278" min-width="268" align="right" fixed="right">
           <template #default="{ row }">
             <div class="row-action-btns">
               <template v-if="row.status === 'QUEUED' || row.status === 'RUNNING'">
                 <button type="button" class="outline-mini-btn" @click="openTaskInspect(row)">
-                  查看日志
+                  <span>查看日志</span>
                 </button>
                 <button
                   type="button"
@@ -612,17 +626,32 @@ onBeforeUnmount(() => {
                   :disabled="busyTaskUuid === row.taskUuid"
                   @click="handleCancel(row)"
                 >
-                  取消
+                  <span>取消</span>
+                </button>
+              </template>
+
+              <template v-else-if="row.status === 'COMPLETED' && row.taskType === 'DOC_EXPORT'">
+                <button
+                  type="button"
+                  class="outline-mini-btn is-export-dl"
+                  :disabled="busyTaskUuid === row.taskUuid"
+                  @click="handleDownloadExport(row)"
+                >
+                  <Download :size="12" />
+                  <span>下载文件</span>
+                </button>
+                <button type="button" class="outline-mini-btn" @click="jumpToKb(row)">
+                  <span>所属知识库</span>
                 </button>
               </template>
 
               <template v-else-if="row.status === 'COMPLETED'">
                 <button type="button" class="outline-mini-btn" @click="jumpToKb(row)">
-                  查看详情
+                  <span>查看详情</span>
                 </button>
                 <button type="button" class="outline-mini-btn is-primary" @click="jumpToAssistant(row)">
                   <MessageSquareText :size="12" />
-                  智能问答
+                  <span>智能问答</span>
                 </button>
               </template>
 
@@ -634,10 +663,10 @@ onBeforeUnmount(() => {
                   :disabled="busyTaskUuid === row.taskUuid"
                   @click="handleRetry(row)"
                 >
-                  立即重试
+                  <span>立即重试</span>
                 </button>
                 <button type="button" class="outline-mini-btn is-danger" @click="openTaskInspect(row)">
-                  错误日志
+                  <span>错误日志</span>
                 </button>
               </template>
 
@@ -649,10 +678,10 @@ onBeforeUnmount(() => {
                   :disabled="busyTaskUuid === row.taskUuid"
                   @click="handleRetry(row)"
                 >
-                  重新解析
+                  <span>重新解析</span>
                 </button>
                 <button type="button" class="outline-mini-btn" @click="openTaskInspect(row)">
-                  详情
+                  <span>详情</span>
                 </button>
               </template>
 
@@ -664,7 +693,7 @@ onBeforeUnmount(() => {
                 @click="handleDeleteTask(row)"
               >
                 <Trash2 :size="12" />
-                删除
+                <span>删除</span>
               </button>
             </div>
           </template>
@@ -744,699 +773,4 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
-<style scoped>
-.tasks-page {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-/* 顶部 4 张微光渐变统计卡片 */
-.metrics-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.metric-card {
-  padding: 18px 20px;
-  border-radius: 16px;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  cursor: pointer;
-  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-.metric-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.07);
-}
-
-.metric-card.tone-amber {
-  background: linear-gradient(125deg, var(--color-surface) 45%, rgba(245, 158, 11, 0.12) 100%);
-}
-
-.metric-card.tone-green {
-  background: linear-gradient(125deg, var(--color-surface) 45%, rgba(34, 197, 94, 0.12) 100%);
-}
-
-.metric-card.tone-red {
-  background: linear-gradient(125deg, var(--color-surface) 45%, rgba(239, 68, 68, 0.11) 100%);
-}
-
-.metric-card.tone-teal {
-  background: linear-gradient(125deg, var(--color-surface) 45%, rgba(16, 185, 129, 0.12) 100%);
-  cursor: default;
-}
-
-.metric-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.metric-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-
-.metric-corner-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.metric-corner-icon.is-amber {
-  color: #d97706;
-  background-color: rgba(245, 158, 11, 0.14);
-}
-
-.metric-corner-icon.is-green {
-  color: #16a34a;
-  background-color: rgba(34, 197, 94, 0.14);
-}
-
-.metric-corner-icon.is-red {
-  color: #dc2626;
-  background-color: rgba(239, 68, 68, 0.14);
-}
-
-.metric-corner-icon.is-teal {
-  color: #059669;
-  background-color: rgba(16, 185, 129, 0.14);
-}
-
-.metric-value {
-  font-size: 30px;
-  line-height: 1.1;
-  font-weight: 800;
-  font-family: var(--font-mono);
-  color: var(--color-text);
-}
-
-.metric-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 20px;
-}
-
-.metric-sub {
-  font-size: 12px;
-  color: var(--color-text-muted);
-}
-
-.metric-sub.is-green-text {
-  color: #16a34a;
-  font-weight: 600;
-}
-
-.tasks-page.is-dark .metric-sub.is-green-text {
-  color: #4ade80;
-}
-
-.ic-amber {
-  color: #d97706;
-}
-
-.ic-green {
-  color: #16a34a;
-}
-
-.ic-red {
-  color: #dc2626;
-}
-
-.ic-muted {
-  color: var(--color-text-muted);
-}
-
-.mini-spinner {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  border: 2px solid rgba(245, 158, 11, 0.24);
-  border-top-color: #f59e0b;
-  animation: spin 0.9s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.retry-link-btn {
-  border: none;
-  background: transparent;
-  color: #dc2626;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 0;
-}
-
-.retry-link-btn:hover {
-  text-decoration: underline;
-}
-
-.sse-live-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--color-text-secondary);
-  margin: 6px 0;
-}
-
-.sse-live-row.is-live {
-  color: #059669;
-}
-
-.tasks-page.is-dark .sse-live-row.is-live {
-  color: #34d399;
-}
-
-.pulse-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background-color: var(--color-text-muted);
-}
-
-.sse-live-row.is-live .pulse-dot {
-  background-color: #10b981;
-  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.22);
-  animation: livePulse 2s ease-in-out infinite;
-}
-
-@keyframes livePulse {
-  0%, 100% {
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
-  }
-  50% {
-    box-shadow: 0 0 0 7px rgba(16, 185, 129, 0.08);
-  }
-}
-
-/* 主任务表格卡片 */
-.tasks-panel {
-  border-radius: 16px;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
-  overflow: hidden;
-}
-
-.panel-toolbar {
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--color-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.filter-pills {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px;
-  border-radius: 999px;
-  background-color: var(--color-surface-soft);
-  border: 1px solid var(--color-border);
-  gap: 2px;
-  flex-wrap: wrap;
-}
-
-.filter-pill {
-  border: none;
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
-  padding: 5px 12px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.filter-pill.tone-amber-pill {
-  color: #d97706;
-}
-
-.filter-pill.tone-green-pill {
-  color: #16a34a;
-}
-
-.filter-pill.tone-red-pill {
-  color: #dc2626;
-}
-
-.filter-pill.is-active {
-  background-color: var(--color-surface);
-  color: var(--color-primary);
-  font-weight: 700;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
-}
-
-.toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.task-search-input {
-  width: 210px;
-}
-
-.auto-refresh-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  padding-left: 4px;
-}
-
-/* 表格内部精致样式 */
-.doc-row-cell {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-}
-
-.doc-type-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.doc-type-badge.is-pdf {
-  background-color: rgba(239, 68, 68, 0.12);
-  color: #ef4444;
-}
-
-.doc-type-badge.is-word {
-  background-color: rgba(37, 99, 235, 0.12);
-  color: #2563eb;
-}
-
-.doc-type-badge.is-ppt {
-  background-color: rgba(234, 88, 12, 0.12);
-  color: #ea580c;
-}
-
-.doc-type-badge.is-excel {
-  background-color: rgba(22, 163, 74, 0.12);
-  color: #16a34a;
-}
-
-.doc-type-badge.is-img {
-  background-color: rgba(124, 58, 237, 0.12);
-  color: #7c3aed;
-}
-
-.doc-type-badge.is-doc {
-  background-color: rgba(79, 110, 247, 0.12);
-  color: var(--color-primary);
-}
-
-.doc-text-col {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.doc-filename {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.doc-kb-link {
-  border: none;
-  background: transparent;
-  padding: 0;
-  text-align: left;
-  font-size: 12px;
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-
-.doc-kb-link:hover {
-  color: var(--color-primary);
-  text-decoration: underline;
-}
-
-.progress-stage-cell {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.progress-col {
-  flex: 1;
-  min-width: 135px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.progress-caption {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.pct-strong {
-  font-family: var(--font-mono);
-  font-weight: 700;
-  color: var(--color-text);
-}
-
-.stage-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.custom-progress-track {
-  width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  background-color: var(--color-surface-soft);
-  overflow: hidden;
-}
-
-.custom-progress-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 320ms ease;
-}
-
-.custom-progress-fill.fill-amber {
-  background: linear-gradient(90deg, #4f6ef7 0%, #60a5fa 100%);
-}
-
-.custom-progress-fill.fill-green {
-  background: linear-gradient(90deg, #10b981 0%, #34d399 100%);
-}
-
-.custom-progress-fill.fill-red {
-  background: linear-gradient(90deg, #ef4444 0%, #f87171 100%);
-}
-
-.custom-progress-fill.fill-slate {
-  background-color: var(--color-text-muted);
-}
-
-.status-capsule {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.cap-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background-color: currentColor;
-}
-
-.status-capsule.cap-amber {
-  background-color: rgba(245, 158, 11, 0.14);
-  color: #d97706;
-}
-
-.status-capsule.cap-green {
-  background-color: rgba(16, 185, 129, 0.14);
-  color: #059669;
-}
-
-.status-capsule.cap-red {
-  background-color: rgba(239, 68, 68, 0.14);
-  color: #dc2626;
-}
-
-.status-capsule.cap-slate {
-  background-color: var(--color-surface-soft);
-  color: var(--color-text-muted);
-}
-
-.tasks-page.is-dark .status-capsule.cap-amber {
-  color: #fbbf24;
-}
-
-.tasks-page.is-dark .status-capsule.cap-green {
-  color: #34d399;
-}
-
-.tasks-page.is-dark .status-capsule.cap-red {
-  color: #f87171;
-}
-
-.ok-summary {
-  font-size: 12.5px;
-  color: var(--color-text-secondary);
-}
-
-.err-summary {
-  font-size: 12.5px;
-  color: #dc2626;
-}
-
-.time-mono {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--color-text-muted);
-}
-
-.row-action-btns {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.outline-mini-btn {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface);
-  color: var(--color-text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.outline-mini-btn:hover:not(:disabled) {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-  background-color: var(--color-primary-soft);
-}
-
-.outline-mini-btn.is-primary {
-  border-color: rgba(79, 110, 247, 0.35);
-  color: var(--color-primary);
-  background-color: rgba(79, 110, 247, 0.06);
-}
-
-.outline-mini-btn.is-danger:hover:not(:disabled) {
-  border-color: #ef4444;
-  color: #ef4444;
-  background-color: rgba(239, 68, 68, 0.08);
-}
-
-.outline-mini-btn.is-delete-hover {
-  color: var(--color-text-secondary);
-}
-
-.outline-mini-btn.is-delete-hover:hover:not(:disabled) {
-  border-color: #ef4444;
-  color: #ef4444;
-  background-color: rgba(239, 68, 68, 0.1);
-}
-
-.outline-mini-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-/* 底部分页与提示条 */
-.panel-footer {
-  padding: 12px 18px;
-  border-top: 1px solid var(--color-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.footer-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-  color: var(--color-text-secondary);
-}
-
-.page-chip {
-  padding: 3px 10px;
-  border-radius: 7px;
-  background-color: var(--color-surface-soft);
-  border: 1px solid var(--color-border);
-  font-size: 12px;
-}
-
-.pager-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.pager-btn {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid var(--color-border);
-  background-color: var(--color-surface);
-  color: var(--color-text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.pager-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.pager-current {
-  min-width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, #4f6ef7 0%, #6d5dfc 100%);
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.footer-tip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background-color: var(--color-surface-soft);
-  border: 1px solid var(--color-border);
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.tip-bulb {
-  color: #f59e0b;
-}
-
-/* 详情弹窗 */
-.inspect-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  font-size: 13px;
-}
-
-.inspect-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.inspect-label {
-  width: 76px;
-  flex-shrink: 0;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-
-.inspect-code {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background-color: var(--color-surface-soft);
-}
-
-.inspect-err-box {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background-color: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.25);
-  color: #dc2626;
-}
-
-.inspect-err-box p {
-  margin: 4px 0 0;
-  word-break: break-all;
-}
-
-.inspect-json-box pre {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background-color: var(--color-surface-soft);
-  border: 1px solid var(--color-border);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  max-height: 220px;
-  overflow: auto;
-}
-
-@media (max-width: 1100px) {
-  .metrics-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 640px) {
-  .metrics-grid {
-    grid-template-columns: 1fr;
-  }
-}
-</style>
+<style scoped src="@/styles/pages/task-queue.css"></style>

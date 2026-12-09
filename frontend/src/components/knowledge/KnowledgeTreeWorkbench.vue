@@ -6,6 +6,7 @@ import type { NodeDropType } from 'element-plus/es/components/tree/src/tree.type
 import {
   BookOpen,
   Combine,
+  Download,
   FilePenLine,
   FileText,
   FolderKanban,
@@ -53,6 +54,7 @@ const emit = defineEmits<{
   (e: 'ask-ai-node', nodeId: string): void
   (e: 'download-file', fileId: string, filename: string): void
   (e: 'switch-to-reader'): void
+  (e: 'open-export'): void
 }>()
 
 const treeRef = ref<any>(null)
@@ -559,6 +561,15 @@ async function confirmTriggerStage2() {
             >
               <Combine :size="12" />
               <span>{{ mergeMode ? '退出合并' : '合并节点' }}</span>
+            </button>
+            <button
+              type="button"
+              class="tw-mini-btn"
+              title="多节点整合导出 DOCX/PDF/PPTX/MD"
+              @click="emit('open-export')"
+            >
+              <Download :size="12" />
+              <span>整合导出</span>
             </button>
             <button type="button" class="tw-icon-btn" title="刷新目录树" @click="emit('refresh')">
               <RefreshCw :size="13" />

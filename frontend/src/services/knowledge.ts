@@ -629,3 +629,120 @@ export async function hydrateAuthorizedImagesInElement(root: HTMLElement | null)
     }),
   )
 }
+
+/* ============================================================================
+ * TASK-016: 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MARKDOWN）
+ * ============================================================================ */
+
+export type ExportFormat = 'DOCX' | 'PDF' | 'PPTX' | 'MARKDOWN'
+export type ExportTemplateKey =
+  | 'academic_handout'
+  | 'exam_review'
+  | 'minimal_notes'
+  | 'presentation_modern'
+
+export interface ExportOptionsPayload {
+  template: ExportTemplateKey
+  paperSize: 'A4' | 'A5' | 'LETTER'
+  orientation: 'PORTRAIT' | 'LANDSCAPE'
+  marginPreset: 'NORMAL' | 'NARROW' | 'WIDE'
+  fontFamily: string
+  fontSizePt: number
+  includeToc: boolean
+  includeHeaderFooter: boolean
+  includePageNumbers: boolean
+  includeSourceAnchors: boolean
+  headerText?: string
+}
+
+export interface PptxSlideOutlineItem {
+  slideNo?: number
+  title: string
+  subtitle: string
+  bullets: string[]
+  formula: string
+  imageUrl?: string
+  speakerNotes: string
+}
+
+export interface PptxOutlineResponse {
+  mode: string
+  title: string
+  slides: PptxSlideOutlineItem[]
+}
+
+export interface ExportTaskCreatedResult {
+  id: string
+  taskUuid: string
+  kbId: string | null
+  kbName: string | null
+  filename: string | null
+  taskType: string
+  status: string
+  stageLabel: string | null
+  progressPercent: number
+  result: Record<string, unknown>
+  errorMessage: string | null
+}
+
+export async function previewPptxOutline(
+  kbId: string,
+  payload: {
+    title?: string
+    nodeIds?: number[]
+    mode: 'DIRECT_MAP' | 'AI_OUTLINE'
+    customInstruction?: string
+    providerId?: number | null
+  },
+): Promise<PptxOutlineResponse> {
+  const { data } = await http.post<ApiEnvelope<PptxOutlineResponse>>(
+    `/api/v1/knowledge-bases/${kbId}/export/pptx-outline`,
+    payload,
+    { timeout: 100000 },
+  )
+  return data.data
+}
+
+export async function createKbExportTask(
+  kbId: string,
+  payload: {
+    title?: string
+    format: ExportFormat
+    nodeIds?: number[]
+    options: ExportOptionsPayload
+    customSlides?: PptxSlideOutlineItem[]
+  },
+): Promise<ExportTaskCreatedResult> {
+  const { data } = await http.post<ApiEnvelope<ExportTaskCreatedResult>>(
+    `/api/v1/knowledge-bases/${kbId}/export`,
+    payload,
+  )
+  return data.data
+}
+
+export async function downloadExportedTaskFile(
+  taskUuid: string,
+  fallbackFilename = 'smlos-export.bin',
+): Promise<void> {
+  const resp = await http.get<Blob>(`/api/v1/tasks/${taskUuid}/export-download`, {
+    responseType: 'blob',
+    timeout: 60000,
+  })
+  const disposition = resp.headers['content-disposition'] || ''
+  let filename = fallbackFilename
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i)
+  const plainMatch = disposition.match(/filename="?([^";]+)"?/i)
+  if (utf8Match?.[1]) {
+    filename = decodeURIComponent(utf8Match[1])
+  } else if (plainMatch?.[1]) {
+    filename = plainMatch[1]
+  }
+  const blobUrl = URL.createObjectURL(resp.data)
+  const link = document.createElement('a')
+  link.href = blobUrl
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500)
+}

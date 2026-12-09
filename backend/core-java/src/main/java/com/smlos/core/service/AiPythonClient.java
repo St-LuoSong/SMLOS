@@ -76,6 +76,21 @@ public class AiPythonClient {
         return postInternalJson("/internal/v1/knowledge/reorganize-node", payload, Duration.ofSeconds(90));
     }
 
+    public JsonNode generatePptxOutline(Map<String, Object> payload) {
+        return postInternalJson("/internal/v1/export/pptx-outline", payload, Duration.ofSeconds(90));
+    }
+
+    public void dispatchDocExportTask(Map<String, Object> payload) {
+        String url = baseUrl() + "/internal/v1/tasks/export";
+        restClient.post()
+                .uri(url)
+                .header(InternalTokenFilter.HEADER_NAME, internalToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(payload)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
     public void deleteVectorsByFileQuietly(Long kbId, Long fileId) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();

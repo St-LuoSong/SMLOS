@@ -7,6 +7,7 @@ import 'katex/dist/katex.min.css'
 
 import '@/styles/tokens.css'
 import '@/styles/themes.css'
+import '@/styles/common.css'
 import '@/styles/dark-overrides.css'
 import '@/styles/global.css'
 
