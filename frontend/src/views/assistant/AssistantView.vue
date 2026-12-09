@@ -9,8 +9,10 @@ import {
   BookOpen,
   Bot,
   Brain,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   FileText,
   Info,
@@ -18,6 +20,7 @@ import {
   Lock,
   Pencil,
   PenTool,
+  RotateCcw,
   Search,
   Send,
   Settings,
@@ -48,13 +51,29 @@ import {
 import { fetchProviders, type ProviderItem } from '@/services/providers'
 import { consumePendingAutoPrompt } from '@/services/mistakes'
 import { useThemeStore } from '@/stores/theme'
-import { renderSafeMarkdown } from '@/utils/markdown'
+import { extractMarkdownSummary, renderSafeMarkdown } from '@/utils/markdown'
 
 interface ScenarioCard {
   title: string
   prompt: string
   tone: 'blue' | 'purple' | 'indigo' | 'teal'
   icon: unknown
+}
+
+interface ConversationTurnNode {
+  turnIndex: number
+  userMsgId: string
+  assistantMsgId: string | null
+  userPrompt: string
+  assistantPreview: string
+  timeLabel: string
+}
+
+interface CitationHoverPreview {
+  msgId: string
+  cite: ChatCitationItem
+  top: number
+  left: number
 }
 
 const route = useRoute()
@@ -96,6 +115,20 @@ const expandedCitationKeys = ref<Record<string, boolean>>({})
 const highlightedCitationKey = ref<string | null>(null)
 const downloadingFileId = ref<string | null>(null)
 
+// 对话节点圆点导航器（双向滚动联动 + 悬停预览）
+const activeTurnIndex = ref(1)
+const hoveredTurnIndex = ref<number | null>(null)
+let turnObserver: IntersectionObserver | null = null
+let suppressTurnObserverUntil = 0
+
+// 整条 AI 回复一键复制反馈状态（2 秒自动恢复）
+const copiedMessageIds = ref<Record<string, boolean>>({})
+const copyTimers = new Map<string, number>()
+
+// 正文内 [1]/[2] 引用徽章悬停预览气泡
+const citationHoverPreview = ref<CitationHoverPreview | null>(null)
+let citeHoverCloseTimer: number | null = null
+
 let abortController: AbortController | null = null
 
 const activeSession = computed(
@@ -121,6 +154,50 @@ const selectedKbObj = computed<KnowledgeBaseItem | null>(() => {
 const selectedKbName = computed(() => {
   if (!selectedKbId.value) return null
   return selectedKbObj.value?.name || activeSession.value?.kbName || null
+})
+
+/** 将扁平消息流按「用户提问 + AI 回复」配对成轮次节点，供左侧圆点导航器使用 */
+const conversationTurns = computed<ConversationTurnNode[]>(() => {
+  const list = messages.value
+  const turns: ConversationTurnNode[] = []
+  let idx = 0
+  while (idx < list.length) {
+    const cur = list[idx]
+    if (cur.role === 'user') {
+      const next = list[idx + 1]
+      const reply = next && next.role === 'assistant' ? next : null
+      turns.push({
+        turnIndex: turns.length + 1,
+        userMsgId: cur.id,
+        assistantMsgId: reply?.id ?? null,
+        userPrompt: (cur.content || '').replace(/\s+/g, ' ').trim() || '空白提问',
+        assistantPreview: reply
+          ? extractMarkdownSummary(reply.content, 96) || (reply.streaming ? '正在生成回答…' : '暂无回复摘要')
+          : '等待 AI 回复…',
+        timeLabel: formatMessageTime(cur.createdAt),
+      })
+      idx += reply ? 2 : 1
+    } else {
+      turns.push({
+        turnIndex: turns.length + 1,
+        userMsgId: cur.id,
+        assistantMsgId: cur.id,
+        userPrompt: 'AI 主动引导 / 系统回复',
+        assistantPreview: extractMarkdownSummary(cur.content, 96) || '暂无回复摘要',
+        timeLabel: formatMessageTime(cur.createdAt),
+      })
+      idx += 1
+    }
+  }
+  return turns
+})
+
+const turnIndexByMsgId = computed<Record<string, number>>(() => {
+  const map: Record<string, number> = {}
+  for (const t of conversationTurns.value) {
+    map[t.userMsgId] = t.turnIndex
+  }
+  return map
 })
 
 const scenarioCards = computed<ScenarioCard[]>(() => {
@@ -693,8 +770,93 @@ function toggleCitation(msgId: string, index: number) {
   expandedCitationKeys.value[key] = !expandedCitationKeys.value[key]
 }
 
-function handleMessageContentClick(msg: ChatMessageItem, evt: MouseEvent) {
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    ta.style.pointerEvents = 'none'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+const CHECK_ICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
+const COPY_BTN_ICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>'
+
+async function handleCopyFullReply(msg: ChatMessageItem) {
+  const ok = await copyTextToClipboard(msg.content || '')
+  if (!ok) {
+    ElMessage.warning('复制失败，请手动选中复制')
+    return
+  }
+  copiedMessageIds.value = { ...copiedMessageIds.value, [msg.id]: true }
+  const prev = copyTimers.get(msg.id)
+  if (prev) window.clearTimeout(prev)
+  const timer = window.setTimeout(() => {
+    copiedMessageIds.value = { ...copiedMessageIds.value, [msg.id]: false }
+    copyTimers.delete(msg.id)
+  }, 2000)
+  copyTimers.set(msg.id, timer)
+}
+
+function handleRegenerateReply(msgIndex: number) {
+  if (streaming.value) return
+  // 向上查找该条 AI 回复对应的最近一条用户提问
+  for (let i = msgIndex - 1; i >= 0; i--) {
+    const candidate = messages.value[i]
+    if (candidate && candidate.role === 'user' && candidate.content.trim()) {
+      void handleSend(candidate.content.trim())
+      return
+    }
+  }
+  ElMessage.info('未找到对应的用户提问，无法重新生成')
+}
+
+async function handleMessageContentClick(msg: ChatMessageItem, evt: MouseEvent) {
   const target = evt.target as HTMLElement | null
+
+  // 1. 代码块一键复制事件代理
+  const copyBtn = target?.closest<HTMLButtonElement>('[data-copy-code]')
+  if (copyBtn) {
+    const codeEl = copyBtn.closest('.md-code-wrap')?.querySelector('pre code')
+    const rawCode = codeEl?.textContent ?? ''
+    const ok = await copyTextToClipboard(rawCode)
+    if (ok) {
+      copyBtn.classList.add('is-copied')
+      copyBtn.innerHTML = `${CHECK_ICON_SVG}<span>已复制 ✓</span>`
+      const prevTimer = Number(copyBtn.dataset.resetTimer || '0')
+      if (prevTimer) window.clearTimeout(prevTimer)
+      const resetId = window.setTimeout(() => {
+        copyBtn.classList.remove('is-copied')
+        copyBtn.innerHTML = `${COPY_BTN_ICON_SVG}<span>复制代码</span>`
+        delete copyBtn.dataset.resetTimer
+      }, 2000)
+      copyBtn.dataset.resetTimer = String(resetId)
+    } else {
+      ElMessage.warning('复制代码失败，请手动复制')
+    }
+    return
+  }
+
+  // 2. [1]/[2] 引用徽章点击展开并高亮下方对应卡片
   const btn = target?.closest<HTMLElement>('[data-cite-index]')
   if (!btn) return
   const citeIdx = Number(btn.dataset.citeIndex)
@@ -707,6 +869,87 @@ function handleMessageContentClick(msg: ChatMessageItem, evt: MouseEvent) {
       highlightedCitationKey.value = null
     }
   }, 2200)
+}
+
+function cancelCitePreviewClose() {
+  if (citeHoverCloseTimer !== null) {
+    window.clearTimeout(citeHoverCloseTimer)
+    citeHoverCloseTimer = null
+  }
+}
+
+function scheduleCitePreviewClose() {
+  cancelCitePreviewClose()
+  citeHoverCloseTimer = window.setTimeout(() => {
+    citationHoverPreview.value = null
+  }, 160)
+}
+
+function handleMessageContentMouseOver(msg: ChatMessageItem, evt: MouseEvent) {
+  const target = evt.target as HTMLElement | null
+  const badge = target?.closest<HTMLElement>('[data-cite-index]')
+  if (!badge) return
+  const citeIdx = Number(badge.dataset.citeIndex)
+  const cite = msg.citations.find((c) => c.index === citeIdx)
+  if (!cite) return
+  const cardEl = badge.closest<HTMLElement>('.assistant-card')
+  if (!cardEl) return
+
+  cancelCitePreviewClose()
+  const badgeRect = badge.getBoundingClientRect()
+  const cardRect = cardEl.getBoundingClientRect()
+  const left = Math.max(12, Math.min(cardRect.width - 300, badgeRect.left - cardRect.left - 12))
+  const top = Math.max(8, badgeRect.top - cardRect.top - 10)
+  citationHoverPreview.value = {
+    msgId: msg.id,
+    cite,
+    top,
+    left,
+  }
+}
+
+function handleMessageContentMouseOut(evt: MouseEvent) {
+  const target = evt.target as HTMLElement | null
+  if (target?.closest('[data-cite-index]')) {
+    scheduleCitePreviewClose()
+  }
+}
+
+function setupTurnObserver() {
+  turnObserver?.disconnect()
+  const root = messageListRef.value
+  if (!root || conversationTurns.value.length === 0) return
+
+  turnObserver = new IntersectionObserver(
+    (entries) => {
+      if (Date.now() < suppressTurnObserverUntil) return
+      const visible = entries
+        .filter((e) => e.isIntersecting)
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
+      if (visible.length > 0) {
+        const idx = Number((visible[0].target as HTMLElement).dataset.turnIndex || '1')
+        if (idx > 0) activeTurnIndex.value = idx
+      }
+    },
+    {
+      root,
+      rootMargin: '-10% 0px -65% 0px',
+      threshold: [0, 0.25, 0.6],
+    },
+  )
+
+  const anchors = root.querySelectorAll<HTMLElement>('[data-turn-anchor="1"]')
+  anchors.forEach((el) => turnObserver?.observe(el))
+}
+
+function jumpToTurn(turn: ConversationTurnNode) {
+  const root = messageListRef.value
+  if (!root) return
+  const target = root.querySelector<HTMLElement>(`[data-turn-index="${turn.turnIndex}"]`)
+  if (!target) return
+  activeTurnIndex.value = turn.turnIndex
+  suppressTurnObserverUntil = Date.now() + 750
+  target.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 async function handleDownloadCitationFile(cite: ChatCitationItem) {
@@ -736,6 +979,18 @@ watch(sessionArchivedTab, () => {
   void loadSessions(false)
 })
 
+watch(
+  () => conversationTurns.value.length,
+  (len) => {
+    if (len > 0) {
+      activeTurnIndex.value = Math.min(Math.max(1, activeTurnIndex.value), len)
+      void nextTick(() => setupTurnObserver())
+    } else {
+      turnObserver?.disconnect()
+    }
+  },
+)
+
 onMounted(async () => {
   await loadMetaResources()
   await loadSessions(false)
@@ -747,9 +1002,9 @@ onMounted(async () => {
     void router.replace({ name: 'assistant' })
     if (pendingPrompt) {
       if (chatProviders.value.length > 0) {
-        await handleSendMessage(pendingPrompt)
+        await handleSend(pendingPrompt)
       } else {
-        inputContent.value = pendingPrompt
+        inputText.value = pendingPrompt
         ElMessage.info('已为您预填试题诊断上下文，请先在「AI 模型配置」添加模型后发送')
       }
     }
@@ -768,6 +1023,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   abortController?.abort()
+  turnObserver?.disconnect()
+  cancelCitePreviewClose()
+  copyTimers.forEach((t) => window.clearTimeout(t))
+  copyTimers.clear()
 })
 </script>
 
@@ -880,9 +1139,10 @@ onBeforeUnmount(() => {
 
     <!-- 右栏：主问答容器（rounded-2xl） -->
     <main class="chat-stage">
-      <!-- 顶部上下文胶囊工具栏 -->
+      <!-- 顶部上下文胶囊工具栏（与下方对话流、输入框保持视觉宽度对齐） -->
       <header class="chat-toolbar">
-        <div class="toolbar-group">
+        <div class="chat-toolbar-inner">
+          <div class="toolbar-group">
           <div class="pill-control">
             <span class="pill-label">关联知识库</span>
             <el-select
@@ -979,6 +1239,7 @@ onBeforeUnmount(() => {
           <Settings :size="13" />
           <span>配置 AI 模型</span>
         </button>
+        </div>
       </header>
 
       <!-- 配额超限友好引导条 -->
@@ -990,10 +1251,54 @@ onBeforeUnmount(() => {
         </el-button>
       </div>
 
-      <!-- 中央对话内容区 -->
-      <div ref="messageListRef" class="message-viewport" v-loading="loadingMessages">
-        <!-- 欢迎态：发光星芒 + 4 张粉彩渐变推荐学习场景卡片 -->
-        <div v-if="messages.length === 0" class="chat-welcome">
+      <!-- 中央对话内容区（左侧固定对话节点圆点导航器 + 右侧宽幅滚动消息流） -->
+      <div class="message-stage-body">
+        <!-- 左侧对话节点圆点导航器 -->
+        <nav
+          v-if="conversationTurns.length > 0"
+          class="turn-rail"
+          aria-label="对话轮次快速导航"
+        >
+          <div class="turn-rail-track">
+            <div
+              v-for="turn in conversationTurns"
+              :key="turn.userMsgId"
+              class="turn-dot-wrap"
+              @mouseenter="hoveredTurnIndex = turn.turnIndex"
+              @mouseleave="hoveredTurnIndex = null"
+            >
+              <button
+                type="button"
+                class="turn-dot-btn"
+                :class="{ 'is-active': activeTurnIndex === turn.turnIndex }"
+                :aria-label="`跳转到第 ${turn.turnIndex} 轮对话`"
+                @click="jumpToTurn(turn)"
+              >
+                <span class="turn-dot-core" />
+              </button>
+
+              <!-- 悬停毛玻璃预览卡片 -->
+              <transition name="turn-pop">
+                <div
+                  v-if="hoveredTurnIndex === turn.turnIndex"
+                  class="turn-hover-popover"
+                  @click="jumpToTurn(turn)"
+                >
+                  <div class="turn-pop-title">{{ turn.userPrompt }}</div>
+                  <div class="turn-pop-preview">{{ turn.assistantPreview }}</div>
+                  <div class="turn-pop-meta">
+                    <span class="turn-pop-idx">{{ turn.turnIndex }} / {{ conversationTurns.length }}</span>
+                    <span class="turn-pop-time">{{ turn.timeLabel }}</span>
+                  </div>
+                </div>
+              </transition>
+            </div>
+          </div>
+        </nav>
+
+        <div ref="messageListRef" class="message-viewport" v-loading="loadingMessages">
+          <!-- 欢迎态：发光星芒 + 4 张粉彩渐变推荐学习场景卡片 -->
+          <div v-if="messages.length === 0" class="chat-welcome">
           <div class="welcome-orb">
             <Sparkles :size="26" />
           </div>
@@ -1037,10 +1342,12 @@ onBeforeUnmount(() => {
         <!-- 多轮历史与流式消息流 -->
         <div v-else class="messages-stack">
           <article
-            v-for="msg in messages"
+            v-for="(msg, msgIdx) in messages"
             :key="msg.id"
             class="msg-row"
             :class="msg.role === 'user' ? 'is-user' : 'is-assistant'"
+            :data-turn-anchor="turnIndexByMsgId[msg.id] ? '1' : undefined"
+            :data-turn-index="turnIndexByMsgId[msg.id] || undefined"
           >
             <div class="msg-avatar">
               <User v-if="msg.role === 'user'" :size="15" />
@@ -1079,11 +1386,50 @@ onBeforeUnmount(() => {
               <div v-if="msg.role === 'user'" class="user-bubble">
                 {{ msg.content }}
               </div>
-              <div v-else class="assistant-card" @click="handleMessageContentClick(msg, $event)">
+              <div
+                v-else
+                class="assistant-card"
+                @click="handleMessageContentClick(msg, $event)"
+                @mouseover="handleMessageContentMouseOver(msg, $event)"
+                @mouseout="handleMessageContentMouseOut"
+              >
+                <!-- 引用徽章 [1]/[2] 悬停来源预览气泡 -->
+                <div
+                  v-if="citationHoverPreview && citationHoverPreview.msgId === msg.id"
+                  class="cite-hover-popover"
+                  :style="{
+                    top: `${citationHoverPreview.top}px`,
+                    left: `${citationHoverPreview.left}px`,
+                  }"
+                  @mouseenter="cancelCitePreviewClose"
+                  @mouseleave="scheduleCitePreviewClose"
+                  @click.stop="
+                    toggleCitation(msg.id, citationHoverPreview.cite.index);
+                    citationHoverPreview = null
+                  "
+                >
+                  <div class="chp-head">
+                    <span class="chp-badge">[{{ citationHoverPreview.cite.index }}]</span>
+                    <span class="chp-file">{{ citationHoverPreview.cite.filename }}</span>
+                    <span
+                      v-if="citationHoverPreview.cite.locationLabel || citationHoverPreview.cite.pageNo"
+                      class="chp-loc"
+                    >
+                      {{ citationHoverPreview.cite.locationLabel || `第 ${citationHoverPreview.cite.pageNo} 页` }}
+                    </span>
+                  </div>
+                  <p class="chp-snippet">{{ citationHoverPreview.cite.snippet }}</p>
+                  <div class="chp-foot">点击展开完整来源卡片</div>
+                </div>
+
                 <div
                   v-if="msg.content"
                   class="markdown-prose"
-                  v-html="renderSafeMarkdown(msg.content, msg.citations.length > 0)"
+                  v-html="
+                    renderSafeMarkdown(msg.content, msg.citations.length > 0, {
+                      streaming: Boolean(msg.streaming),
+                    })
+                  "
                 />
                 <div v-else-if="msg.streaming" class="typing-indicator">
                   <span class="dot" />
@@ -1143,14 +1489,41 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <div v-if="msg.tokenUsage && msg.tokenUsage.totalTokens > 0" class="token-usage-row">
-                  <span>
+                <!-- AI 回复底部轻量操作栏：复制全文（Markdown）+ 重新生成 + Token 统计 -->
+                <div v-if="!msg.streaming && msg.content" class="assistant-action-bar">
+                  <div class="assistant-act-left">
+                    <button
+                      type="button"
+                      class="reply-act-btn"
+                      :class="{ 'is-copied': copiedMessageIds[msg.id] }"
+                      @click.stop="handleCopyFullReply(msg)"
+                    >
+                      <Check v-if="copiedMessageIds[msg.id]" :size="13" />
+                      <Copy v-else :size="13" />
+                      <span>{{ copiedMessageIds[msg.id] ? '已复制 ✓' : '复制全文' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="reply-act-btn"
+                      :disabled="streaming"
+                      @click.stop="handleRegenerateReply(msgIdx)"
+                    >
+                      <RotateCcw :size="13" />
+                      <span>重新生成</span>
+                    </button>
+                  </div>
+
+                  <span
+                    v-if="msg.tokenUsage && msg.tokenUsage.totalTokens > 0"
+                    class="token-usage-inline"
+                  >
                     Tokens: {{ msg.tokenUsage.totalTokens }}（输入 {{ msg.tokenUsage.promptTokens }} / 输出 {{ msg.tokenUsage.completionTokens }}）
                   </span>
                 </div>
               </div>
             </div>
           </article>
+        </div>
         </div>
       </div>
 

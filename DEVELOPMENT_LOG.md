@@ -43,6 +43,13 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **「AI 学习助手」5 项交互体验与双主题视觉升级（`TASK-017` 前置优化）**
+  - **修复左侧历史会话悬停时间戳换行 Bug（`ai-assistant.css`）**：为 `.session-rel-time` 强制 `white-space: nowrap; flex-shrink: 0;`，并将操作图标组 `.session-actions` 改为绝对定位悬浮于第一行标题右侧（`right: 8px; top: 8px`）配左侧柔和渐变遮罩，悬停不再挤压下方时间戳与知识库标签。
+  - **拓宽中间会话主体容器与三段视觉对齐（`AssistantView.vue`、`ai-assistant.css`）**：将顶部上下文工具栏内层、消息流 `.messages-stack` 与底部悬浮输入框 `.composer-card` 统一放宽对齐至 `width: 92%; max-width: 1140px`，同步拓宽 AI 回复气泡展示宽度。
+  - **新增会话区左侧「对话节点圆点导航器」（`AssistantView.vue`、`ai-assistant.css`）**：按「用户提问 + AI 回复」轮次在视口左侧固定垂直圆点轨道，接入 `IntersectionObserver` 双向滚动联动与平滑点击跳转，悬停圆点右侧弹出毛玻璃预览卡片（单行加粗提问 + 2 行纯文本摘要 + `当前/总数` 序号与发送时间）。
+  - **完善流式富文本（Markdown + KaTeX + `highlight.js` + SSE 容错）与双重一键复制（`markdown.ts`、`AssistantView.vue`、`ai-assistant.css`）**：增强流式未闭合代码块与 `$$` / `\[` 公式自动补全，补全深浅双主题代码块顶栏（语言名 + `复制代码`）、语法高亮配色与表格/公式卡片；AI 回复气泡底部新增 `复制全文`（复制原始 Markdown，2 秒绿色 `已复制 ✓` 反馈）与 `重新生成` 按钮。
+  - **整体双主题圆角精修与 `[1]` 引用徽章悬停预览（`AssistantView.vue`、`ai-assistant.css`）**：统一 `16px`（`rounded-2xl`）柔和圆角与低对比边框，将正文引用标记 `[1]`、`[2]` 升级为可点击/可悬停的紧凑浅蓝/浅紫小徽章，悬停弹出对应知识库切片来源预览气泡。
+  - **构建验证**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）零错误通过（`14.52s`）。
 - **知识库详情页与多节点导出弹窗 3 项关键修复及交互重构（`TASK-017` 前置优化）**
   - **修复正文编辑模式打字光标跳回首行 Bug（`KnowledgeDocEditor.vue`、`KnowledgeDetailView.vue`）**：
     - 彻底切断 `auto-save` 更新 `localDrafts` 反向触发 `props.initialHtml` 监听并重写 `canvasRef.innerHTML` 的回环根因，改为仅在首次挂载、切换不同 `docKey`、点击「还原原始文档」（`restoreSeq`）或执行 `Ctrl+Z` / `Ctrl+Y` 时写入 DOM；父组件绑定稳定 `:key="activeDoc.docKey"` 与独立进入态初始快照 `editInitialHtml`。

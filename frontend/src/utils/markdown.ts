@@ -1,9 +1,62 @@
 import katex from 'katex'
+import hljs from 'highlight.js/lib/core'
+import bash from 'highlight.js/lib/languages/bash'
+import c from 'highlight.js/lib/languages/c'
+import cpp from 'highlight.js/lib/languages/cpp'
+import css from 'highlight.js/lib/languages/css'
+import diff from 'highlight.js/lib/languages/diff'
+import go from 'highlight.js/lib/languages/go'
+import java from 'highlight.js/lib/languages/java'
+import javascript from 'highlight.js/lib/languages/javascript'
+import json from 'highlight.js/lib/languages/json'
+import markdownLang from 'highlight.js/lib/languages/markdown'
+import plaintext from 'highlight.js/lib/languages/plaintext'
+import python from 'highlight.js/lib/languages/python'
+import rust from 'highlight.js/lib/languages/rust'
+import shell from 'highlight.js/lib/languages/shell'
+import sql from 'highlight.js/lib/languages/sql'
+import typescript from 'highlight.js/lib/languages/typescript'
+import xml from 'highlight.js/lib/languages/xml'
+import yaml from 'highlight.js/lib/languages/yaml'
+
+hljs.registerLanguage('python', python)
+hljs.registerLanguage('py', python)
+hljs.registerLanguage('javascript', javascript)
+hljs.registerLanguage('js', javascript)
+hljs.registerLanguage('typescript', typescript)
+hljs.registerLanguage('ts', typescript)
+hljs.registerLanguage('java', java)
+hljs.registerLanguage('cpp', cpp)
+hljs.registerLanguage('c++', cpp)
+hljs.registerLanguage('c', c)
+hljs.registerLanguage('go', go)
+hljs.registerLanguage('rust', rust)
+hljs.registerLanguage('bash', bash)
+hljs.registerLanguage('sh', bash)
+hljs.registerLanguage('zsh', bash)
+hljs.registerLanguage('shell', shell)
+hljs.registerLanguage('sql', sql)
+hljs.registerLanguage('json', json)
+hljs.registerLanguage('yaml', yaml)
+hljs.registerLanguage('yml', yaml)
+hljs.registerLanguage('xml', xml)
+hljs.registerLanguage('html', xml)
+hljs.registerLanguage('vue', xml)
+hljs.registerLanguage('css', css)
+hljs.registerLanguage('markdown', markdownLang)
+hljs.registerLanguage('md', markdownLang)
+hljs.registerLanguage('diff', diff)
+hljs.registerLanguage('plaintext', plaintext)
+hljs.registerLanguage('text', plaintext)
+hljs.registerLanguage('txt', plaintext)
+
+const COPY_ICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>'
 
 /**
  * 轻量、XSS 安全的 Markdown 渲染器（专为流式 RAG 问答、知识文档连贯阅读与预览设计）。
- * 支持标题、段落、粗体/斜体/高亮(==text==)、行内代码、围栏代码块、引用块、列表、表格、
- * 图片、分隔线、KaTeX 行内/多行块级 LaTeX 公式以及可点击 [1] 来源引用角标。
+ * 支持标题、段落、粗体/斜体/删除线/高亮(==text==)、行内代码、围栏代码块（highlight.js 语法高亮 + 顶部语言栏与复制按钮）、
+ * 引用块、列表、表格、图片、分隔线、KaTeX 行内/块级 LaTeX 公式（含 SSE 流式未闭合自动补全）以及可点击/可悬停 [1] 来源引用角标。
  */
 function renderKatexSafe(rawLatex: string, displayMode: boolean): string {
   const trimmed = rawLatex.trim()
@@ -39,7 +92,7 @@ function escapeHtml(raw: string): string {
 }
 
 /**
- * 将常见 LaTeX 符号做轻量排版美化（在未引入外部字体包时仍能提供清晰优雅的公式阅读体验）
+ * 将常见 LaTeX 符号做轻量排版美化（KaTeX 异常兜底）
  */
 function prettifyLatexSymbols(escapedLatex: string): string {
   return escapedLatex
@@ -79,6 +132,82 @@ function prettifyLatexSymbols(escapedLatex: string): string {
     .replace(/\\exists/g, '∃')
 }
 
+/**
+ * SSE 流式输出兼容：在解析前自动检测未闭合的代码围栏（奇数个 ```）和未闭合的块级公式（奇数个 $$），
+ * 在渲染层临时补全闭合标记，防止流式吐字过程中代码块与公式闪烁或破坏气泡布局。
+ */
+export function balanceStreamingMarkdown(source: string): string {
+  if (!source) return ''
+  let text = source.replace(/\r\n/g, '\n')
+
+  // 1. 统计围栏代码块开闭状态（按行扫描）
+  const lines = text.split('\n')
+  let inFence = false
+  let nonFenceBuffer = ''
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence
+    } else if (!inFence) {
+      nonFenceBuffer += `${line}\n`
+    }
+  }
+
+  if (inFence) {
+    text = `${text}\n\`\`\``
+    return text
+  }
+
+  // 2. 在非代码围栏文本中检测未闭合的块级公式 $$ 或 \[（先剥离行内反引号避免误判）
+  const strippedInlineCode = nonFenceBuffer.replace(/`[^`\n]+`/g, '')
+  const dollarBlockMatches = strippedInlineCode.match(/\$\$/g)
+  if (dollarBlockMatches && dollarBlockMatches.length % 2 === 1) {
+    text = text.endsWith('\n') ? `${text}$$` : `${text}\n$$`
+  } else {
+    const openBrackets = (strippedInlineCode.match(/\\\[/g) || []).length
+    const closeBrackets = (strippedInlineCode.match(/\\\]/g) || []).length
+    if (openBrackets > closeBrackets) {
+      text = text.endsWith('\n') ? `${text}\\]` : `${text}\n\\]`
+    }
+  }
+
+  return text
+}
+
+function highlightCodeSafe(rawCode: string, lang: string): { html: string; displayLang: string } {
+  const cleanCode = rawCode.replace(/\n$/, '')
+  const normalizedLang = lang.trim().toLowerCase()
+  if (normalizedLang && hljs.getLanguage(normalizedLang)) {
+    try {
+      const res = hljs.highlight(cleanCode, { language: normalizedLang, ignoreIllegals: true })
+      return { html: res.value, displayLang: normalizedLang }
+    } catch {
+      return { html: escapeHtml(cleanCode), displayLang: normalizedLang }
+    }
+  }
+  if (!normalizedLang && cleanCode.trim().length >= 8) {
+    try {
+      const auto = hljs.highlightAuto(cleanCode, [
+        'python',
+        'javascript',
+        'typescript',
+        'java',
+        'cpp',
+        'bash',
+        'sql',
+        'json',
+        'html',
+        'css',
+      ])
+      if (auto.relevance >= 4) {
+        return { html: auto.value, displayLang: auto.language || 'text' }
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return { html: escapeHtml(cleanCode), displayLang: normalizedLang || 'text' }
+}
+
 function renderInline(escaped: string, enableCitations: boolean): string {
   // 暂存行内代码与 LaTeX 公式片段，避免内部符号被斜体/粗体误替换
   const codeSlots: string[] = []
@@ -87,13 +216,27 @@ function renderInline(escaped: string, enableCitations: boolean): string {
     codeSlots.push(`<code class="md-inline-code">${code}</code>`)
     return `\u0000CODE${idx}\u0000`
   })
+  // 支持行内 $$ ... $$ 与 \[ ... \]
   out = out.replace(/\$\$([^$\n]+)\$\$/g, (_m, expr: string) => {
     const idx = codeSlots.length
     const rendered = renderKatexSafe(unescapeHtmlEntities(expr), true)
     codeSlots.push(`<span class="md-math-block">${rendered}</span>`)
     return `\u0000CODE${idx}\u0000`
   })
+  out = out.replace(/\\\[([^\n]+?)\\\]/g, (_m, expr: string) => {
+    const idx = codeSlots.length
+    const rendered = renderKatexSafe(unescapeHtmlEntities(expr), true)
+    codeSlots.push(`<span class="md-math-block">${rendered}</span>`)
+    return `\u0000CODE${idx}\u0000`
+  })
+  // 支持行内 $ ... $ 与 \( ... \)
   out = out.replace(/(?<!\$)\$([^$\n]+)\$(?!\$)/g, (_m, expr: string) => {
+    const idx = codeSlots.length
+    const rendered = renderKatexSafe(unescapeHtmlEntities(expr), false)
+    codeSlots.push(`<span class="md-math-inline">${rendered}</span>`)
+    return `\u0000CODE${idx}\u0000`
+  })
+  out = out.replace(/\\\(([^\n]+?)\\\)/g, (_m, expr: string) => {
     const idx = codeSlots.length
     const rendered = renderKatexSafe(unescapeHtmlEntities(expr), false)
     codeSlots.push(`<span class="md-math-inline">${rendered}</span>`)
@@ -126,11 +269,13 @@ function renderInline(escaped: string, enableCitations: boolean): string {
   )
   // 高亮 ==text==
   out = out.replace(/==([^=\n]+)==/g, '<mark class="md-highlight">$1</mark>')
+  // 删除线 ~~text~~
+  out = out.replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
   // 粗体与斜体
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
   out = out.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>')
 
-  // 将 [1]、[2] 转为可点击来源引用徽标
+  // 将 [1]、[2] 转为紧凑可点击/悬停来源引用徽标
   if (enableCitations) {
     out = out.replace(
       /\[(\d{1,2})\]/g,
@@ -159,38 +304,53 @@ function splitTableRow(line: string): string[] {
     .map((cell) => cell.trim())
 }
 
-export function renderSafeMarkdown(source: string, enableCitations = true): string {
+export function renderSafeMarkdown(
+  source: string,
+  enableCitations = true,
+  options?: { streaming?: boolean },
+): string {
   if (!source) return ''
-  const normalized = source.replace(/\r\n/g, '\n')
+  // 流式阶段或未闭合文本均自动补全闭合围栏与块级公式，避免闪烁与结构破坏
+  const normalized =
+    options?.streaming === false ? source.replace(/\r\n/g, '\n') : balanceStreamingMarkdown(source)
 
-  // 先提取围栏代码块
+  // 1. 提取围栏代码块（带顶部语言栏 + 复制按钮 + highlight.js 语法高亮）
   const fencedBlocks: string[] = []
   let textWithPlaceholders = normalized.replace(
-    /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g,
+    /```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*?)```/g,
     (_match, lang: string, code: string) => {
       const idx = fencedBlocks.length
-      const safeLang = escapeHtml(lang.trim())
-      const safeCode = escapeHtml(code.replace(/\n$/, ''))
-      const langTag = safeLang ? `<span class="md-code-lang">${safeLang}</span>` : ''
+      const { html: highlighted, displayLang } = highlightCodeSafe(code, lang)
+      const safeLang = escapeHtml(displayLang)
       fencedBlocks.push(
-        `<div class="md-code-wrap">${langTag}<pre class="md-code-block"><code>${safeCode}</code></pre></div>`,
+        `<div class="md-code-wrap"><div class="md-code-header"><span class="md-code-lang">${safeLang}</span><button type="button" class="md-code-copy-btn" data-copy-code="1">${COPY_ICON_SVG}<span>复制代码</span></button></div><pre class="md-code-block"><code class="hljs language-${safeLang}">${highlighted}</code></pre></div>`,
       )
       return `\n\u0000FENCE${idx}\u0000\n`
     },
   )
 
-  // 提取多行块级公式 $$\n...\n$$
+  // 2. 提取多行/独立块级公式（$$...$$ 或 \[...\]）
   const mathBlocks: string[] = []
+  const pushMathBlock = (expr: string) => {
+    const idx = mathBlocks.length
+    const rendered = renderKatexSafe(expr, true)
+    mathBlocks.push(
+      `<div class="md-math-card"><div class="md-math-formula">${rendered}</div></div>`,
+    )
+    return `\n\u0000MATH${idx}\u0000\n`
+  }
+
   textWithPlaceholders = textWithPlaceholders.replace(
     /\$\$\s*\n([\s\S]*?)\n\s*\$\$/g,
-    (_match, expr: string) => {
-      const idx = mathBlocks.length
-      const rendered = renderKatexSafe(expr, true)
-      mathBlocks.push(
-        `<div class="md-math-card"><span class="md-math-badge">Formula</span><div class="md-math-formula">${rendered}</div></div>`,
-      )
-      return `\n\u0000MATH${idx}\u0000\n`
-    },
+    (_match, expr: string) => pushMathBlock(expr),
+  )
+  textWithPlaceholders = textWithPlaceholders.replace(
+    /^\s*\$\$([^\n]+?)\$\$\s*$/gm,
+    (_match, expr: string) => pushMathBlock(expr),
+  )
+  textWithPlaceholders = textWithPlaceholders.replace(
+    /\\\[\s*\n([\s\S]*?)\n\s*\\\]/g,
+    (_match, expr: string) => pushMathBlock(expr),
   )
 
   const lines = textWithPlaceholders.split('\n')
@@ -269,7 +429,7 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
         bodyRows.push(splitTableRow(lines[i]))
         i++
       }
-      i-- // 循环结束后会 i++
+      i--
       const thHtml = headers
         .map((cell) => `<th>${renderInline(escapeHtml(cell), enableCitations)}</th>`)
         .join('')
@@ -287,7 +447,7 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
       continue
     }
 
-    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       flushParagraph()
       closeLists()
       closeQuote()
@@ -295,7 +455,7 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
       continue
     }
 
-    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/)
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
     if (headingMatch) {
       flushParagraph()
       closeLists()
@@ -360,4 +520,23 @@ export function renderSafeMarkdown(source: string, enableCitations = true): stri
   closeQuote()
 
   return html.join('\n')
+}
+
+/**
+ * 提取纯文本摘要（用于对话节点圆点导航器悬停卡片 2 行预览，剔除 Markdown 与代码块语法符号）
+ */
+export function extractMarkdownSummary(source: string, maxLen = 110): string {
+  if (!source) return ''
+  const cleaned = source
+    .replace(/```[\s\S]*?```/g, ' [代码示例] ')
+    .replace(/\$\$[\s\S]*?\$\$/g, ' [数学公式] ')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (cleaned.length <= maxLen) return cleaned
+  return `${cleaned.slice(0, maxLen)}…`
 }
