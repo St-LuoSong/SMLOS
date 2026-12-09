@@ -26,6 +26,7 @@ import {
   Loader2,
   Maximize2,
   MessageSquareText,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -110,6 +111,62 @@ const outlineLoading = ref(false)
 const activeTab = ref<'outline' | 'files'>('outline')
 const outlineViewMode = ref<'reader' | 'tree'>('reader')
 const exportDialogVisible = ref(false)
+const exportPreset = ref<{
+  fileId: string | null
+  rootNodeId: string | null
+  title: string | null
+}>({
+  fileId: null,
+  rootNodeId: null,
+  title: null,
+})
+
+function openKbExportDialog() {
+  exportPreset.value = { fileId: null, rootNodeId: null, title: null }
+  exportDialogVisible.value = true
+}
+
+function openCurrentDocExportDialog() {
+  const doc = activeDoc.value
+  if (!doc) {
+    openKbExportDialog()
+    return
+  }
+  exportPreset.value = {
+    fileId: doc.fileId,
+    rootNodeId: doc.rootNodeId,
+    title: doc.filename.replace(/\.[^.]+$/, ''),
+  }
+  exportDialogVisible.value = true
+}
+
+function handleHeroMoreCommand(cmd: string) {
+  if (cmd === 'export') {
+    openKbExportDialog()
+  } else if (cmd === 'refresh') {
+    void loadData()
+  }
+}
+
+function handleDocMoreCommand(cmd: string) {
+  const doc = activeDoc.value
+  if (!doc) return
+  if (cmd === 'toggle-draft') {
+    if (activeDocDraft.value) {
+      viewingDraftMode.value = !viewingDraftMode.value
+    } else {
+      ElMessage.info('当前文档暂无本地修订，正在展示原解析流')
+    }
+  } else if (cmd === 'view-source') {
+    if (doc.fileId) {
+      void handleDownloadByFileId(doc.fileId, doc.filename)
+    } else {
+      ElMessage.info('当前节点未关联可下载的原始文件')
+    }
+  } else if (cmd === 'export-doc') {
+    openCurrentDocExportDialog()
+  }
+}
 const OUTLINE_COLLAPSE_KEY = 'smlos:ui:kb_outline_collapsed'
 const outlineSidebarCollapsed = ref((() => {
   try {
@@ -181,6 +238,8 @@ const viewingDraftMode = ref(true)
 const isEditing = ref(false)
 const editorCompRef = ref<InstanceType<typeof KnowledgeDocEditor> | null>(null)
 const editInitialMarkdown = ref('')
+const editInitialHtml = ref<string | null>(null)
+const editorRestoreSeq = ref(0)
 const liveEditHeadings = ref<EditableOutlineHeading[]>([])
 const activeEditHeadingId = ref<string | null>(null)
 
@@ -953,10 +1012,13 @@ function enterEditMode(appendNewSection = false) {
     return
   }
   activeTab.value = 'outline'
-  const existingDraft = localDrafts.value[doc.docKey]?.markdown
-  let md = existingDraft ?? serializeDocToMarkdown(doc)
+  const existingDraft = localDrafts.value[doc.docKey]
+  let md = existingDraft?.markdown ?? serializeDocToMarkdown(doc)
   if (appendNewSection) {
     md = `${md.trimEnd()}\n\n## 新建复习章节\n\n在此整理补充笔记，或输入 \`/\` 唤起 AI 对照表与要点提取指令。\n`
+    editInitialHtml.value = null
+  } else {
+    editInitialHtml.value = existingDraft?.html || null
   }
   editInitialMarkdown.value = md
   isEditing.value = true
@@ -996,6 +1058,8 @@ function handleRestoreOriginalDoc() {
   localDrafts.value = copy
   saveLocalDocDrafts(kbId.value, copy)
   editInitialMarkdown.value = serializeDocToMarkdown(doc)
+  editInitialHtml.value = null
+  editorRestoreSeq.value += 1
   viewingDraftMode.value = false
   ElMessage.success('已还原为后端原始解析文档')
 }
@@ -1212,27 +1276,40 @@ onBeforeUnmount(() => {
 
       <div v-if="kb" class="hero-right">
         <div class="hero-actions-row">
-          <button
-            type="button"
-            class="hero-sec-btn"
-            :disabled="!activeDoc"
-            @click="enterEditMode(false)"
-          >
-            <Pencil :size="14" />
-            <span>{{ isEditing ? '正在编辑' : '编辑文档' }}</span>
-          </button>
           <button type="button" class="hero-ai-btn" @click="askAiAboutKb()">
             <Sparkles :size="14" />
-            <span>基于本库向 AI 提问</span>
-          </button>
-          <button type="button" class="hero-sec-btn" @click="exportDialogVisible = true">
-            <Download :size="14" />
-            <span>整合导出</span>
+            <span>基于本库提问</span>
           </button>
           <button type="button" class="hero-sec-btn" @click="openUploadTab">
             <Plus :size="14" />
             <span>上传资料</span>
           </button>
+          <el-dropdown trigger="click" placement="bottom-end" @command="handleHeroMoreCommand">
+            <button
+              type="button"
+              class="hero-more-icon-btn"
+              title="更多知识库全局操作"
+              aria-label="更多知识库全局操作"
+            >
+              <MoreHorizontal :size="16" />
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="export">
+                  <span class="kb-dd-item">
+                    <Download :size="14" />
+                    <span>整合导出（DOCX / PDF / PPTX / MD）</span>
+                  </span>
+                </el-dropdown-item>
+                <el-dropdown-item command="refresh" divided>
+                  <span class="kb-dd-item">
+                    <RefreshCw :size="14" />
+                    <span>刷新知识库状态</span>
+                  </span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
 
         <div class="hero-stats-row">
@@ -1347,7 +1424,7 @@ onBeforeUnmount(() => {
         @ask-ai-node="askAiAboutKb($event)"
         @download-file="(fid, fname) => handleDownloadByFileId(fid, fname)"
         @switch-to-reader="outlineViewMode = 'reader'"
-        @open-export="exportDialogVisible = true"
+        @open-export="openKbExportDialog()"
       />
 
       <!-- TAB 1B: 飞书云文档式「原文连续流」双栏工作台 -->
@@ -1631,13 +1708,15 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <template v-if="activeDoc">
-            <!-- 编辑模式 -->
+            <!-- 编辑模式（绑定稳定 docKey，切断 auto-save 回流覆盖 DOM） -->
             <KnowledgeDocEditor
               v-if="isEditing"
+              :key="activeDoc.docKey"
               ref="editorCompRef"
               :doc="activeDoc"
               :initial-markdown="editInitialMarkdown"
-              :initial-html="activeDocDraft?.html || null"
+              :initial-html="editInitialHtml"
+              :restore-seq="editorRestoreSeq"
               :kb-id="kbId"
               :kb-name="kb?.name || ''"
               :is-dark="isDark"
@@ -1709,14 +1788,9 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="doc-header-actions">
-                  <button
-                    v-if="activeDocDraft"
-                    type="button"
-                    class="doc-act-btn"
-                    @click="viewingDraftMode = !viewingDraftMode"
-                  >
-                    <Layers :size="13" />
-                    <span>{{ viewingDraftMode ? '查看原解析流' : '查看修订版' }}</span>
+                  <button type="button" class="doc-act-btn" @click="enterEditMode(false)">
+                    <Pencil :size="13" />
+                    <span>编辑文档</span>
                   </button>
                   <button
                     type="button"
@@ -1725,26 +1799,54 @@ onBeforeUnmount(() => {
                     @click="immersiveOpen = true"
                   >
                     <Maximize2 :size="13" />
-                    <span>进入沉浸式阅读</span>
+                    <span>沉浸式阅读</span>
                   </button>
-                  <button type="button" class="doc-act-btn" @click="enterEditMode(false)">
-                    <Pencil :size="13" />
-                    <span>编辑文档</span>
-                  </button>
-                  <button type="button" class="doc-act-btn is-ai" @click="askAiAboutDoc()">
+                  <button type="button" class="doc-act-btn is-ai-soft" @click="askAiAboutDoc()">
                     <MessageSquareText :size="13" />
-                    <span>基于本文问 AI</span>
+                    <span>基于本文提问</span>
                   </button>
-                  <button
-                    v-if="activeDoc.fileId"
-                    type="button"
-                    class="doc-act-btn"
-                    :disabled="downloadingId === activeDoc.fileId"
-                    @click="handleDownloadByFileId(activeDoc.fileId, activeDoc.filename)"
-                  >
-                    <ExternalLink :size="13" />
-                    <span>查看原件</span>
-                  </button>
+                  <el-dropdown trigger="click" placement="bottom-end" @command="handleDocMoreCommand">
+                    <button type="button" class="doc-act-btn is-more-trigger">
+                      <span>更多</span>
+                      <ChevronDown :size="13" />
+                    </button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item
+                          command="toggle-draft"
+                          :disabled="!activeDocDraft"
+                        >
+                          <span class="kb-dd-item">
+                            <Layers :size="14" />
+                            <span>
+                              {{
+                                activeDocDraft
+                                  ? viewingDraftMode
+                                    ? '查看原解析流'
+                                    : '查看本地修订版'
+                                  : '查看原解析流（当前）'
+                              }}
+                            </span>
+                          </span>
+                        </el-dropdown-item>
+                        <el-dropdown-item
+                          command="view-source"
+                          :disabled="!activeDoc.fileId || downloadingId === activeDoc.fileId"
+                        >
+                          <span class="kb-dd-item">
+                            <ExternalLink :size="14" />
+                            <span>查看原件</span>
+                          </span>
+                        </el-dropdown-item>
+                        <el-dropdown-item command="export-doc" divided>
+                          <span class="kb-dd-item">
+                            <Download :size="14" />
+                            <span>导出当前文档</span>
+                          </span>
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </div>
               </div>
 
@@ -1770,35 +1872,53 @@ onBeforeUnmount(() => {
                     </button>
 
                     <div class="digest-actions">
-                      <button
-                        type="button"
-                        class="digest-pill-btn"
-                        :disabled="aiDigestRefreshing || activeDoc.sections.length === 0"
-                        @click.stop="handleAiRefreshDigest"
+                      <el-tooltip
+                        content="调用 AI 重新提炼本篇核心主题与 3 条高频复习要点"
+                        placement="top"
+                        :show-after="220"
                       >
-                        <Loader2 v-if="aiDigestRefreshing" :size="12" class="spin-ic" />
-                        <Wand2 v-else :size="12" />
-                        <span>AI 深度提炼</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="digest-pill-btn"
-                        :disabled="activeDoc.sections.length === 0"
-                        @click.stop="mindmapVisible = true"
+                        <button
+                          type="button"
+                          class="digest-pill-btn"
+                          :disabled="aiDigestRefreshing || activeDoc.sections.length === 0"
+                          @click.stop="handleAiRefreshDigest"
+                        >
+                          <Loader2 v-if="aiDigestRefreshing" :size="12" class="spin-ic" />
+                          <Wand2 v-else :size="12" />
+                          <span>AI 深度提炼</span>
+                        </button>
+                      </el-tooltip>
+                      <el-tooltip
+                        content="将当前文档的去重章节结构转化为可视化复习思维导图"
+                        placement="top"
+                        :show-after="220"
                       >
-                        <GitBranch :size="12" />
-                        <span>生成思维导图</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="digest-pill-btn is-quiz"
-                        :disabled="quickQuizLoading || activeDoc.sections.length === 0"
-                        @click.stop="handleQuickQuiz"
+                        <button
+                          type="button"
+                          class="digest-pill-btn"
+                          :disabled="activeDoc.sections.length === 0"
+                          @click.stop="mindmapVisible = true"
+                        >
+                          <GitBranch :size="12" />
+                          <span>生成思维导图</span>
+                        </button>
+                      </el-tooltip>
+                      <el-tooltip
+                        content="基于本篇内容快速生成 3 道针对性自测题检验掌握度"
+                        placement="top"
+                        :show-after="220"
                       >
-                        <Loader2 v-if="quickQuizLoading" :size="12" class="spin-ic" />
-                        <Sparkles v-else :size="12" />
-                        <span>随堂自测 (3题)</span>
-                      </button>
+                        <button
+                          type="button"
+                          class="digest-pill-btn"
+                          :disabled="quickQuizLoading || activeDoc.sections.length === 0"
+                          @click.stop="handleQuickQuiz"
+                        >
+                          <Loader2 v-if="quickQuizLoading" :size="12" class="spin-ic" />
+                          <Sparkles v-else :size="12" />
+                          <span>随堂自测 (3题)</span>
+                        </button>
+                      </el-tooltip>
                     </div>
                   </div>
 
@@ -2289,6 +2409,11 @@ onBeforeUnmount(() => {
       :kb-name="kb?.name || ''"
       :outline-tree="outlineTree"
       :is-dark="isDark"
+      :active-file-id="activeDoc?.fileId || null"
+      :active-root-node-id="activeDoc?.rootNodeId || null"
+      :preset-file-id="exportPreset.fileId"
+      :preset-root-node-id="exportPreset.rootNodeId"
+      :preset-title="exportPreset.title"
     />
 
     <!-- 删除原文件二次确认弹窗（REQ-003 2.5） -->

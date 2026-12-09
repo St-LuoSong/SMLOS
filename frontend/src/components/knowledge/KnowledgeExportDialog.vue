@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   CheckCircle2,
@@ -26,6 +26,11 @@ import {
   type PptxSlideOutlineItem,
 } from '@/services/knowledge'
 import { fetchAsyncTasks, type AsyncTaskItem } from '@/services/tasks'
+import {
+  cleanDisplayTitle,
+  isTocNoiseChunk,
+  normalizeSectionTitle,
+} from '@/utils/knowledgeDocAggregator'
 
 const FORMAT_CARDS: Array<{
   key: ExportFormat
@@ -51,12 +56,26 @@ const TEMPLATE_CARDS: Array<{
   { key: 'presentation_modern', name: '现代汇报演示', desc: '科技感蓝紫封面，专为演示展示优化', swatch: 'linear-gradient(135deg,#4f46e5,#7c3aed)' },
 ]
 
+interface ExportTreeNode {
+  id: string
+  title: string
+  sourceFileId: string | null
+  rawNodeIds: string[]
+  mergedCount: number
+  children?: ExportTreeNode[]
+}
+
 const props = defineProps<{
   visible: boolean
   kbId: string
   kbName: string
   outlineTree: KbNodeItem[]
   isDark: boolean
+  activeFileId?: string | null
+  activeRootNodeId?: string | null
+  presetFileId?: string | null
+  presetRootNodeId?: string | null
+  presetTitle?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -64,7 +83,9 @@ const emit = defineEmits<{
 }>()
 
 const treeRef = ref<any>(null)
-const checkedNodeIds = ref<string[]>([])
+const treeRenderKey = ref(0)
+const checkedDisplayIds = ref<string[]>([])
+const defaultExpandedKeys = ref<string[]>([])
 const docTitle = ref('')
 const format = ref<ExportFormat>('DOCX')
 const options = ref<ExportOptionsPayload>({
@@ -94,30 +115,152 @@ const activeTask = ref<AsyncTaskItem | null>(null)
 const downloading = ref(false)
 let pollTimer: number | null = null
 
-function flattenIds(nodes: KbNodeItem[]): string[] {
-  const out: string[] = []
-  for (const n of nodes) {
-    out.push(n.id)
-    if (n.children?.length) {
-      out.push(...flattenIds(n.children))
+function buildDedupedTree(
+  nodes: KbNodeItem[],
+  depth = 0,
+  stats = { filteredNoise: 0, mergedDupes: 0 },
+): ExportTreeNode[] {
+  const result: ExportTreeNode[] = []
+  for (const node of nodes) {
+    // 跳过 PDF 原始目录页冗余噪声节点（顶层文件根节点不误伤）
+    if (depth > 0 && isTocNoiseChunk(node.title, node.summary || '')) {
+      stats.filteredNoise += 1
+      continue
+    }
+
+    const displayTitle = cleanDisplayTitle(node.title)
+    const normTitle = normalizeSectionTitle(displayTitle)
+    const dedupedChildren = node.children?.length
+      ? buildDedupedTree(node.children, depth + 1, stats)
+      : undefined
+
+    // 合并相邻同名冗余切片节点（复用前端大纲去重规范，防止上百个重复切片撑爆导出列表）
+    const prev = result[result.length - 1]
+    if (
+      depth > 0 &&
+      prev &&
+      normalizeSectionTitle(prev.title) === normTitle &&
+      (!dedupedChildren || dedupedChildren.length === 0)
+    ) {
+      prev.rawNodeIds.push(node.id)
+      prev.mergedCount += 1
+      stats.mergedDupes += 1
+      continue
+    }
+
+    result.push({
+      id: node.id,
+      title: displayTitle,
+      sourceFileId: node.sourceFileId || null,
+      rawNodeIds: [node.id],
+      mergedCount: 0,
+      children: dedupedChildren && dedupedChildren.length > 0 ? dedupedChildren : undefined,
+    })
+  }
+  return result
+}
+
+const dedupedTreeMeta = computed(() => {
+  const stats = { filteredNoise: 0, mergedDupes: 0 }
+  const tree = buildDedupedTree(props.outlineTree, 0, stats)
+  const idMap = new Map<string, ExportTreeNode>()
+  const allDisplayIds: string[] = []
+  const walk = (list: ExportTreeNode[]) => {
+    for (const item of list) {
+      idMap.set(item.id, item)
+      allDisplayIds.push(item.id)
+      if (item.children?.length) walk(item.children)
+    }
+  }
+  walk(tree)
+  return { tree, idMap, allDisplayIds, ...stats }
+})
+
+const dedupedTree = computed(() => dedupedTreeMeta.value.tree)
+const allNodeIds = computed(() => dedupedTreeMeta.value.allDisplayIds)
+
+function collectSubtreeDisplayIds(node: ExportTreeNode): string[] {
+  const out = [node.id]
+  if (node.children?.length) {
+    for (const c of node.children) {
+      out.push(...collectSubtreeDisplayIds(c))
     }
   }
   return out
 }
 
-const allNodeIds = computed(() => flattenIds(props.outlineTree))
+function findMatchedRootNode(
+  rootNodeId?: string | null,
+  fileId?: string | null,
+): ExportTreeNode | null {
+  const roots = dedupedTree.value
+  if (roots.length === 0) return null
+  if (rootNodeId) {
+    const byId = roots.find((n) => n.id === rootNodeId)
+    if (byId) return byId
+  }
+  if (fileId) {
+    const byFile = roots.find(
+      (n) =>
+        n.sourceFileId === fileId ||
+        Boolean(n.children?.some((c) => c.sourceFileId === fileId)),
+    )
+    if (byFile) return byFile
+  }
+  return null
+}
+
+/** 展开去重节点对应的全部真实后端节点 ID */
+const checkedNodeIds = computed<string[]>(() => {
+  const set = new Set<string>()
+  const map = dedupedTreeMeta.value.idMap
+  for (const id of checkedDisplayIds.value) {
+    const entry = map.get(id)
+    if (entry) {
+      for (const rawId of entry.rawNodeIds) {
+        set.add(rawId)
+      }
+    } else {
+      set.add(id)
+    }
+  }
+  return Array.from(set)
+})
 
 watch(
   () => props.visible,
   (open) => {
     if (open) {
-      docTitle.value = `${props.kbName || '课程知识库'} · 知识整合讲义`
-      checkedNodeIds.value = [...allNodeIds.value]
+      const targetPresetRoot =
+        props.presetRootNodeId || props.presetFileId
+          ? findMatchedRootNode(props.presetRootNodeId, props.presetFileId)
+          : null
+      const activeRoot =
+        targetPresetRoot ||
+        findMatchedRootNode(props.activeRootNodeId, props.activeFileId) ||
+        dedupedTree.value[0] ||
+        null
+
+      docTitle.value = props.presetTitle
+        ? `${props.presetTitle} · 整理讲义`
+        : `${props.kbName || '课程知识库'} · 知识整合讲义`
+
+      // 默认仅展开当前正在阅读的文件根节点，其他文件保持折叠
+      defaultExpandedKeys.value = activeRoot ? [activeRoot.id] : []
+
+      // 若是“导出当前文档”，仅勾选该文件子树；否则默认勾选全部去重节点
+      checkedDisplayIds.value = targetPresetRoot
+        ? collectSubtreeDisplayIds(targetPresetRoot)
+        : [...allNodeIds.value]
+
       activeTask.value = null
       pptxSlides.value = []
-      window.setTimeout(() => {
-        treeRef.value?.setCheckedKeys(checkedNodeIds.value)
-      }, 60)
+      treeRenderKey.value += 1
+      void nextTick(() => {
+        window.setTimeout(() => {
+          treeRef.value?.setCheckedKeys(checkedDisplayIds.value)
+        }, 40)
+      })
     } else {
       stopPolling()
     }
@@ -132,16 +275,16 @@ watch(format, (fmt) => {
 
 function handleCheckChange() {
   const keys = (treeRef.value?.getCheckedKeys?.() || []) as string[]
-  checkedNodeIds.value = keys
+  checkedDisplayIds.value = keys
 }
 
 function selectAllNodes() {
-  checkedNodeIds.value = [...allNodeIds.value]
-  treeRef.value?.setCheckedKeys(checkedNodeIds.value)
+  checkedDisplayIds.value = [...allNodeIds.value]
+  treeRef.value?.setCheckedKeys(checkedDisplayIds.value)
 }
 
 function clearSelectedNodes() {
-  checkedNodeIds.value = []
+  checkedDisplayIds.value = []
   treeRef.value?.setCheckedKeys([])
 }
 
@@ -293,19 +436,26 @@ onBeforeUnmount(() => {
 <template>
   <el-dialog
     :model-value="visible"
+    class="smlos-export-dialog"
+    :class="{ 'is-dark-dialog': isDark }"
     width="980px"
-    top="4vh"
+    align-center
     destroy-on-close
     title="多节点知识整合与样式化导出"
     @update:model-value="emit('update:visible', $event)"
   >
     <div class="exp-shell" :class="{ 'is-dark': isDark }">
-      <!-- 左栏：勾选知识目录节点 -->
+      <!-- 左栏：勾选知识目录节点（独立内部滚动 + 默认仅展开当前阅读文件 + 大纲去重） -->
       <aside class="exp-left">
         <div class="exp-left-head">
-          <div>
+          <div class="exp-left-title-box">
             <h4>1. 选择整合节点</h4>
-            <p>已选 {{ checkedNodeIds.length }} / {{ allNodeIds.length }} 个节点</p>
+            <p>
+              已选 {{ checkedDisplayIds.length }} / {{ allNodeIds.length }} 节点
+              <template v-if="dedupedTreeMeta.mergedDupes + dedupedTreeMeta.filteredNoise > 0">
+                · 已去重 {{ dedupedTreeMeta.mergedDupes + dedupedTreeMeta.filteredNoise }} 项
+              </template>
+            </p>
           </div>
           <div class="exp-mini-acts">
             <button type="button" class="exp-link-btn" @click="selectAllNodes">全选</button>
@@ -313,20 +463,30 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="exp-tree-wrap">
-          <div v-if="outlineTree.length === 0" class="exp-empty-tree">
+          <div v-if="dedupedTree.length === 0" class="exp-empty-tree">
             当前知识库暂无结构化知识节点，请先解析文档或新建节点。
           </div>
           <el-tree
             v-else
+            :key="treeRenderKey"
             ref="treeRef"
-            :data="outlineTree"
+            class="exp-node-tree"
+            :data="dedupedTree"
             node-key="id"
             :props="{ label: 'title', children: 'children' }"
+            :default-expanded-keys="defaultExpandedKeys"
             show-checkbox
-            default-expand-all
-            check-strictly
             @check="handleCheckChange"
-          />
+          >
+            <template #default="{ data }">
+              <span class="exp-tree-node-row" :title="data.title">
+                <span class="exp-tree-node-label">{{ data.title }}</span>
+                <span v-if="data.mergedCount > 0" class="exp-tree-merged-chip">
+                  +{{ data.mergedCount }}
+                </span>
+              </span>
+            </template>
+          </el-tree>
         </div>
       </aside>
 
@@ -552,18 +712,60 @@ onBeforeUnmount(() => {
   </el-dialog>
 </template>
 
+<style>
+/* 三段式弹窗高度锁定：头部/底部固定不滚动，中间主体内部双栏独立滚动，杜绝节点溢出视口 */
+.el-dialog.smlos-export-dialog {
+  max-height: 85vh !important;
+  height: 85vh;
+  max-width: calc(100vw - 32px);
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  margin: 0 auto !important;
+  border-radius: 16px !important;
+  padding: 0 !important;
+}
+
+.el-dialog.smlos-export-dialog .el-dialog__header {
+  flex-shrink: 0;
+  margin-right: 0;
+  padding: 16px 22px 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.el-dialog.smlos-export-dialog .el-dialog__body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px 22px;
+  display: flex;
+  flex-direction: column;
+}
+
+.el-dialog.smlos-export-dialog .el-dialog__footer {
+  flex-shrink: 0;
+  padding: 12px 22px 16px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+}
+</style>
+
 <style scoped>
 .exp-shell {
+  flex: 1 1 0%;
+  min-height: 0;
+  height: 100%;
   display: grid;
-  grid-template-columns: 270px 1fr;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
-  min-height: 480px;
-  max-height: 70vh;
+  overflow: hidden;
 }
 
 .exp-left {
+  grid-column: span 5 / span 5;
   display: flex;
   flex-direction: column;
+  height: 100%;
+  min-height: 0;
   border-radius: 14px;
   border: 1px solid rgba(148, 163, 184, 0.22);
   background: #f8fafc;
@@ -576,11 +778,17 @@ onBeforeUnmount(() => {
 }
 
 .exp-left-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 12px 14px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.exp-left-title-box {
+  min-width: 0;
 }
 
 .exp-left-head h4 {
@@ -593,11 +801,15 @@ onBeforeUnmount(() => {
   margin: 2px 0 0;
   font-size: 11.5px;
   color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .exp-mini-acts {
   display: flex;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .exp-link-btn {
@@ -610,12 +822,69 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  white-space: nowrap;
 }
 
 .exp-tree-wrap {
-  flex: 1;
+  flex: 1 1 0%;
+  min-height: 0;
   overflow-y: auto;
-  padding: 8px;
+  overflow-x: hidden;
+  padding: 8px 8px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.42) transparent;
+}
+
+.exp-tree-wrap::-webkit-scrollbar,
+.exp-right::-webkit-scrollbar {
+  width: 6px;
+}
+
+.exp-tree-wrap::-webkit-scrollbar-thumb,
+.exp-right::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.36);
+}
+
+.exp-tree-wrap::-webkit-scrollbar-thumb:hover,
+.exp-right::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.56);
+}
+
+.exp-node-tree {
+  background: transparent;
+}
+
+.exp-node-tree :deep(.el-tree-node__content) {
+  height: 30px;
+  border-radius: 7px;
+  padding-right: 6px;
+}
+
+.exp-tree-node-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.exp-tree-node-label {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exp-tree-merged-chip {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(79, 110, 247, 0.12);
+  color: #4f6ef7;
 }
 
 .exp-empty-tree {
@@ -626,11 +895,17 @@ onBeforeUnmount(() => {
 }
 
 .exp-right {
+  grid-column: span 7 / span 7;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
   overflow-y: auto;
-  padding-right: 4px;
+  overflow-x: hidden;
+  padding-right: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.42) transparent;
 }
 
 .exp-block {

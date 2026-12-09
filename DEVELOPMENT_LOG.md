@@ -43,6 +43,16 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-09
+- **知识库详情页与多节点导出弹窗 3 项关键修复及交互重构（`TASK-017` 前置优化）**
+  - **修复正文编辑模式打字光标跳回首行 Bug（`KnowledgeDocEditor.vue`、`KnowledgeDetailView.vue`）**：
+    - 彻底切断 `auto-save` 更新 `localDrafts` 反向触发 `props.initialHtml` 监听并重写 `canvasRef.innerHTML` 的回环根因，改为仅在首次挂载、切换不同 `docKey`、点击「还原原始文档」（`restoreSeq`）或执行 `Ctrl+Z` / `Ctrl+Y` 时写入 DOM；父组件绑定稳定 `:key="activeDoc.docKey"` 与独立进入态初始快照 `editInitialHtml`。
+    - 新增基于文本偏移量的 `Selection / Range` 选区保存与恢复（`captureCaretOffsets` / `restoreCaretOffsets`），同步接入中文输入法 IME `compositionstart/compositionend` 守卫与按需更新标题属性，彻底消除输入跳动与撤销后光标错位。
+  - **修复「多节点知识整合与样式化导出」弹窗越界与大纲树展示优化（`KnowledgeExportDialog.vue`）**：
+    - 将弹窗重构为固定 `max-height: 85vh` 三段式结构（头/底 `flex-shrink: 0` 固定不滚，中间 `12` 栏网格 `min-height: 0` 实现左右双栏各自独立细滚动条）。
+    - 复用 `knowledgeDocAggregator.ts` 的连续同名切片合并与 PDF 点线目录噪声过滤规则（保留展开后的底层 `rawNodeIds` 映射确保后端导出不丢内容），默认折叠其余文件仅展开当前正在阅读的文件，并新增「导出当前文档」预设勾选支持。
+  - **重构「课程知识库详情页」右侧四层按钮层级（`KnowledgeDetailView.vue`、`knowledge-detail.css`）**：
+    - 顶部全局卡片移除重复的 `编辑文档` 按钮，精简为 `基于本库提问`、`+ 上传资料` 与 `···` 更多菜单（收纳 `整合导出`、`刷新知识库状态`）；中层视图栏分段切换器、掌握进度与重点本统一 `32px / 8px` 圆角规范；当前文档栏仅外露 `编辑文档`、`沉浸式阅读`、`基于本文提问`（浅底描边区分全局提问）+ `更多 ▾` 下拉收纳 `查看原解析流` / `查看原件` / `导出当前文档`；AI 导读卡片右上角 3 项工具统一轻量次级胶囊并补充悬停功能 Tooltip。
+  - **构建验证**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）零错误通过（`15.19s`）。
 - **`TASK-016` 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD，`REQ-003` 2.6 / `ADR-009`）+ 4 项前端体验增强、UI 修复与样式模块化重构**
   - **`backend/ai-python/`**：
     - 新增 `typst==0.15.2`（Apache-2.0 原生 Rust PDF 编译引擎）与 `latex2mathml==3.81.1` 依赖，在 `storage.py` 补充 MinIO `upload_object_bytes`。

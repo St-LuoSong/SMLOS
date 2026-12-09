@@ -101,6 +101,7 @@ const props = defineProps<{
   doc: AggregatedDoc
   initialMarkdown: string
   initialHtml?: string | null
+  restoreSeq?: number
   kbId: string
   kbName: string
   isDark: boolean
@@ -172,14 +173,93 @@ let aiAbortController: AbortController | null = null
 let autoSaveTimer: number | null = null
 
 // 轻量级定长撤销 / 重做历史栈（最多保留 20 条，输入 450ms 防抖合并，离散操作立即记录）
+interface HistoryEntry {
+  html: string
+  caretOffset: number
+}
+
 const MAX_HISTORY_SIZE = 20
 const HISTORY_DEBOUNCE_MS = 450
-const undoStack = ref<string[]>([])
-const redoStack = ref<string[]>([])
+const undoStack = ref<HistoryEntry[]>([])
+const redoStack = ref<HistoryEntry[]>([])
+const isComposing = ref(false)
 let historyDebounceTimer: number | null = null
 
 const canUndo = computed(() => undoStack.value.length > 1)
 const canRedo = computed(() => redoStack.value.length > 0)
+
+function captureCaretOffsets(): { start: number; end: number } | null {
+  const root = canvasRef.value
+  const sel = window.getSelection()
+  if (!root || !sel || sel.rangeCount === 0) return null
+  const range = sel.getRangeAt(0)
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) {
+    return null
+  }
+  try {
+    const preStart = document.createRange()
+    preStart.selectNodeContents(root)
+    preStart.setEnd(range.startContainer, range.startOffset)
+    const start = preStart.toString().length
+
+    const preEnd = document.createRange()
+    preEnd.selectNodeContents(root)
+    preEnd.setEnd(range.endContainer, range.endOffset)
+    const end = preEnd.toString().length
+    return { start, end }
+  } catch {
+    return null
+  }
+}
+
+function restoreCaretOffsets(start: number, end = start) {
+  const root = canvasRef.value
+  if (!root) return
+  root.focus({ preventScroll: true })
+  const sel = window.getSelection()
+  if (!sel) return
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let acc = 0
+  let startNode: Node | null = null
+  let startOff = 0
+  let endNode: Node | null = null
+  let endOff = 0
+  let lastTextNode: Node | null = null
+
+  let node = walker.nextNode()
+  while (node) {
+    lastTextNode = node
+    const len = node.textContent?.length ?? 0
+    if (!startNode && acc + len >= start) {
+      startNode = node
+      startOff = Math.max(0, Math.min(len, start - acc))
+    }
+    if (!endNode && acc + len >= end) {
+      endNode = node
+      endOff = Math.max(0, Math.min(len, end - acc))
+      break
+    }
+    acc += len
+    node = walker.nextNode()
+  }
+
+  const range = document.createRange()
+  if (startNode && endNode) {
+    range.setStart(startNode, startOff)
+    range.setEnd(endNode, endOff)
+  } else if (lastTextNode) {
+    const len = lastTextNode.textContent?.length ?? 0
+    range.setStart(lastTextNode, len)
+    range.collapse(true)
+  } else {
+    range.selectNodeContents(root)
+    range.collapse(false)
+  }
+  sel.removeAllRanges()
+  sel.addRange(range)
+  savedRange = range.cloneRange()
+}
 
 function clearHistoryStacks() {
   if (historyDebounceTimer !== null) {
@@ -192,10 +272,11 @@ function clearHistoryStacks() {
 
 function pushHistorySnapshot(html: string) {
   const stack = undoStack.value
-  if (stack.length > 0 && stack[stack.length - 1] === html) {
+  if (stack.length > 0 && stack[stack.length - 1].html === html) {
     return
   }
-  stack.push(html)
+  const caret = captureCaretOffsets()
+  stack.push({ html, caretOffset: caret?.end ?? 0 })
   if (stack.length > MAX_HISTORY_SIZE) {
     stack.shift()
   }
@@ -208,7 +289,8 @@ function scheduleDebouncedHistory(html: string) {
   }
   historyDebounceTimer = window.setTimeout(() => {
     historyDebounceTimer = null
-    pushHistorySnapshot(html)
+    // 读取快照时使用实时 DOM，避免闭包旧 html 覆盖
+    pushHistorySnapshot(canvasRef.value?.innerHTML ?? html)
   }, HISTORY_DEBOUNCE_MS)
 }
 
@@ -230,8 +312,9 @@ function performUndo() {
   if (redoStack.value.length > MAX_HISTORY_SIZE) {
     redoStack.value.shift()
   }
-  const previousHtml = undoStack.value[undoStack.value.length - 1]
-  canvasRef.value.innerHTML = previousHtml
+  const previous = undoStack.value[undoStack.value.length - 1]
+  canvasRef.value.innerHTML = previous.html
+  restoreCaretOffsets(previous.caretOffset)
   scheduleAutoSave('none')
 }
 
@@ -241,12 +324,13 @@ function performRedo() {
     window.clearTimeout(historyDebounceTimer)
     historyDebounceTimer = null
   }
-  const nextHtml = redoStack.value.pop()!
-  undoStack.value.push(nextHtml)
+  const nextEntry = redoStack.value.pop()!
+  undoStack.value.push(nextEntry)
   if (undoStack.value.length > MAX_HISTORY_SIZE) {
     undoStack.value.shift()
   }
-  canvasRef.value.innerHTML = nextHtml
+  canvasRef.value.innerHTML = nextEntry.html
+  restoreCaretOffsets(nextEntry.caretOffset)
   scheduleAutoSave('none')
 }
 
@@ -286,7 +370,7 @@ function initCanvasContent() {
     currentPlainText.value = canvasRef.value.innerText || ''
     syncHeadingsFromDom()
     clearHistoryStacks()
-    undoStack.value = [canvasRef.value.innerHTML]
+    undoStack.value = [{ html: canvasRef.value.innerHTML, caretOffset: 0 }]
   }
 }
 
@@ -335,7 +419,9 @@ function syncHeadingsFromDom() {
     const tag = h.tagName.toLowerCase()
     const level = (tag === 'h1' ? 1 : tag === 'h2' ? 2 : 3) as 1 | 2 | 3
     const hid = `rich-h-${idx}`
-    h.setAttribute('data-edit-heading-id', hid)
+    if (h.getAttribute('data-edit-heading-id') !== hid) {
+      h.setAttribute('data-edit-heading-id', hid)
+    }
     const title = (h.textContent || '').trim() || `未命名标题 ${idx + 1}`
     list.push({ id: hid, title, level, lineIndex: idx })
   })
@@ -416,9 +502,10 @@ function restoreSavedSelection() {
 }
 
 function runExec(cmd: string, value?: string) {
-  canvasRef.value?.focus()
+  canvasRef.value?.focus({ preventScroll: true })
   restoreSavedSelection()
   document.execCommand(cmd, false, value)
+  saveCurrentSelection()
   scheduleAutoSave()
 }
 
@@ -475,7 +562,7 @@ function handleFontSizeChange(val: string) {
 }
 
 function applyHighlightMark() {
-  canvasRef.value?.focus()
+  canvasRef.value?.focus({ preventScroll: true })
   restoreSavedSelection()
   const sel = window.getSelection()
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
@@ -488,17 +575,24 @@ function applyHighlightMark() {
   try {
     mark.appendChild(range.extractContents())
     range.insertNode(mark)
+    const afterRange = document.createRange()
+    afterRange.setStartAfter(mark)
+    afterRange.collapse(true)
+    sel.removeAllRanges()
+    sel.addRange(afterRange)
   } catch {
     document.execCommand('hiliteColor', false, 'rgba(250, 204, 21, 0.35)')
   }
+  saveCurrentSelection()
   selectionMenuVisible.value = false
   scheduleAutoSave()
 }
 
 function insertHtmlSnippet(html: string) {
-  canvasRef.value?.focus()
+  canvasRef.value?.focus({ preventScroll: true })
   restoreSavedSelection()
   document.execCommand('insertHTML', false, html)
+  saveCurrentSelection()
   scheduleAutoSave()
 }
 
@@ -927,6 +1021,8 @@ function handleCanvasMouseUp(evt: MouseEvent) {
 }
 
 function handleCanvasInput() {
+  if (isComposing.value) return
+  saveCurrentSelection()
   scheduleAutoSave('debounced')
   const sel = window.getSelection()
   if (sel && sel.rangeCount > 0) {
@@ -938,6 +1034,15 @@ function handleCanvasInput() {
       slashOpen.value = false
     }
   }
+}
+
+function handleCompositionStart() {
+  isComposing.value = true
+}
+
+function handleCompositionEnd() {
+  isComposing.value = false
+  handleCanvasInput()
 }
 
 function removeTrailingSlashFromSelection() {
@@ -1176,10 +1281,22 @@ function handleAiDropdownCommand(command: string) {
   }
 }
 
+// 仅在切换不同文档或用户主动点击「还原原始文档」时才重置 DOM，严禁因 auto-save 回流反向覆盖 innerHTML 导致光标跳回首行
 watch(
-  () => [props.initialMarkdown, props.initialHtml],
-  () => {
-    void nextTick(() => initCanvasContent())
+  () => props.doc.docKey,
+  (newKey, oldKey) => {
+    if (newKey !== oldKey) {
+      void nextTick(() => initCanvasContent())
+    }
+  },
+)
+
+watch(
+  () => props.restoreSeq,
+  (newSeq, oldSeq) => {
+    if (newSeq !== undefined && newSeq !== oldSeq) {
+      void nextTick(() => initCanvasContent())
+    }
   },
 )
 
@@ -1640,11 +1757,13 @@ onBeforeUnmount(() => {
           class="feishu-rich-canvas"
           contenteditable="true"
           spellcheck="false"
+          @compositionstart="handleCompositionStart"
+          @compositionend="handleCompositionEnd"
           @input="handleCanvasInput"
           @keydown="handleCanvasKeydown"
           @mouseup="handleCanvasMouseUp"
           @click="handleCanvasClick"
-          @keyup="updateActiveHeadingFromSelection(); syncTableToolbarPosition()"
+          @keyup="saveCurrentSelection(); updateActiveHeadingFromSelection(); syncTableToolbarPosition()"
           @paste="handleCanvasPaste"
         />
       </div>
