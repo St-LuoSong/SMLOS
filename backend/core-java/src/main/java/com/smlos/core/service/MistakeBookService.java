@@ -585,6 +585,19 @@ public class MistakeBookService {
         if (ExamAttemptService.STATUS_IN_PROGRESS.equals(attempt.getStatus())) {
             throw BusinessException.forbidden(40343, "尚未交卷，考前严禁发起试题 AI 解析诊断");
         }
+        // P0-1: 工作组统考未达到答案公开策略时，严禁考生借 AI 诊断接口提前套取标准答案与解析
+        if ("GROUP".equalsIgnoreCase(attempt.getExamScope())) {
+            String policy = attempt.getAnswerReleasePolicy();
+            if ("MANUAL".equalsIgnoreCase(policy)) {
+                throw BusinessException.forbidden(40344, "该工作组统考设置为管理员手动公开答案，当前暂不可发起试题 AI 解析诊断");
+            }
+            if ("AFTER_DEADLINE".equalsIgnoreCase(policy)) {
+                ExamPaper paper = paperMapper.selectById(attempt.getPaperId());
+                if (paper != null && paper.getDeadlineAt() != null && LocalDateTime.now().isBefore(paper.getDeadlineAt())) {
+                    throw BusinessException.forbidden(40344, "该工作组统考设置为截止后统一公开答案，截止前暂不可发起试题 AI 解析诊断");
+                }
+            }
+        }
 
         ExamAttemptDtos.PaperSnapshot snapshot = parsePaperSnapshot(attempt.getPaperSnapshotJson());
         ExamAttemptDtos.SnapshotQuestion targetSq = snapshot.questions().stream()

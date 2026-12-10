@@ -19,6 +19,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-vue-next'
+import { startOrResumeAttempt } from '@/services/attempts'
 import { fetchExamPapers, type ExamPaperItem } from '@/services/exams'
 import { extractApiError } from '@/services/http'
 import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/services/knowledge'
@@ -100,6 +101,7 @@ const scoreboardVisible = ref(false)
 const scoreboardTitle = ref('')
 const scoreboardLoading = ref(false)
 const scoreboardRows = ref<GroupExamScoreboardRow[]>([])
+const startingExamPaperId = ref<string | null>(null)
 
 const activeGroup = computed(() => detail.value?.group || null)
 const isOwner = computed(() => activeGroup.value?.myRole === 'OWNER')
@@ -413,6 +415,22 @@ async function handlePublishGroupExam() {
     ElMessage.error(extractApiError(error, '发布工作组统考失败'))
   } finally {
     publishingExam.value = false
+  }
+}
+
+async function handleEnterGroupExam(exam: GroupExamItem) {
+  if (startingExamPaperId.value) return
+  startingExamPaperId.value = exam.paperId
+  try {
+    const taking = await startOrResumeAttempt(exam.paperId)
+    if (taking.resumed) {
+      ElMessage.info('已为您恢复未完成的统考作答会话')
+    }
+    await router.push(`/exams/attempts/${taking.attemptId}`)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '进入工作组统考失败'))
+  } finally {
+    startingExamPaperId.value = null
   }
 }
 
@@ -772,15 +790,18 @@ onMounted(() => {
                   <button
                     type="button"
                     class="wg-primary-btn"
-                    @click="router.push(`/exams/${exam.paperId}/take`)"
+                    :disabled="startingExamPaperId === exam.paperId"
+                    @click="handleEnterGroupExam(exam)"
                   >
                     <span>
                       {{
-                        exam.myLatestStatus === 'IN_PROGRESS'
-                          ? '继续作答'
-                          : exam.myLatestStatus
-                            ? '再次作答'
-                            : '进入作答'
+                        startingExamPaperId === exam.paperId
+                          ? '正在进入...'
+                          : exam.myLatestStatus === 'IN_PROGRESS'
+                            ? '继续作答'
+                            : exam.myLatestStatus
+                              ? '再次作答'
+                              : '进入作答'
                       }}
                     </span>
                   </button>

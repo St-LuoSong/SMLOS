@@ -1667,7 +1667,9 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   height: 30px;
   border-radius: 7px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-soft);
+  color: var(--color-text);
   padding: 0 8px;
 }
 
@@ -2072,6 +2074,11 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
+.tne-conflict-shell.is-dark .tne-conflict-banner {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
 .tne-conflict-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2080,25 +2087,27 @@ onBeforeUnmount(() => {
 
 .tne-conflict-col {
   border-radius: 12px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
+  border: 1px solid var(--color-border);
   padding: 12px;
-  background: #f8fafc;
+  background: var(--color-surface-soft);
+  color: var(--color-text);
 }
 
 .tne-conflict-col.is-server {
   border-color: rgba(79, 110, 247, 0.35);
-  background: rgba(79, 110, 247, 0.05);
+  background: rgba(79, 110, 247, 0.08);
 }
 
 .tne-conflict-col h5 {
   margin: 0 0 6px;
   font-size: 13px;
   font-weight: 700;
+  color: var(--color-text);
 }
 
 .tne-conflict-meta {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-muted);
   margin-bottom: 8px;
 }
 

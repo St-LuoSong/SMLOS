@@ -11,7 +11,7 @@ import {
 } from 'lucide-vue-next'
 import { hydrateAuthorizedImagesInElement } from '@/services/knowledge'
 import type { AggregatedDoc, LocalDocDraft } from '@/utils/knowledgeDocAggregator'
-import { renderSafeMarkdown } from '@/utils/markdown'
+import { renderSafeMarkdown, sanitizeRichHtml } from '@/utils/markdown'
 
 type ReaderTheme = 'white' | 'warm' | 'green' | 'night'
 
@@ -51,7 +51,7 @@ const hasMoreSections = computed(() =>
 
 const renderedDraftHtml = computed(() => {
   if (!props.draft) return ''
-  if (props.draft.html) return props.draft.html
+  if (props.draft.html) return sanitizeRichHtml(props.draft.html)
   return renderSafeMarkdown(props.draft.markdown, false)
 })
 

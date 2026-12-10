@@ -343,7 +343,10 @@ function syncAutoRefreshTimer() {
   }
   if (autoRefresh.value) {
     autoRefreshTimer = window.setInterval(() => {
-      void loadTasks(true)
+      // SSE 实时通道正常时免除冗余轮询，仅在断链降级时自动兜底拉取
+      if (!sseConnected.value) {
+        void loadTasks(true)
+      }
     }, 15000)
   }
 }

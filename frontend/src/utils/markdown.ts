@@ -407,12 +407,40 @@ function splitTableRow(line: string): string[] {
     .map((cell) => cell.trim())
 }
 
+const MARKDOWN_RENDER_CACHE_MAX = 320
+const markdownRenderCache = new Map<string, string>()
+
 export function renderSafeMarkdown(
   source: string,
   enableCitations = true,
   options?: { streaming?: boolean },
 ): string {
   if (!source) return ''
+  const streamingFlag = options?.streaming === false ? '0' : '1'
+  const cacheKey = `${enableCitations ? '1' : '0'}:${streamingFlag}:${source}`
+  const cached = markdownRenderCache.get(cacheKey)
+  if (cached !== undefined) {
+    // LRU 刷新位置
+    markdownRenderCache.delete(cacheKey)
+    markdownRenderCache.set(cacheKey, cached)
+    return cached
+  }
+  const rendered = renderSafeMarkdownInternal(source, enableCitations, options)
+  if (markdownRenderCache.size >= MARKDOWN_RENDER_CACHE_MAX) {
+    const oldestKey = markdownRenderCache.keys().next().value
+    if (oldestKey !== undefined) {
+      markdownRenderCache.delete(oldestKey)
+    }
+  }
+  markdownRenderCache.set(cacheKey, rendered)
+  return rendered
+}
+
+function renderSafeMarkdownInternal(
+  source: string,
+  enableCitations = true,
+  options?: { streaming?: boolean },
+): string {
   // 流式阶段或未闭合文本均自动补全闭合围栏与块级公式，避免闪烁与结构破坏
   const normalized =
     options?.streaming === false ? source.replace(/\r\n/g, '\n') : balanceStreamingMarkdown(source)
@@ -677,4 +705,260 @@ export function extractMarkdownSummary(source: string, maxLen = 110): string {
     .trim()
   if (cleaned.length <= maxLen) return cleaned
   return `${cleaned.slice(0, maxLen)}…`
+}
+
+const RICH_HTML_DROP_TAGS = new Set([
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'embed',
+  'applet',
+  'link',
+  'meta',
+  'base',
+  'form',
+  'input',
+  'textarea',
+  'select',
+  'option',
+  'foreignobject',
+  'use',
+  'animate',
+  'set',
+  'audio',
+  'video',
+  'source',
+])
+
+const RICH_HTML_ALLOWED_TAGS = new Set([
+  'p',
+  'div',
+  'span',
+  'br',
+  'hr',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'strong',
+  'b',
+  'em',
+  'i',
+  'u',
+  's',
+  'del',
+  'mark',
+  'sup',
+  'sub',
+  'code',
+  'pre',
+  'blockquote',
+  'ul',
+  'ol',
+  'li',
+  'a',
+  'img',
+  'figure',
+  'figcaption',
+  'table',
+  'caption',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'colgroup',
+  'col',
+  'font',
+  // KaTeX / 矢量符号安全子集
+  'math',
+  'semantics',
+  'mrow',
+  'mi',
+  'mo',
+  'mn',
+  'msup',
+  'msub',
+  'msubsup',
+  'mfrac',
+  'msqrt',
+  'mroot',
+  'mspace',
+  'mtext',
+  'mtable',
+  'mtr',
+  'mtd',
+  'mover',
+  'munder',
+  'munderover',
+  'mpadded',
+  'mstyle',
+  'annotation',
+  'svg',
+  'path',
+  'line',
+  'rect',
+  'circle',
+  'polygon',
+  'g',
+])
+
+const RICH_HTML_ALLOWED_ATTRS = new Set([
+  'class',
+  'title',
+  'alt',
+  'href',
+  'target',
+  'rel',
+  'src',
+  'width',
+  'height',
+  'colspan',
+  'rowspan',
+  'scope',
+  'align',
+  'style',
+  'face',
+  'size',
+  'color',
+  'aria-hidden',
+  'encoding',
+  'xmlns',
+  'viewbox',
+  'preserveaspectratio',
+  'd',
+  'fill',
+  'stroke',
+  'stroke-width',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'r',
+  'cx',
+  'cy',
+  'rx',
+  'ry',
+  'points',
+  'transform',
+  'data-auth-src',
+  'data-width-pct',
+  'data-caption',
+  'data-copy-code',
+  'data-cite-index',
+  'data-latex',
+  'data-block',
+])
+
+function isSafeRichUrl(rawUrl: string, allowHash = false): boolean {
+  const cleaned = rawUrl.replace(/[\u0000-\u0020]+/g, '').toLowerCase()
+  if (!cleaned) return false
+  if (allowHash && cleaned.startsWith('#')) return true
+  if (cleaned.startsWith('/api/v1/')) return true
+  if (cleaned.startsWith('https://') || cleaned.startsWith('http://') || cleaned.startsWith('blob:')) {
+    return true
+  }
+  // 仅放行位图 data URI，显式禁止 data:image/svg+xml 与 data:text/html
+  return (
+    cleaned.startsWith('data:image/png;') ||
+    cleaned.startsWith('data:image/jpeg;') ||
+    cleaned.startsWith('data:image/jpg;') ||
+    cleaned.startsWith('data:image/webp;') ||
+    cleaned.startsWith('data:image/gif;')
+  )
+}
+
+function sanitizeInlineStyle(rawStyle: string): string {
+  const lowered = rawStyle.toLowerCase()
+  if (
+    lowered.includes('expression(') ||
+    lowered.includes('javascript:') ||
+    lowered.includes('vbscript:') ||
+    lowered.includes('url(') ||
+    lowered.includes('@import') ||
+    lowered.includes('behavior:') ||
+    lowered.includes('-moz-binding')
+  ) {
+    return ''
+  }
+  return rawStyle
+}
+
+/**
+ * 基于浏览器原生 DOMParser 的富文本白名单 XSS 清洗器（用于清洗本地修订草稿与可编辑画布 HTML）。
+ * 彻底剥离 script/iframe/事件处理器 on* / 危险协议与 CSS 注入，同时保留排版、表格、图片与 KaTeX 公式结构。
+ */
+export function sanitizeRichHtml(rawHtml: string): string {
+  if (!rawHtml) return ''
+  if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
+    return escapeHtml(rawHtml)
+  }
+  const parser = new DOMParser()
+  const doc = parser.parseFromString(rawHtml, 'text/html')
+
+  const cleanNode = (node: Node) => {
+    const children = Array.from(node.childNodes)
+    for (const child of children) {
+      if (child.nodeType === Node.COMMENT_NODE) {
+        child.parentNode?.removeChild(child)
+        continue
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) {
+        continue
+      }
+      const el = child as Element
+      const tag = el.tagName.toLowerCase()
+      if (RICH_HTML_DROP_TAGS.has(tag)) {
+        el.parentNode?.removeChild(el)
+        continue
+      }
+      if (!RICH_HTML_ALLOWED_TAGS.has(tag)) {
+        // 未知标签展开其子节点（先清洗子节点再提升）
+        cleanNode(el)
+        while (el.firstChild) {
+          el.parentNode?.insertBefore(el.firstChild, el)
+        }
+        el.parentNode?.removeChild(el)
+        continue
+      }
+
+      for (const attr of Array.from(el.attributes)) {
+        const attrName = attr.name.toLowerCase()
+        if (attrName.startsWith('on') || !RICH_HTML_ALLOWED_ATTRS.has(attrName)) {
+          el.removeAttribute(attr.name)
+          continue
+        }
+        if (attrName === 'href') {
+          if (!isSafeRichUrl(attr.value, true)) {
+            el.removeAttribute(attr.name)
+          } else {
+            el.setAttribute('rel', 'noopener noreferrer')
+          }
+        } else if (attrName === 'src' || attrName === 'data-auth-src') {
+          if (!isSafeRichUrl(attr.value, false)) {
+            el.removeAttribute(attr.name)
+          }
+        } else if (attrName === 'style') {
+          const safeStyle = sanitizeInlineStyle(attr.value)
+          if (safeStyle) {
+            el.setAttribute('style', safeStyle)
+          } else {
+            el.removeAttribute('style')
+          }
+        }
+      }
+      cleanNode(el)
+    }
+  }
+
+  cleanNode(doc.body)
+  return doc.body.innerHTML
 }

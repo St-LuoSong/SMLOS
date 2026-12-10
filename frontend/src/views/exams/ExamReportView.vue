@@ -324,7 +324,12 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="header-actions">
-          <button type="button" class="secondary-btn" @click="openRegradeDialog">
+          <button
+            v-if="report.canManualAdjust"
+            type="button"
+            class="secondary-btn"
+            @click="openRegradeDialog"
+          >
             <RefreshCw :size="14" />
             <span>重新 AI 批改</span>
           </button>

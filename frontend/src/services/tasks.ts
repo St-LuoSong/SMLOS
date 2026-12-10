@@ -50,27 +50,58 @@ export async function deleteAsyncTask(taskUuid: string): Promise<void> {
   await http.delete(`/api/v1/tasks/${taskUuid}`)
 }
 
-/**
- * 基于 fetch + ReadableStream 的带 JWT 鉴权 SSE 订阅客户端（避免把 Token 放进 URL query）。
- */
-export function subscribeTaskStream(
-  onUpdate: (task: AsyncTaskItem) => void,
-  onConnectionChange?: (connected: boolean) => void,
-): () => void {
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-  let closed = false
-  let controller: AbortController | null = null
-  let reconnectTimer: number | null = null
+type TaskUpdateListener = (task: AsyncTaskItem) => void
+type ConnectionListener = (connected: boolean) => void
 
-  async function connect() {
-    if (closed) return
+const sharedUpdateListeners = new Set<TaskUpdateListener>()
+const sharedConnListeners = new Set<ConnectionListener>()
+let sharedConnected = false
+let sharedRunning = false
+let sharedGeneration = 0
+let sharedController: AbortController | null = null
+let sharedReconnectTimer: number | null = null
+
+function notifySharedConnection(connected: boolean) {
+  sharedConnected = connected
+  for (const listener of sharedConnListeners) {
+    try {
+      listener(connected)
+    } catch {
+      // ignore subscriber callback errors
+    }
+  }
+}
+
+function stopSharedTaskStream() {
+  sharedRunning = false
+  sharedGeneration += 1
+  if (sharedReconnectTimer !== null) {
+    window.clearTimeout(sharedReconnectTimer)
+    sharedReconnectTimer = null
+  }
+  sharedController?.abort()
+  sharedController = null
+  notifySharedConnection(false)
+}
+
+async function runSharedTaskStream(gen: number) {
+  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
+
+  while (sharedRunning && gen === sharedGeneration) {
     const token = localStorage.getItem(ACCESS_TOKEN_KEY)
     if (!token) {
-      onConnectionChange?.(false)
-      return
+      notifySharedConnection(false)
+      await new Promise<void>((resolve) => {
+        sharedReconnectTimer = window.setTimeout(() => {
+          sharedReconnectTimer = null
+          resolve()
+        }, 3000)
+      })
+      continue
     }
 
-    controller = new AbortController()
+    const controller = new AbortController()
+    sharedController = controller
     try {
       const resp = await fetch(`${baseURL}/api/v1/tasks/stream`, {
         method: 'GET',
@@ -83,13 +114,14 @@ export function subscribeTaskStream(
       if (!resp.ok || !resp.body) {
         throw new Error(`SSE status ${resp.status}`)
       }
-      onConnectionChange?.(true)
+      if (!sharedRunning || gen !== sharedGeneration) break
+      notifySharedConnection(true)
 
       const reader = resp.body.getReader()
       const decoder = new TextDecoder('utf-8')
       let buffer = ''
 
-      while (!closed) {
+      while (sharedRunning && gen === sharedGeneration) {
         const { done, value } = await reader.read()
         if (done) break
         buffer += decoder.decode(value, { stream: true })
@@ -109,7 +141,13 @@ export function subscribeTaskStream(
           if (eventName === 'task_update' && dataLines.length > 0) {
             try {
               const parsed = JSON.parse(dataLines.join('\n')) as AsyncTaskItem
-              onUpdate(parsed)
+              for (const listener of sharedUpdateListeners) {
+                try {
+                  listener(parsed)
+                } catch {
+                  // isolate single subscriber error
+                }
+              }
             } catch {
               // ignore malformed chunk
             }
@@ -117,25 +155,48 @@ export function subscribeTaskStream(
         }
       }
     } catch {
-      onConnectionChange?.(false)
+      notifySharedConnection(false)
     }
 
-    if (!closed) {
-      onConnectionChange?.(false)
-      reconnectTimer = window.setTimeout(() => {
-        void connect()
+    if (!sharedRunning || gen !== sharedGeneration) break
+    notifySharedConnection(false)
+    await new Promise<void>((resolve) => {
+      sharedReconnectTimer = window.setTimeout(() => {
+        sharedReconnectTimer = null
+        resolve()
       }, 3000)
-    }
+    })
+  }
+}
+
+/**
+ * 基于 fetch + ReadableStream 的全局引用计数单例 SSE 复用客户端：
+ * 同一浏览器标签页内无论挂载多少组件（侧边栏/顶栏/首页/任务页/知识库），始终仅维护 1 条长连接，
+ * 避免耗尽浏览器 HTTP/1.1 同源 6 连接池上限。
+ */
+export function subscribeTaskStream(
+  onUpdate: TaskUpdateListener,
+  onConnectionChange?: ConnectionListener,
+): () => void {
+  sharedUpdateListeners.add(onUpdate)
+  if (onConnectionChange) {
+    sharedConnListeners.add(onConnectionChange)
+    onConnectionChange(sharedConnected)
   }
 
-  void connect()
+  if (!sharedRunning) {
+    sharedRunning = true
+    sharedGeneration += 1
+    void runSharedTaskStream(sharedGeneration)
+  }
 
   return () => {
-    closed = true
-    if (reconnectTimer !== null) {
-      window.clearTimeout(reconnectTimer)
+    sharedUpdateListeners.delete(onUpdate)
+    if (onConnectionChange) {
+      sharedConnListeners.delete(onConnectionChange)
     }
-    controller?.abort()
-    onConnectionChange?.(false)
+    if (sharedUpdateListeners.size === 0 && sharedConnListeners.size === 0) {
+      stopSharedTaskStream()
+    }
   }
 }

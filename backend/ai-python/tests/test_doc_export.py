@@ -122,3 +122,13 @@ def test_internal_pptx_outline_endpoint_requires_token() -> None:
     body = r_ok.json()
     assert body["mode"] == "DIRECT_MAP"
     assert len(body["slides"]) == 2
+
+
+def test_typst_math_blocks_code_mode_injection() -> None:
+    from app.services.doc_export import _latex_to_typst_math
+
+    assert _latex_to_typst_math(r'#read("/etc/passwd")') == ""
+    assert _latex_to_typst_math(r'#let f(x) = f(x); #f(1)') == ""
+    assert _latex_to_typst_math(r'a + "injected"') == ""
+    # 合法数学表达式保持正常转换
+    assert _latex_to_typst_math(r"\frac{a}{b} + \alpha") == "(a)/(b) + alpha"

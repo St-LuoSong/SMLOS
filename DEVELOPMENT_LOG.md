@@ -42,6 +42,25 @@
 
 ## 2. 已完成任务记录（Changelog）
 
+### 2026-12-10
+- **全栈深度体检 · 第一批 P0 严重安全/阻断/崩溃/性能漏洞修复（`P0-1`~`P0-8`）**
+  - **统考防答案泄露与防越权刷分（`P0-1` / `P0-2`）**：
+    - `ExamGradingService.java`：新增 `requireAnswersReleased` 与 `areAnswersReleasedForExaminee`，统一拦截 `GROUP` 统考的 `AFTER_DEADLINE`（截止前）与 `MANUAL` 策略，封堵考生直调 `POST /grade` 偷看答案与错题本提前同步泄题路径（截止后首次查报告自动幂等补同步错题）；禁止普通考生对已批改统考重复触发 `POST /grade` 覆盖管理员人工调分；`ExamReportView.vue` 为「重新 AI 批改」按钮补充 `v-if="report.canManualAdjust"` 门控。
+    - `MistakeBookService.java`：`createAiDiagnoseFromAttemptQuestion` 补齐 `AFTER_DEADLINE`/`MANUAL` 答案公开校验（`403/40344`）。
+  - **退组自动回收共享知识库与断链修复（`P0-3` / `P0-4`）**：
+    - `WorkgroupService.java`：成员退组或被移除时自动撤销其名下共享至当前工作组的私有知识库并重算 `shared_group_count`；`revokeKnowledgeBaseShare` 允许知识库所有者在任意状态下直接撤销授权。
+    - `WorkgroupView.vue`：修复工作组统考「进入作答」跳转不存在路由 `/exams/:paperId/take` 的断链，改为调用 `startOrResumeAttempt(paperId)` 后进入 `/exams/attempts/:attemptId`。
+  - **运行时崩溃与深色不可读修复（`P0-5` / `P0-6`）**：
+    - `ExamTakingView.vue`：修复 `toggleThemeQuick()` 误调 `themeStore.setTheme` 抛 `TypeError` 崩溃（改为 `setMode`），修复未定义变量 `var(--color-bg)` → `var(--color-app-bg)`。
+    - `TiptapNodeEditor.vue`：修复夜间模式下版本冲突对比弹窗 `.tne-conflict-col` 写死 `#f8fafc` 导致的白底白字不可读问题。
+  - **XSS 清洗与 Typst 公式防注入（`P0-7`）**：
+    - `markdown.ts`：新增基于原生 `DOMParser` 白名单的 `sanitizeRichHtml`，接入 `KnowledgeDocEditor.vue`、`KnowledgeDetailView.vue` 与 `ImmersiveReaderOverlay.vue`，消除本地富文本草稿 `v-html`/`innerHTML` DOM-XSS 风险。
+    - `doc_export.py`：`_latex_to_typst_math` 拒绝 `#` 与 `"` 字符，阻断 Typst 数学模式代码注入与递归 DoS。
+  - **SSE 连接池复用与流式渲染性能优化（`P0-8`）**：
+    - `tasks.ts` / `AppSidebar.vue` / `TaskCenterView.vue`：将 `subscribeTaskStream` 重构为全局引用计数单例复用通道（单标签页恒定 1 条连接），侧边栏改为 SSE 增量计数消除 REST 请求风暴，任务页 SSE 连通时停用 15s 冗余轮询。
+    - `markdown.ts` / `AssistantView.vue`：为 `renderSafeMarkdown` 增加 320 条 LRU 缓存，并对高频 SSE `onDelta` 与滚动采用 `requestAnimationFrame` 合帧节流。
+  - **全栈回归验证**：新增 3 项安全回归单测；`npm --prefix frontend run build` 0 错误（`22.43s`）、`mvn test -DskipITs` **61/61 通过**（`34.89s`）、`pytest` **35/35 通过**（`12.67s`）。
+
 ### 2026-12-09
 - **首页学习仪表盘 UI 升级、顶栏全局检索/任务通知与全站雪花 ID 精度丢失 Bug 修复**
   - **修复工作组共享知识库误报“知识库不存在”与多节点导出误报“无选中导出节点”等共性根因**：

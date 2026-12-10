@@ -515,7 +515,7 @@ async function handleExitFocusMode() {
 }
 
 function toggleThemeQuick() {
-  themeStore.setTheme(isDark.value ? 'light' : 'dark')
+  themeStore.setMode(isDark.value ? 'light' : 'dark')
 }
 
 function handleBeforeUnload(evt: BeforeUnloadEvent) {
@@ -1004,7 +1004,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .exam-focus-shell {
   min-height: 100vh;
-  background-color: var(--color-bg);
+  background-color: var(--color-app-bg);
   color: var(--color-text);
   display: flex;
   flex-direction: column;

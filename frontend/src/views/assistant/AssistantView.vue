@@ -650,6 +650,31 @@ async function handleSend(customQuestion?: string) {
   streaming.value = true
   abortController = new AbortController()
 
+  // P0-8: 使用 requestAnimationFrame 对高频 SSE delta 与滚底合帧节流，避免每 token 触发全量重排
+  let pendingContentDelta = ''
+  let pendingReasoningDelta = ''
+  let deltaRafId: number | null = null
+
+  const flushPendingDelta = () => {
+    if (deltaRafId !== null) {
+      window.cancelAnimationFrame(deltaRafId)
+      deltaRafId = null
+    }
+    if (!pendingContentDelta && !pendingReasoningDelta) return
+    const target = messages.value.find((m) => m.id === tempAssistantId)
+    if (target) {
+      if (pendingContentDelta) {
+        target.content += pendingContentDelta
+      }
+      if (pendingReasoningDelta) {
+        target.reasoningContent = (target.reasoningContent || '') + pendingReasoningDelta
+      }
+    }
+    pendingContentDelta = ''
+    pendingReasoningDelta = ''
+    void scrollToBottom()
+  }
+
   try {
     await streamChatMessage(
       sid,
@@ -680,16 +705,14 @@ async function handleSend(customQuestion?: string) {
           }
         },
         onDelta: (delta) => {
-          const target = messages.value.find((m) => m.id === tempAssistantId)
-          if (target) {
-            if (delta.content) target.content += delta.content
-            if (delta.reasoningContent) {
-              target.reasoningContent = (target.reasoningContent || '') + delta.reasoningContent
-            }
+          if (delta.content) pendingContentDelta += delta.content
+          if (delta.reasoningContent) pendingReasoningDelta += delta.reasoningContent
+          if (deltaRafId === null) {
+            deltaRafId = window.requestAnimationFrame(flushPendingDelta)
           }
-          void scrollToBottom()
         },
         onDone: (done) => {
+          flushPendingDelta()
           const target = messages.value.find((m) => m.id === tempAssistantId)
           if (target) {
             target.id = done.assistantMessageId || target.id
@@ -710,6 +733,7 @@ async function handleSend(customQuestion?: string) {
           void scrollToBottom()
         },
         onError: (errMsg) => {
+          flushPendingDelta()
           const target = messages.value.find((m) => m.id === tempAssistantId)
           if (target) {
             target.content = target.content
@@ -722,6 +746,7 @@ async function handleSend(customQuestion?: string) {
       },
     )
   } catch (error) {
+    flushPendingDelta()
     if ((error as Error)?.name === 'AbortError') {
       const target = messages.value.find((m) => m.id === tempAssistantId)
       if (target) {

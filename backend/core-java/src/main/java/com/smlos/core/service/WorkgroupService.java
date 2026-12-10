@@ -399,6 +399,25 @@ public class WorkgroupService {
         }
 
         memberMapper.deleteById(target.getId());
+
+        // P0-3: 成员主动退组或被移出时，自动收回该成员共享给当前工作组的私有知识库，防止失去控制权
+        List<WorkgroupKbShare> groupShares = shareMapper.selectList(
+                new LambdaQueryWrapper<WorkgroupKbShare>().eq(WorkgroupKbShare::getGroupId, groupId)
+        );
+        if (!groupShares.isEmpty()) {
+            Set<Long> sharedKbIds = groupShares.stream().map(WorkgroupKbShare::getKbId).collect(Collectors.toSet());
+            Map<Long, KnowledgeBase> kbById = new HashMap<>();
+            for (KnowledgeBase kb : knowledgeBaseMapper.selectByIds(sharedKbIds)) {
+                kbById.put(kb.getId(), kb);
+            }
+            for (WorkgroupKbShare share : groupShares) {
+                KnowledgeBase kb = kbById.get(share.getKbId());
+                if (kb != null && Objects.equals(kb.getOwnerUserId(), targetUserId)) {
+                    shareMapper.deleteById(share.getId());
+                    recomputeKbSharedGroupCount(kb.getId());
+                }
+            }
+        }
     }
 
     @Transactional
@@ -516,12 +535,15 @@ public class WorkgroupService {
     @Transactional
     public void revokeKnowledgeBaseShare(AuthenticatedUser currentUser, Long groupId, Long kbId) {
         requireActiveGroup(groupId);
-        WorkgroupMember member = requireMembership(currentUser.userId(), groupId);
         KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
         boolean isKbOwner = kb != null && Objects.equals(kb.getOwnerUserId(), currentUser.userId());
-        boolean isGroupManager = "OWNER".equalsIgnoreCase(member.getRole()) || "ADMIN".equalsIgnoreCase(member.getRole());
-        if (!isKbOwner && !isGroupManager) {
-            throw BusinessException.forbidden(40366, "仅知识库所有者或工作组管理员可取消共享");
+        // P0-3: 允许知识库所有者在任何情况下（包括历史遗留已退组场景）直接撤销自己的共享授权
+        if (!isKbOwner) {
+            WorkgroupMember member = requireMembership(currentUser.userId(), groupId);
+            boolean isGroupManager = "OWNER".equalsIgnoreCase(member.getRole()) || "ADMIN".equalsIgnoreCase(member.getRole());
+            if (!isGroupManager) {
+                throw BusinessException.forbidden(40366, "仅知识库所有者或工作组管理员可取消共享");
+            }
         }
         shareMapper.delete(
                 new LambdaQueryWrapper<WorkgroupKbShare>()

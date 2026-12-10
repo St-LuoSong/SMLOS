@@ -206,6 +206,48 @@ class ExamGradingServiceTest {
         assertEquals(9.0, ok.subjectiveScore());
     }
 
+    @Test
+    void groupExam_blocksExamineeRegradeAndUnreleasedAnswerLeak() {
+        // P0-1: AFTER_DEADLINE 截止前禁止考生调用 gradeAttempt 偷看答案
+        ExamAttempt lockedAttempt = baseAttempt(9004L, student.userId(), "GROUP", "SUBMITTED");
+        lockedAttempt.setAnswerReleasePolicy("AFTER_DEADLINE");
+        ExamPaper futurePaper = new ExamPaper();
+        futurePaper.setId(500L);
+        futurePaper.setUserId(teacher.userId());
+        futurePaper.setDeadlineAt(LocalDateTime.now().plusHours(2));
+
+        when(attemptMapper.selectById(9004L)).thenReturn(lockedAttempt);
+        when(paperMapper.selectById(500L)).thenReturn(futurePaper);
+
+        BusinessException leakEx = assertThrows(
+                BusinessException.class,
+                () -> service.gradeAttempt(student, 9004L, new ExamGradingDtos.GradeAttemptRequest(null, null, true))
+        );
+        assertEquals(40344, leakEx.getCode());
+
+        // P0-1: MANUAL 策略下禁止考生提前查看报告
+        ExamAttempt manualAttempt = baseAttempt(9005L, student.userId(), "GROUP", "GRADED");
+        manualAttempt.setAnswerReleasePolicy("MANUAL");
+        when(attemptMapper.selectById(9005L)).thenReturn(manualAttempt);
+
+        BusinessException manualEx = assertThrows(
+                BusinessException.class,
+                () -> service.getAttemptReport(student, 9005L)
+        );
+        assertEquals(40344, manualEx.getCode());
+
+        // P0-2: 工作组统考批改完成后禁止考生重复调用 gradeAttempt 覆盖人工调分
+        ExamAttempt gradedGroup = baseAttempt(9006L, student.userId(), "GROUP", "GRADED");
+        gradedGroup.setAnswerReleasePolicy("IMMEDIATE_AFTER_SUBMIT");
+        when(attemptMapper.selectById(9006L)).thenReturn(gradedGroup);
+
+        BusinessException regradeEx = assertThrows(
+                BusinessException.class,
+                () -> service.gradeAttempt(student, 9006L, new ExamGradingDtos.GradeAttemptRequest(null, null, true))
+        );
+        assertEquals(40342, regradeEx.getCode());
+    }
+
     private ExamAttempt baseAttempt(Long id, Long userId, String scope, String status) {
         ExamAttempt a = new ExamAttempt();
         a.setId(id);

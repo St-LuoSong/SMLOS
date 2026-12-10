@@ -976,8 +976,8 @@ def _latex_to_typst_math(latex: str) -> str:
     # 将 _{...} / ^{...} 转为 _(...) / ^(...)
     s = re.sub(r"_\{([^{}]+)\}", r"_(\1)", s)
     s = re.sub(r"\^\{([^{}]+)\}", r"^(\1)", s)
-    # 若仍残留未识别的反斜杠宏，则放弃原生 Typst math 改用美化文本公式块以保证 100% 编译通过
-    if "\\" in s or "{" in s or "}" in s:
+    # 若仍残留未识别的反斜杠宏或可能触发 Typst 代码模式的 # / " 字符，则放弃原生 Typst math 改用安全转义公式块
+    if "\\" in s or "{" in s or "}" in s or "#" in s or '"' in s:
         return ""
     return re.sub(r"\s+", " ", s).strip()
 

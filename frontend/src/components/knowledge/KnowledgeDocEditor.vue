@@ -42,7 +42,7 @@ import {
   type AggregatedDoc,
   type EditableOutlineHeading,
 } from '@/utils/knowledgeDocAggregator'
-import { renderSafeMarkdown } from '@/utils/markdown'
+import { renderSafeMarkdown, sanitizeRichHtml } from '@/utils/markdown'
 
 interface SlashCommandItem {
   id: string
@@ -362,7 +362,7 @@ const liveHeadings = ref<EditableOutlineHeading[]>([])
 function initCanvasContent() {
   const html =
     props.initialHtml && props.initialHtml.trim()
-      ? props.initialHtml
+      ? sanitizeRichHtml(props.initialHtml)
       : renderSafeMarkdown(props.initialMarkdown, false) || '<p><br></p>'
   currentHtml.value = html
   if (canvasRef.value) {
@@ -375,7 +375,7 @@ function initCanvasContent() {
 }
 
 function buildSavePayload(): EditorSavePayload {
-  const html = canvasRef.value?.innerHTML || currentHtml.value
+  const html = sanitizeRichHtml(canvasRef.value?.innerHTML || currentHtml.value)
   const text = canvasRef.value?.innerText || currentPlainText.value
   return {
     markdown: text,

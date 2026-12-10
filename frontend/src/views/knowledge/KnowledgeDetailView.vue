@@ -95,7 +95,7 @@ import {
   type LocalDocDraft,
   type SectionStudyStatus,
 } from '@/utils/knowledgeDocAggregator'
-import { renderSafeMarkdown } from '@/utils/markdown'
+import { renderSafeMarkdown, sanitizeRichHtml } from '@/utils/markdown'
 
 const route = useRoute()
 const router = useRouter()
@@ -2071,7 +2071,7 @@ onBeforeUnmount(() => {
                   </div>
                   <div
                     class="feishu-prose markdown-prose"
-                    v-html="activeDocDraft.html || renderSafeMarkdown(activeDocDraft.markdown, false)"
+                    v-html="activeDocDraft.html ? sanitizeRichHtml(activeDocDraft.html) : renderSafeMarkdown(activeDocDraft.markdown, false)"
                   />
                 </article>
 

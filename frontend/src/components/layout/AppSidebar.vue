@@ -35,14 +35,19 @@ const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const activeTaskCount = ref(0)
+const activeTaskUuids = new Set<string>()
 let unsubscribeTasks: (() => void) | null = null
 
 async function refreshActiveTasks() {
   try {
     const list = await fetchAsyncTasks({ limit: 50 })
-    activeTaskCount.value = list.filter(
-      (t) => t.status === 'QUEUED' || t.status === 'RUNNING',
-    ).length
+    activeTaskUuids.clear()
+    for (const t of list) {
+      if (t.status === 'QUEUED' || t.status === 'RUNNING') {
+        activeTaskUuids.add(t.taskUuid)
+      }
+    }
+    activeTaskCount.value = activeTaskUuids.size
   } catch {
     // 忽略未登录或网络抖动
   }
@@ -50,8 +55,14 @@ async function refreshActiveTasks() {
 
 onMounted(() => {
   void refreshActiveTasks()
-  unsubscribeTasks = subscribeTaskStream(() => {
-    void refreshActiveTasks()
+  unsubscribeTasks = subscribeTaskStream((task) => {
+    // P0-8: 直接从单例 SSE 增量维护活跃任务计数，彻底消除每次进度推送触发全量 REST 请求风暴
+    if (task.status === 'QUEUED' || task.status === 'RUNNING') {
+      activeTaskUuids.add(task.taskUuid)
+    } else {
+      activeTaskUuids.delete(task.taskUuid)
+    }
+    activeTaskCount.value = activeTaskUuids.size
   })
 })
 

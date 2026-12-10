@@ -99,6 +99,14 @@ public class ExamGradingService {
         if (ExamAttemptService.STATUS_IN_PROGRESS.equals(attempt.getStatus())) {
             throw BusinessException.badRequest(40050, "该答卷尚未交卷，请先提交试卷后再执行批改");
         }
+        // P0-2: 工作组统考批改完成后，禁止普通考生重调 AI 批改覆盖管理员人工复核分数
+        if ("GROUP".equalsIgnoreCase(attempt.getExamScope())
+                && ExamAttemptService.STATUS_GRADED.equals(attempt.getStatus())
+                && !canManualAdjust(currentUser, attempt)) {
+            throw BusinessException.forbidden(40342, "工作组统考批改完成后仅允许出卷人或工作组管理员重新批改");
+        }
+        // P0-1: 工作组统考未达到答案公开策略时，禁止非管理员调用批改接口提前获取标准答案与解析
+        requireAnswersReleased(currentUser, attempt);
 
         ExamAttemptDtos.PaperSnapshot snapshot = parseSnapshot(attempt.getPaperSnapshotJson());
         List<ExamAttemptAnswer> answers = listAnswersByAttempt(attempt.getId());
@@ -157,7 +165,7 @@ public class ExamGradingService {
         attempt.setStatus(ExamAttemptService.STATUS_GRADED);
         attemptMapper.updateById(attempt);
 
-        if (mistakeBookService != null) {
+        if (mistakeBookService != null && areAnswersReleasedForExaminee(attempt)) {
             mistakeBookService.syncFromGradedAttempt(attempt, snapshot, answers);
         }
 
@@ -179,15 +187,8 @@ public class ExamGradingService {
             throw BusinessException.forbidden(40343, "尚未交卷，考前严禁查看标准答案、解析与批改报告");
         }
 
-        // M3 工作组统考答案公开策略预留校验
-        if ("GROUP".equalsIgnoreCase(attempt.getExamScope())
-                && "AFTER_DEADLINE".equalsIgnoreCase(attempt.getAnswerReleasePolicy())
-                && !canManualAdjust(currentUser, attempt)) {
-            ExamPaper paper = paperMapper.selectById(attempt.getPaperId());
-            if (paper != null && paper.getDeadlineAt() != null && LocalDateTime.now().isBefore(paper.getDeadlineAt())) {
-                throw BusinessException.forbidden(40344, "该工作组统考设置为截止后统一公开答案与解析");
-            }
-        }
+        // P0-1: M3 工作组统考答案公开策略统一校验（覆盖 AFTER_DEADLINE 与 MANUAL）
+        requireAnswersReleased(currentUser, attempt);
 
         // 若刚刚交卷仍处于 PENDING 未批改，自动触发一次批改，保障即刻可看完整报告
         if (ExamAttemptService.STATUS_SUBMITTED.equals(attempt.getStatus())
@@ -197,6 +198,13 @@ public class ExamGradingService {
 
         ExamAttemptDtos.PaperSnapshot snapshot = parseSnapshot(attempt.getPaperSnapshotJson());
         List<ExamAttemptAnswer> answers = listAnswersByAttempt(attempt.getId());
+        // 截止后首次查卷时幂等补同步错题本（避免此前管理员提前批改被延后同步）
+        if (mistakeBookService != null
+                && ExamAttemptService.STATUS_GRADED.equals(attempt.getStatus())
+                && Objects.equals(attempt.getUserId(), currentUser.userId())
+                && areAnswersReleasedForExaminee(attempt)) {
+            mistakeBookService.syncFromGradedAttempt(attempt, snapshot, answers);
+        }
         return buildReportResponse(currentUser, attempt, snapshot, answers);
     }
 
@@ -271,7 +279,7 @@ public class ExamGradingService {
         attemptMapper.updateById(attempt);
 
         ExamAttemptDtos.PaperSnapshot snapshot = parseSnapshot(attempt.getPaperSnapshotJson());
-        if (mistakeBookService != null) {
+        if (mistakeBookService != null && areAnswersReleasedForExaminee(attempt)) {
             mistakeBookService.syncFromGradedAttempt(attempt, snapshot, answers);
         }
         return buildReportResponse(currentUser, attempt, snapshot, answers);
@@ -763,6 +771,44 @@ public class ExamGradingService {
                     && kbPermissionService.isGroupAdminOrOwner(currentUser.userId(), paper.getTargetGroupId());
         }
         return Objects.equals(attempt.getUserId(), currentUser.userId());
+    }
+
+    /**
+     * P0-1: 校验当前用户是否有权查看该答卷的标准答案、解析与评分标准。
+     * 工作组统考管理员/出卷人随时可看；普通考生受 AFTER_DEADLINE 与 MANUAL 答案公开策略严格约束。
+     */
+    private void requireAnswersReleased(AuthenticatedUser currentUser, ExamAttempt attempt) {
+        if (!"GROUP".equalsIgnoreCase(attempt.getExamScope()) || canManualAdjust(currentUser, attempt)) {
+            return;
+        }
+        String policy = attempt.getAnswerReleasePolicy();
+        if ("MANUAL".equalsIgnoreCase(policy)) {
+            throw BusinessException.forbidden(40344, "该工作组统考设置为管理员手动公开答案，当前暂不可查看标准答案与解析");
+        }
+        if ("AFTER_DEADLINE".equalsIgnoreCase(policy)) {
+            ExamPaper paper = paperMapper.selectById(attempt.getPaperId());
+            if (paper != null && paper.getDeadlineAt() != null && LocalDateTime.now().isBefore(paper.getDeadlineAt())) {
+                throw BusinessException.forbidden(40344, "该工作组统考设置为截止后统一公开答案与解析");
+            }
+        }
+    }
+
+    /**
+     * 判断该答卷的答案是否已对普通考生公开（用于控制错题本快照同步时机，防止未公开前借错题本泄题）。
+     */
+    private boolean areAnswersReleasedForExaminee(ExamAttempt attempt) {
+        if (!"GROUP".equalsIgnoreCase(attempt.getExamScope())) {
+            return true;
+        }
+        String policy = attempt.getAnswerReleasePolicy();
+        if ("MANUAL".equalsIgnoreCase(policy)) {
+            return false;
+        }
+        if ("AFTER_DEADLINE".equalsIgnoreCase(policy)) {
+            ExamPaper paper = paperMapper.selectById(attempt.getPaperId());
+            return paper == null || paper.getDeadlineAt() == null || !LocalDateTime.now().isBefore(paper.getDeadlineAt());
+        }
+        return true;
     }
 
     // ==================== Normalization & Utility Helpers ====================
