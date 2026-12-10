@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { AlertCircle, Calculator, Coins, Loader2, Sparkles } from 'lucide-vue-next'
@@ -149,6 +149,13 @@ function goConfigureVisionProvider() {
   emit('update:visible', false)
   void router.push('/settings/providers')
 }
+
+onBeforeUnmount(() => {
+  if (reestimateTimer !== null) {
+    window.clearTimeout(reestimateTimer)
+    reestimateTimer = null
+  }
+})
 </script>
 
 <template>

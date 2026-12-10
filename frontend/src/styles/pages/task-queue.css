@@ -159,6 +159,13 @@
   font-weight: 600;
   cursor: pointer;
   padding: 0;
+  white-space: nowrap;
+}
+
+.tasks-page.is-dark .retry-link-btn,
+.tasks-page.is-dark .err-summary,
+.tasks-page.is-dark .inspect-err-box {
+  color: #f87171;
 }
 
 .retry-link-btn:hover {

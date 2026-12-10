@@ -797,6 +797,9 @@ public class AsyncTaskService {
     @Transactional
     public TaskDtos.TaskResponse cancelTask(AuthenticatedUser currentUser, String taskUuid) {
         AsyncTask task = requireOwnedTask(currentUser, taskUuid);
+        if (task.getKbId() != null && kbPermissionService != null) {
+            kbPermissionService.requireEditAccess(currentUser, task.getKbId());
+        }
         if ("COMPLETED".equals(task.getStatus()) || "FAILED".equals(task.getStatus()) || "CANCELLED".equals(task.getStatus())) {
             throw BusinessException.badRequest(40051, "任务已处于终态（" + task.getStatus() + "），无需取消");
         }

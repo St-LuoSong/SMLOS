@@ -517,6 +517,24 @@ public class AiProviderService {
         while (trimmed.endsWith("/") && trimmed.length() > 1) {
             trimmed = trimmed.substring(0, trimmed.length() - 1);
         }
+        try {
+            java.net.URI uri = java.net.URI.create(trimmed);
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(java.util.Locale.ROOT) : "";
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(java.util.Locale.ROOT) : "";
+            if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                throw BusinessException.badRequest(40014, "模型网关 Base URL 仅支持 http/https 协议");
+            }
+            if (host.isBlank()
+                    || host.equals("169.254.169.254")
+                    || host.startsWith("169.254.")
+                    || host.equals("metadata.google.internal")
+                    || host.equals("metadata.goog")
+                    || host.equals("0.0.0.0")) {
+                throw BusinessException.badRequest(40015, "不允许将模型网关 Base URL 指向云元数据或非法地址");
+            }
+        } catch (IllegalArgumentException ex) {
+            throw BusinessException.badRequest(40014, "模型网关 Base URL 格式不合法：" + ex.getMessage());
+        }
         return trimmed;
     }
 

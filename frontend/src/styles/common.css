@@ -76,6 +76,16 @@ html.dark .smlos-surface-card {
   border-radius: 999px;
 }
 
+/* 通用表格操作列防折行工具类 */
+.table-action-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
 /* ============================================================================
  * 高保真结构化 Markdown 通用渲染样式（GitHub Callout / 复杂合并表 / 代码块高亮 / 鉴权图）
  * 统一适配日间浅色与夜间深色双主题

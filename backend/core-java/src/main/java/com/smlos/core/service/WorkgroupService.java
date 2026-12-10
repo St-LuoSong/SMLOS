@@ -573,6 +573,11 @@ public class WorkgroupService {
         if (!"PUBLISHED".equalsIgnoreCase(paper.getStatus())) {
             throw BusinessException.badRequest(40068, "请先在考前预览页审核并发布该试卷后再推送至工作组");
         }
+        if ("GROUP".equalsIgnoreCase(paper.getExamScope())
+                && paper.getTargetGroupId() != null
+                && !Objects.equals(paper.getTargetGroupId(), groupId)) {
+            throw BusinessException.conflict(40963, "该试卷已发布至其他工作组，请重新生成试卷后再发布");
+        }
 
         String policy = request != null && request.answerReleasePolicy() != null && !request.answerReleasePolicy().isBlank()
                 ? request.answerReleasePolicy().trim().toUpperCase(Locale.ROOT)

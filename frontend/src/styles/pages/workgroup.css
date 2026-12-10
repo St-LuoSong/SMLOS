@@ -143,7 +143,20 @@
 
 .wg-role-chip.role-viewer {
   background: rgba(148, 163, 184, 0.18);
-  color: #64748b;
+  color: var(--color-text-secondary);
+}
+
+.wg-page.is-dark .wg-role-chip.role-owner {
+  color: #fbbf24;
+}
+.wg-page.is-dark .wg-role-chip.role-admin {
+  color: #c4b5fd;
+}
+.wg-page.is-dark .wg-role-chip.role-editor {
+  color: #93c5fd;
+}
+.wg-page.is-dark .wg-role-chip.role-viewer {
+  color: #cbd5e1;
 }
 
 .wg-main {
@@ -396,7 +409,7 @@
 
 .wg-perm-badge.perm-read {
   background: rgba(148, 163, 184, 0.18);
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .wg-perm-badge.perm-edit {
@@ -407,6 +420,14 @@
 .wg-perm-badge.perm-manage {
   background: rgba(124, 77, 255, 0.15);
   color: #7c3aed;
+}
+
+.wg-page.is-dark .wg-perm-badge.perm-edit {
+  color: #93c5fd;
+}
+
+.wg-page.is-dark .wg-perm-badge.perm-manage {
+  color: #c4b5fd;
 }
 
 .wg-mini-del {
@@ -469,11 +490,14 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .wg-member-sub {
   font-size: 12px;
   color: var(--color-text-muted);
+  white-space: nowrap;
 }
 
 .wg-me-tag {
@@ -483,11 +507,20 @@
   color: #059669;
   font-size: 10.5px;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wg-page.is-dark .wg-me-tag {
+  color: #34d399;
 }
 
 .wg-row-acts {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
   gap: 8px;
 }
 

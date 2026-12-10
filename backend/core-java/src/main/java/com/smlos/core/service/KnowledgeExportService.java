@@ -282,6 +282,9 @@ public class KnowledgeExportService {
         if (!currentUser.userId().equals(task.getUserId())) {
             throw BusinessException.forbidden(40315, "无权下载他人的导出文件");
         }
+        if (task.getKbId() != null && kbPermissionService != null) {
+            kbPermissionService.requireReadAccess(currentUser, task.getKbId());
+        }
         if (!"DOC_EXPORT".equalsIgnoreCase(task.getTaskType())) {
             throw BusinessException.badRequest(40061, "该任务不是文档导出任务");
         }

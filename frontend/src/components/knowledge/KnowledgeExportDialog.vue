@@ -114,6 +114,7 @@ const exporting = ref(false)
 const activeTask = ref<AsyncTaskItem | null>(null)
 const downloading = ref(false)
 let pollTimer: number | null = null
+let syncCheckTimer: number | null = null
 
 function buildDedupedTree(
   nodes: KbNodeItem[],
@@ -254,7 +255,11 @@ function syncTreeSelectionFromProps() {
   pptxSlides.value = []
   treeRenderKey.value += 1
   void nextTick(() => {
-    window.setTimeout(() => {
+    if (syncCheckTimer !== null) {
+      window.clearTimeout(syncCheckTimer)
+    }
+    syncCheckTimer = window.setTimeout(() => {
+      syncCheckTimer = null
       treeRef.value?.setCheckedKeys(checkedDisplayIds.value)
     }, 40)
   })
@@ -443,6 +448,10 @@ async function handleDownloadExport() {
 
 onBeforeUnmount(() => {
   stopPolling()
+  if (syncCheckTimer !== null) {
+    window.clearTimeout(syncCheckTimer)
+    syncCheckTimer = null
+  }
 })
 </script>
 

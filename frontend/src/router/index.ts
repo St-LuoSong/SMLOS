@@ -1,20 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/layouts/AppShell.vue'
-import DashboardView from '@/views/dashboard/DashboardView.vue'
-import WorkgroupView from '@/views/collaboration/WorkgroupView.vue'
-import LoginView from '@/views/auth/LoginView.vue'
-import RegisterView from '@/views/auth/RegisterView.vue'
-import ProfileView from '@/views/settings/ProfileView.vue'
-import ProviderCenterView from '@/views/settings/ProviderCenterView.vue'
-import KnowledgeListView from '@/views/knowledge/KnowledgeListView.vue'
-import KnowledgeDetailView from '@/views/knowledge/KnowledgeDetailView.vue'
-import TaskCenterView from '@/views/tasks/TaskCenterView.vue'
-import AssistantView from '@/views/assistant/AssistantView.vue'
-import ExamCenterView from '@/views/exams/ExamCenterView.vue'
-import ExamPreviewView from '@/views/exams/ExamPreviewView.vue'
-import ExamTakingView from '@/views/exams/ExamTakingView.vue'
-import ExamReportView from '@/views/exams/ExamReportView.vue'
-import MistakeBookView from '@/views/exams/MistakeBookView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
 
@@ -22,19 +7,19 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'login',
-    component: LoginView,
+    component: () => import('@/views/auth/LoginView.vue'),
     meta: { title: '登录', public: true },
   },
   {
     path: '/register',
     name: 'register',
-    component: RegisterView,
+    component: () => import('@/views/auth/RegisterView.vue'),
     meta: { title: '注册', public: true },
   },
   {
     path: '/exams/attempts/:attemptId',
     name: 'exam-taking',
-    component: ExamTakingView,
+    component: () => import('@/views/exams/ExamTakingView.vue'),
     meta: { title: '在线专注答题工作台', group: '试题训练' },
   },
   {
@@ -44,73 +29,73 @@ const routes: RouteRecordRaw[] = [
       {
         path: '',
         name: 'dashboard',
-        component: DashboardView,
+        component: () => import('@/views/dashboard/DashboardView.vue'),
         meta: { title: '学习工作台', group: '工作台' },
       },
       {
         path: 'knowledge',
         name: 'knowledge',
-        component: KnowledgeListView,
+        component: () => import('@/views/knowledge/KnowledgeListView.vue'),
         meta: { title: '我的知识库', group: '知识管理' },
       },
       {
         path: 'knowledge/:kbId',
         name: 'knowledge-detail',
-        component: KnowledgeDetailView,
+        component: () => import('@/views/knowledge/KnowledgeDetailView.vue'),
         meta: { title: '课程知识库详情', group: '知识管理' },
       },
       {
         path: 'tasks',
         name: 'tasks',
-        component: TaskCenterView,
+        component: () => import('@/views/tasks/TaskCenterView.vue'),
         meta: { title: '解析与异步任务', group: '知识管理' },
       },
       {
         path: 'exams',
         name: 'exams',
-        component: ExamCenterView,
+        component: () => import('@/views/exams/ExamCenterView.vue'),
         meta: { title: '智能组卷与题库中心', group: '试题训练' },
       },
       {
         path: 'exams/:paperId/preview',
         name: 'exam-preview',
-        component: ExamPreviewView,
+        component: () => import('@/views/exams/ExamPreviewView.vue'),
         meta: { title: '考前预览与审核编辑', group: '试题训练' },
       },
       {
         path: 'exams/attempts/:attemptId/report',
         name: 'exam-report',
-        component: ExamReportView,
+        component: () => import('@/views/exams/ExamReportView.vue'),
         meta: { title: '批改报告与复核调分', group: '试题训练' },
       },
       {
         path: 'mistakes',
         name: 'mistakes',
-        component: MistakeBookView,
+        component: () => import('@/views/exams/MistakeBookView.vue'),
         meta: { title: '错题本与薄弱点复盘', group: '试题训练' },
       },
       {
         path: 'assistant',
         name: 'assistant',
-        component: AssistantView,
+        component: () => import('@/views/assistant/AssistantView.vue'),
         meta: { title: 'AI 学习助手', group: 'AI 学习' },
       },
       {
         path: 'collaboration',
         name: 'collaboration',
-        component: WorkgroupView,
+        component: () => import('@/views/collaboration/WorkgroupView.vue'),
         meta: { title: '工作组与共享空间', group: '协作空间' },
       },
       {
         path: 'settings/providers',
         name: 'providers',
-        component: ProviderCenterView,
+        component: () => import('@/views/settings/ProviderCenterView.vue'),
         meta: { title: 'AI 模型配置中心', group: '系统设置' },
       },
       {
         path: 'settings/profile',
         name: 'profile',
-        component: ProfileView,
+        component: () => import('@/views/settings/ProfileView.vue'),
         meta: { title: '个人中心与外观偏好', group: '系统设置' },
       },
     ],

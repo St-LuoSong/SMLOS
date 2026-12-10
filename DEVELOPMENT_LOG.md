@@ -43,6 +43,12 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-10
+- **全栈深度体检 · 第三批 P2 路由拆包、安全边界加固、暗黑色彩防折行与死代码清理（`P2-1`~`P2-4`）**
+  - **前端路由懒加载拆包瘦身（`P2-1`）**：`router/index.ts` 将 15 个页面视图全部改为动态 `() => import(...)` 按需拆包，入口主 JS 体积由 `3,712.84 kB` 降至 `1,173.13 kB`（gzip `1,200 kB → 388 kB`，**降幅 68%**）。
+  - **顶栏/表格防折行与残余暗黑色彩收口（`P2-2`）**：`AppTopbar.vue`、`workgroup.css`、`task-queue.css` 与 `common.css` 补全 `white-space: nowrap` / `.table-action-row` 及深色高对比色彩变量。
+  - **后端 SSRF 与权限边界加固（`P2-3`）**：`AiProviderService.normalizeBaseUrl` 禁止非法协议与云元数据地址（`169.254.169.254`/`metadata.google.internal`/`0.0.0.0`）；`AsyncTaskService.cancelTask` 与 `KnowledgeExportService.openExportedFileForDownload` 复核实时知识库权限；`WorkgroupService.publishGroupExam` 阻断同一份试卷静默覆盖跨工作组 `targetGroupId`（`409/40963`）。
+  - **死代码与残留定时器清理（`P2-4`）**：删除未引用的遗留占位页 `ModulePlaceholderView.vue`，移除 `doc_export.py` 冗余 `import subprocess`，为 `VisionEnhanceDialog.vue` 与 `KnowledgeExportDialog.vue` 补齐 `onBeforeUnmount` 定时器回收。
+  - **全栈三端验证**：`npm --prefix frontend run build` 0 错误（`21.70s`）、`mvn test -DskipITs` **61/61 通过**（`19.30s`）、`pytest` **35/35 通过**（`9.23s`）。
 - **全栈深度体检 · 第二批 P1 权限闭环、前端门控、弹窗滚屏、静默报错与内存泄漏修复（`P1-1`~`P1-9`）**
   - **后端共享知识库权限对齐（`P1-1` / `P1-2`）**：
     - `AsyncTaskService.java`：注入 `KbPermissionService`，将 `triggerFileParse`、`triggerFileStage2Deepening`、`estimateFileVisionEnhance`、`triggerFileVisionEnhance` 统一由 `ownerUserId` 改为 `requireEditAccess`，并在 `retryTask` 补齐 `DOC_VISION_ENHANCE` 重试支持，彻底打通共享 `EDITOR`/`ADMIN` 上传解析与重试链路。

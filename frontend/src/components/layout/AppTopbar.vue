@@ -504,6 +504,8 @@ onBeforeUnmount(() => {
   background: linear-gradient(135deg, rgba(79, 110, 247, 0.12), rgba(124, 77, 255, 0.14));
   color: var(--color-accent);
   border: 1px solid rgba(124, 77, 255, 0.2);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .icon-pill-btn {
@@ -569,6 +571,8 @@ onBeforeUnmount(() => {
 .theme-text,
 .user-name {
   font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .user-avatar-img,
@@ -603,6 +607,8 @@ onBeforeUnmount(() => {
   background-color: var(--color-primary-soft);
   color: var(--color-primary);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dropdown-row {
