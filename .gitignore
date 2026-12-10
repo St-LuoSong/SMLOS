@@ -12,6 +12,7 @@ desktop.ini
 .env
 .env.local
 .env.*.local
+pwd.txt
 
 # 日志文件
 logs/

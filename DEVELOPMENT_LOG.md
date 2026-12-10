@@ -43,6 +43,10 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-10
+- **云服务器生产安全部署完成（公网 HTTP 80 端口反代）**
+  - **新增生产安全编排（`deploy/prod/`）**：落地 `docker-compose.prod.yml`、`Dockerfile.core-java`（JDK 21 JRE Alpine + 阿里云源 + 非 root 运行）、`Dockerfile.ai-python`（Python 3.12 Slim + 清华源 + `fonts-wqy-zenhei` 中文字体）、`Dockerfile.litellm`（`uv` 轻量构建 MIT LiteLLM Proxy）、`Dockerfile.web` 与 `nginx.prod.conf`（SPA 回退、Gzip、200MB 上传上限、SSE `/api/v1/tasks/stream` 与 `/api/v1/chat/sessions/.../messages/stream` 零缓冲透传）。
+  - **安全隔离与密钥加固**：`.gitignore` 新增 `pwd.txt` 防止敏感凭证误提交；清理旧项目容器/镜像/数据卷释放内存，全套 9 个 SMLOS 容器全部运行于私有桥接网络 `smlos-net`，数据库/缓存/向量库/对象存储/LiteLLM/AI 引擎均不暴露公网端口；云端 `/opt/smlos/.env`（`chmod 600`）全部使用 `openssl rand` 生成高强度随机生产密钥；宿主机 Nginx 80 端口反代至 `127.0.0.1:18080`。
+  - **公网 E2E 实测（5/5 全部通过）**：`GET /` `200`、`GET /api/health` `UP`（`mysql`/`valkey`/`minio`/`aiPython`/`litellm` 全绿）、管理员 `POST /api/v1/auth/login` `200`、鉴权业务接口全 `200`、未登录访问受保护路由 `401` 拦截；实机稳定剩余内存 `1.5 GiB`（+ `3.5 GiB` Swap）、剩余磁盘 `19 GiB`。
 - **全栈深度体检 · 第三批 P2 路由拆包、安全边界加固、暗黑色彩防折行与死代码清理（`P2-1`~`P2-4`）**
   - **前端路由懒加载拆包瘦身（`P2-1`）**：`router/index.ts` 将 15 个页面视图全部改为动态 `() => import(...)` 按需拆包，入口主 JS 体积由 `3,712.84 kB` 降至 `1,173.13 kB`（gzip `1,200 kB → 388 kB`，**降幅 68%**）。
   - **顶栏/表格防折行与残余暗黑色彩收口（`P2-2`）**：`AppTopbar.vue`、`workgroup.css`、`task-queue.css` 与 `common.css` 补全 `white-space: nowrap` / `.table-action-row` 及深色高对比色彩变量。
