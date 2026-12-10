@@ -105,8 +105,9 @@ const isDark = computed(() => themeStore.resolvedTheme === 'dark')
 const kbId = computed(() => String(route.params.kbId || ''))
 const loading = ref(false)
 const kb = ref<KnowledgeBaseItem | null>(null)
-const canEditKb = computed(() => kb.value?.canEdit !== false)
-const canManageKb = computed(() => kb.value?.canManage !== false)
+const accessRevoked = ref(false)
+const canEditKb = computed(() => Boolean(kb.value?.canEdit))
+const canManageKb = computed(() => Boolean(kb.value?.canManage))
 const files = ref<KbSourceFileItem[]>([])
 const outlineTree = ref<KbNodeItem[]>([])
 const outlineLoading = ref(false)
@@ -519,6 +520,7 @@ async function loadData() {
       fetchKbOutline(kbId.value),
     ])
     kb.value = detail
+    accessRevoked.value = false
     files.value = fileList
     outlineTree.value = outline.tree
 
@@ -533,7 +535,11 @@ async function loadData() {
     if (outline.totalNodes === 0 && fileList.length === 0) {
       activeTab.value = 'files'
     }
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.response?.status === 403) {
+      accessRevoked.value = true
+      kb.value = null
+    }
     ElMessage.error(extractApiError(error, '加载知识库详情失败'))
   } finally {
     loading.value = false
@@ -1034,6 +1040,10 @@ function handleAskAiMindmap() {
  * ============================================================================ */
 
 function enterEditMode(appendNewSection = false) {
+  if (!canEditKb.value) {
+    ElMessage.warning('您当前仅有只读权限，无法编辑该知识库文档')
+    return
+  }
   const doc = activeDoc.value
   if (!doc) {
     ElMessage.info('请先上传并解析至少一份课程文档')
@@ -1475,6 +1485,7 @@ onBeforeUnmount(() => {
         :outline-tree="outlineTree"
         :files="files"
         :is-dark="isDark"
+        :can-edit="canEditKb"
         @refresh="loadData"
         @ask-ai-node="askAiAboutKb($event)"
         @download-file="(fid, fname) => handleDownloadByFileId(fid, fname)"
@@ -1737,7 +1748,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="sidebar-footer">
+          <div v-if="canEditKb" class="sidebar-footer">
             <button
               type="button"
               class="sidebar-add-btn"
@@ -1844,9 +1855,15 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="doc-header-actions">
-                  <button v-if="canEditKb" type="button" class="doc-act-btn" @click="enterEditMode(false)">
+                  <button
+                    v-if="canEditKb"
+                    type="button"
+                    class="doc-act-btn"
+                    title="在当前浏览器中快速编辑本地修订草稿；如需云端版本化同步与团队协作，请切至「结构化知识树」在线文档编辑"
+                    @click="enterEditMode(false)"
+                  >
                     <Pencil :size="13" />
-                    <span>编辑文档</span>
+                    <span>编辑本地草稿</span>
                   </button>
                   <button
                     type="button"
@@ -1911,11 +1928,12 @@ onBeforeUnmount(() => {
                 ref="readerScrollRef"
                 class="doc-reading-scroll"
                 @click="handleReaderContentClick"
-                @dblclick="enterEditMode(false)"
+                @dblclick="canEditKb && enterEditMode(false)"
               >
                 <!-- 仅针对含数学公式/扫描复杂页的 PDF 展示按需 Vision 精细解析入口（简单文档完全零打扰） -->
                 <div
                   v-if="
+                    canEditKb &&
                     activeSourceFileMeta &&
                     activeSourceFileMeta.fileExt.toLowerCase() === 'pdf' &&
                     activeSourceFileMeta.stage1Status === 'COMPLETED' &&
@@ -2234,7 +2252,7 @@ onBeforeUnmount(() => {
                     当前状态：{{ stage1Label(activeDoc.stage1Status).text }}。你可以在「原始资料留存库」触发解析，或直接点击「编辑文档」撰写笔记。
                   </p>
                   <div class="reader-empty-actions">
-                    <button type="button" class="doc-act-btn is-ai" @click="enterEditMode(false)">
+                    <button v-if="canEditKb" type="button" class="doc-act-btn is-ai" @click="enterEditMode(false)">
                       <Pencil :size="13" />
                       <span>直接开始撰写</span>
                     </button>
@@ -2314,6 +2332,7 @@ onBeforeUnmount(() => {
       <!-- TAB 2: 原始资料留存库（完整保留原有真实上传/解析/下载/删除功能） -->
       <div v-else class="files-tab-stack">
         <section
+          v-if="canEditKb"
           class="upload-dropzone"
           :class="{ 'is-dragging': isDragging, 'is-uploading': uploading }"
           @dragover.prevent="isDragging = true"
@@ -2408,6 +2427,7 @@ onBeforeUnmount(() => {
                     {{ row.visionEnhanced ? '已还原 LaTeX' : `${row.complexPageCount} 页复杂公式` }}
                   </span>
                   <el-button
+                    v-if="canEditKb"
                     link
                     type="primary"
                     size="small"
@@ -2426,6 +2446,7 @@ onBeforeUnmount(() => {
                   <span class="stage2-text">{{ stage2Label(row.stage2Status) }}</span>
                   <el-button
                     v-if="
+                      canEditKb &&
                       row.stage1Status === 'COMPLETED' &&
                       row.stage2Status !== 'EXTRACTING'
                     "
@@ -2454,6 +2475,7 @@ onBeforeUnmount(() => {
             <el-table-column label="操作" width="225" align="right">
               <template #default="{ row }">
                 <el-button
+                  v-if="canEditKb"
                   link
                   type="success"
                   :loading="reparsingId === row.id"
@@ -2471,7 +2493,7 @@ onBeforeUnmount(() => {
                   <Download :size="14" style="margin-right: 3px" />
                   下载原件
                 </el-button>
-                <el-button link type="danger" @click="openDeleteDialog(row)">
+                <el-button v-if="canManageKb" link type="danger" @click="openDeleteDialog(row)">
                   <Trash2 :size="14" />
                 </el-button>
               </template>

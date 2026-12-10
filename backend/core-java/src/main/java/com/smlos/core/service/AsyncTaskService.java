@@ -19,6 +19,7 @@ import com.smlos.core.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +54,9 @@ public class AsyncTaskService {
     private final TaskSseHub taskSseHub;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private KbPermissionService kbPermissionService;
 
     public AsyncTaskService(
             AsyncTaskMapper asyncTaskMapper,
@@ -169,13 +173,7 @@ public class AsyncTaskService {
     }
 
     public TaskDtos.TaskResponse triggerFileParse(AuthenticatedUser currentUser, Long kbId, Long fileId) {
-        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
-        if (kb == null) {
-            throw BusinessException.notFound(40420, "知识库不存在");
-        }
-        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
-            throw BusinessException.forbidden(40310, "无权操作他人的知识库");
-        }
+        KnowledgeBase kb = requireEditableKb(currentUser, kbId);
         KbSourceFile file = sourceFileMapper.selectById(fileId);
         if (file == null || !kbId.equals(file.getKbId())) {
             throw BusinessException.notFound(40421, "原始资料文件不存在");
@@ -190,13 +188,7 @@ public class AsyncTaskService {
             Long fileId,
             TaskDtos.Stage2TriggerRequest request
     ) {
-        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
-        if (kb == null) {
-            throw BusinessException.notFound(40420, "知识库不存在");
-        }
-        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
-            throw BusinessException.forbidden(40310, "无权操作他人的知识库");
-        }
+        KnowledgeBase kb = requireEditableKb(currentUser, kbId);
         KbSourceFile file = sourceFileMapper.selectById(fileId);
         if (file == null || !kbId.equals(file.getKbId())) {
             throw BusinessException.notFound(40421, "原始资料文件不存在");
@@ -299,13 +291,7 @@ public class AsyncTaskService {
             Boolean onlyComplex,
             Long requestedProviderId
     ) {
-        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
-        if (kb == null) {
-            throw BusinessException.notFound(40420, "知识库不存在");
-        }
-        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
-            throw BusinessException.forbidden(40310, "无权访问该知识库");
-        }
+        requireEditableKb(currentUser, kbId);
         KbSourceFile file = sourceFileMapper.selectById(fileId);
         if (file == null || !kbId.equals(file.getKbId())) {
             throw BusinessException.notFound(40421, "原始资料文件不存在");
@@ -397,13 +383,7 @@ public class AsyncTaskService {
             Long fileId,
             TaskDtos.VisionEnhanceTriggerRequest request
     ) {
-        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
-        if (kb == null) {
-            throw BusinessException.notFound(40420, "知识库不存在");
-        }
-        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
-            throw BusinessException.forbidden(40310, "无权操作该知识库");
-        }
+        KnowledgeBase kb = requireEditableKb(currentUser, kbId);
         KbSourceFile file = sourceFileMapper.selectById(fileId);
         if (file == null || !kbId.equals(file.getKbId())) {
             throw BusinessException.notFound(40421, "原始资料文件不存在");
@@ -774,7 +754,44 @@ public class AsyncTaskService {
                     new TaskDtos.Stage2TriggerRequest(pageStart, pageEnd, customInstruction)
             );
         }
+        if ("DOC_VISION_ENHANCE".equalsIgnoreCase(task.getTaskType())) {
+            Map<String, Object> oldPayload = readMap(task.getPayloadJson());
+            Integer pageStart = oldPayload.get("pageStart") instanceof Number n ? n.intValue() : null;
+            Integer pageEnd = oldPayload.get("pageEnd") instanceof Number n ? n.intValue() : null;
+            Boolean onlyComplex = oldPayload.get("onlyComplex") instanceof Boolean b ? b : Boolean.TRUE;
+            Long providerId = null;
+            if (oldPayload.get("providerId") != null) {
+                try {
+                    providerId = Long.parseLong(String.valueOf(oldPayload.get("providerId")));
+                } catch (NumberFormatException ignored) {
+                    // ignore
+                }
+            }
+            String customInstruction = oldPayload.get("customInstruction") != null
+                    ? String.valueOf(oldPayload.get("customInstruction"))
+                    : null;
+            return triggerFileVisionEnhance(
+                    currentUser,
+                    task.getKbId(),
+                    fileId,
+                    new TaskDtos.VisionEnhanceTriggerRequest(pageStart, pageEnd, onlyComplex, providerId, customInstruction)
+            );
+        }
         return triggerFileParse(currentUser, task.getKbId(), fileId);
+    }
+
+    private KnowledgeBase requireEditableKb(AuthenticatedUser currentUser, Long kbId) {
+        if (kbPermissionService != null) {
+            return kbPermissionService.requireEditAccess(currentUser, kbId);
+        }
+        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
+        if (kb == null) {
+            throw BusinessException.notFound(40420, "知识库不存在");
+        }
+        if (!currentUser.userId().equals(kb.getOwnerUserId())) {
+            throw BusinessException.forbidden(40310, "无权操作他人的知识库");
+        }
+        return kb;
     }
 
     @Transactional

@@ -5,11 +5,19 @@
 [data-theme='dark'] .el-popper.is-light,
 [data-theme='dark'] .el-dropdown__popper,
 [data-theme='dark'] .el-dialog,
-[data-theme='dark'] .el-drawer {
+[data-theme='dark'] .el-drawer,
+[data-theme='dark'] .el-message-box,
+[data-theme='dark'] .el-picker-panel {
   background-color: var(--color-surface-raised);
   border-color: var(--color-border);
   color: var(--color-text);
   box-shadow: var(--shadow-popover);
+}
+
+[data-theme='dark'] .el-message-box__title,
+[data-theme='dark'] .el-message-box__content,
+[data-theme='dark'] .el-picker-panel__body {
+  color: var(--color-text);
 }
 
 [data-theme='dark'] .el-dropdown-menu {
@@ -23,9 +31,18 @@
 
 [data-theme='dark'] .el-table,
 [data-theme='dark'] .el-table tr,
-[data-theme='dark'] .el-table th.el-table__cell {
+[data-theme='dark'] .el-table th.el-table__cell,
+[data-theme='dark'] .el-table td.el-table__cell,
+[data-theme='dark'] .el-table-fixed-column--right,
+[data-theme='dark'] .el-table-fixed-column--left {
   background-color: var(--color-surface);
   color: var(--color-text);
+  border-bottom-color: var(--color-border);
+}
+
+[data-theme='dark'] .el-table__body tr:hover > td.el-table__cell,
+[data-theme='dark'] .el-table__body tr.hover-row > td.el-table__cell {
+  background-color: var(--color-hover);
 }
 
 [data-theme='dark'] .el-input__wrapper,

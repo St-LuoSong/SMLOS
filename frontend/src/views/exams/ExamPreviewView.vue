@@ -284,8 +284,10 @@ async function handleDeleteQuestion(q: PreviewQuestionItem) {
     await deleteExamQuestion(paperId.value, q.id)
     ElMessage.success('已删除该题并更新总分')
     await loadPreview()
-  } catch {
-    // cancelled
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(extractApiError(error, '删除题目失败'))
+    }
   }
 }
 

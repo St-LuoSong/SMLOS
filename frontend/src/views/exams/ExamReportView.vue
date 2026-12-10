@@ -190,8 +190,8 @@ async function openRegradeDialog() {
       chatProviders.value = list.filter(
         (p) => p.enabled && (p.modelCapability === 'CHAT' || p.modelCapability === 'REASONING'),
       )
-    } catch {
-      // ignore
+    } catch (error) {
+      ElMessage.error(extractApiError(error, '加载可用 AI 批改模型列表失败'))
     }
   }
 }
@@ -277,7 +277,13 @@ function scrollToQuestion(qid: string) {
   }
 }
 
+function revokeHandwritingUrls() {
+  Object.values(handwritingUrls.value).forEach((url) => URL.revokeObjectURL(url))
+  handwritingUrls.value = {}
+}
+
 watch(attemptId, () => {
+  revokeHandwritingUrls()
   void loadReport()
 })
 
@@ -286,7 +292,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  Object.values(handwritingUrls.value).forEach((url) => URL.revokeObjectURL(url))
+  revokeHandwritingUrls()
 })
 </script>
 

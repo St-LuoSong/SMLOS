@@ -115,11 +115,19 @@ const HEADER_BG_SWATCHES = [
   { label: '清除', value: '' },
 ]
 
-const props = defineProps<{
-  kbId: string
-  nodeId: string
-  isDark: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    kbId: string
+    nodeId: string
+    isDark: boolean
+    canEdit?: boolean
+  }>(),
+  {
+    canEdit: true,
+  },
+)
+
+const effectiveCanEdit = ref(props.canEdit)
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -282,15 +290,22 @@ function applyServerDocument(detail: NodeDocumentDetail) {
 }
 
 async function sendHeartbeat() {
+  if (!effectiveCanEdit.value) return
   try {
     activeEditors.value = await sendNodeEditingHeartbeat(props.kbId, props.nodeId)
-  } catch {
-    // non-fatal presence error
+  } catch (err: any) {
+    if (err?.response?.status === 403) {
+      effectiveCanEdit.value = false
+      dirty.value = false
+      editor.value?.setEditable(false)
+      saveStatusText.value = '编辑权限已收回 · 已切换只读'
+      ElMessage.warning('您在当前知识库的编辑权限已被变更或收回，已自动切换为只读模式')
+    }
   }
 }
 
 function scheduleAutoSave() {
-  if (conflictVisible.value) return
+  if (!effectiveCanEdit.value || conflictVisible.value) return
   if (autoSaveTimer !== null) {
     window.clearTimeout(autoSaveTimer)
   }
@@ -315,6 +330,11 @@ async function performSave(options?: {
   closeAfter?: boolean
 }) {
   if (!editor.value || saving.value) return
+  if (!effectiveCanEdit.value) {
+    dirty.value = false
+    ElMessage.warning('当前处于只读模式，无法保存修改')
+    return
+  }
   if (!docTitle.value.trim()) {
     ElMessage.warning('文档标题不能为空')
     return
@@ -379,6 +399,12 @@ async function performSave(options?: {
       conflictSnapshot.value = respData.data as VersionConflictSnapshot
       conflictVisible.value = true
       saveStatusText.value = `版本冲突（服务端已更新至 v${conflictSnapshot.value.latestVersion}）`
+    } else if (err?.response?.status === 403) {
+      effectiveCanEdit.value = false
+      dirty.value = false
+      editor.value?.setEditable(false)
+      saveStatusText.value = '权限不足 · 已切换只读'
+      ElMessage.error(extractApiError(err, '您的编辑权限已被收回，无法保存'))
     } else {
       saveStatusText.value = '保存失败，请重试'
       ElMessage.error(extractApiError(err, '保存知识文档失败'))

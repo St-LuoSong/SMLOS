@@ -434,10 +434,24 @@ public class ExamAttemptService {
     }
 
     /**
-     * 授权流式读取手写演算图片（强校验所有权）。
+     * 授权流式读取手写演算图片（支持考生本人、统考出卷人、工作组 OWNER/ADMIN 与系统管理员复核查看）。
      */
     public HandwritingDownload openHandwritingImage(AuthenticatedUser currentUser, Long attemptId, Long questionId) {
-        requireAttemptOwnership(currentUser, attemptId);
+        ExamAttempt attempt = attemptMapper.selectById(attemptId);
+        if (attempt == null) {
+            throw BusinessException.notFound(40441, "答题记录不存在");
+        }
+        boolean allowed = Objects.equals(attempt.getUserId(), currentUser.userId());
+        if (!allowed && "GROUP".equalsIgnoreCase(attempt.getExamScope())) {
+            ExamPaper paper = paperMapper.selectById(attempt.getPaperId());
+            allowed = "ADMIN".equalsIgnoreCase(currentUser.role())
+                    || (paper != null && Objects.equals(paper.getUserId(), currentUser.userId()))
+                    || (paper != null && paper.getTargetGroupId() != null && kbPermissionService != null
+                    && kbPermissionService.isGroupAdminOrOwner(currentUser.userId(), paper.getTargetGroupId()));
+        }
+        if (!allowed) {
+            throw BusinessException.forbidden(40341, "无权访问他人的手写演算图片");
+        }
         ExamAttemptAnswer answer = requireAttemptAnswer(attemptId, questionId);
         if (answer.getHandwritingImageKey() == null || answer.getHandwritingImageKey().isBlank()) {
             throw BusinessException.notFound(40442, "该题尚未上传手写演算图片");

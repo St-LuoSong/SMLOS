@@ -285,13 +285,20 @@ async function handleDeleteMistake(entry: MistakeEntryItem) {
     await deleteMistakeEntry(entry.id)
     ElMessage.success('已移出错题本')
     await loadData()
-  } catch {
-    // cancelled
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(extractApiError(error, '移出错题本失败'))
+    }
   }
 }
 
 function handleGlobalKeydown(evt: KeyboardEvent) {
-  if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === 'k') {
+  const target = evt.target as HTMLElement | null
+  const inEditable =
+    target?.tagName === 'INPUT' ||
+    target?.tagName === 'TEXTAREA' ||
+    target?.isContentEditable
+  if (!inEditable && !evt.ctrlKey && !evt.metaKey && !evt.altKey && evt.key === '/') {
     evt.preventDefault()
     searchInputRef.value?.focus()
   }

@@ -241,6 +241,7 @@ async function handleRetryAllFailed() {
   }
   batchRetrying.value = true
   let okCount = 0
+  let failCount = 0
   try {
     for (const item of failedItems) {
       try {
@@ -248,11 +249,15 @@ async function handleRetryAllFailed() {
         applyTaskUpdate(next)
         okCount++
       } catch {
-        // continue remaining
+        failCount++
       }
     }
-    if (okCount > 0) {
+    if (okCount > 0 && failCount === 0) {
       ElMessage.success(`已重新投递 ${okCount} 个失败解析任务`)
+    } else if (okCount > 0 && failCount > 0) {
+      ElMessage.warning(`已重新投递 ${okCount} 个任务，另有 ${failCount} 个任务重试失败`)
+    } else if (failCount > 0) {
+      ElMessage.error(`全部 ${failCount} 个失败任务重试均未成功，请检查后端或文档状态`)
     }
   } finally {
     batchRetrying.value = false

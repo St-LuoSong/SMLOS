@@ -42,12 +42,18 @@ import {
 } from '@/services/knowledge'
 import { renderSafeMarkdown } from '@/utils/markdown'
 
-const props = defineProps<{
-  kbId: string
-  outlineTree: KbNodeItem[]
-  files: KbSourceFileItem[]
-  isDark: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    kbId: string
+    outlineTree: KbNodeItem[]
+    files: KbSourceFileItem[]
+    isDark: boolean
+    canEdit?: boolean
+  }>(),
+  {
+    canEdit: true,
+  },
+)
 
 const emit = defineEmits<{
   (e: 'refresh'): void
@@ -525,7 +531,7 @@ async function confirmTriggerStage2() {
             }}
           </span>
         </div>
-        <button type="button" class="s2-action-btn" @click="openStage2Dialog(file)">
+        <button v-if="canEdit" type="button" class="s2-action-btn" @click="openStage2Dialog(file)">
           <Wand2 :size="13" />
           <span>{{
             file.stage2Status === 'AWAITING_CONFIRM' ? '选择页码范围并深化' : '启动阶段 2 深化'
@@ -549,11 +555,12 @@ async function confirmTriggerStage2() {
           </div>
 
           <div class="tw-tool-row">
-            <button type="button" class="tw-mini-btn is-primary" @click="openCreateDialog(null)">
+            <button v-if="canEdit" type="button" class="tw-mini-btn is-primary" @click="openCreateDialog(null)">
               <Plus :size="12" />
               <span>新建</span>
             </button>
             <button
+              v-if="canEdit"
               type="button"
               class="tw-mini-btn"
               :class="{ 'is-active': mergeMode }"
@@ -589,7 +596,7 @@ async function confirmTriggerStage2() {
           </div>
           <div v-else class="tw-drag-tip">
             <GripVertical :size="12" />
-            <span>支持直接拖拽节点调整多级归属与排序</span>
+            <span>{{ canEdit ? '支持直接拖拽节点调整多级归属与排序' : '当前为只读权限，可浏览目录与发起 AI 问答' }}</span>
           </div>
         </div>
 
@@ -610,8 +617,8 @@ async function confirmTriggerStage2() {
             highlight-current
             :current-node-key="selectedNode?.id"
             :expand-on-click-node="false"
-            :draggable="!mergeMode"
-            :show-checkbox="mergeMode"
+            :draggable="Boolean(canEdit) && !mergeMode"
+            :show-checkbox="Boolean(canEdit) && mergeMode"
             :check-strictly="true"
             :filter-node-method="filterTreeNode"
             class="tw-el-tree"
@@ -638,7 +645,7 @@ async function confirmTriggerStage2() {
                   class="tw-protected-ic"
                   title="人工已编辑保护"
                 />
-                <span v-if="!mergeMode" class="tw-node-hover-acts" @click.stop>
+                <span v-if="canEdit && !mergeMode" class="tw-node-hover-acts" @click.stop>
                   <button
                     type="button"
                     class="tw-hover-ic"
@@ -677,6 +684,7 @@ async function confirmTriggerStage2() {
           :kb-id="kbId"
           :node-id="selectedNode.id"
           :is-dark="isDark"
+          :can-edit="canEdit"
           @close="isDocEditing = false"
           @saved="emit('refresh')"
           @created-copy="handleCreatedCopy"
@@ -703,6 +711,7 @@ async function confirmTriggerStage2() {
 
             <div class="tw-detail-actions">
               <button
+                v-if="canEdit"
                 type="button"
                 class="tw-act-btn is-doc-edit"
                 @click="isDocEditing = true"
@@ -710,15 +719,15 @@ async function confirmTriggerStage2() {
                 <FilePenLine :size="13" />
                 <span>在线文档编辑</span>
               </button>
-              <button type="button" class="tw-act-btn is-ai" @click="openReorgDialog">
+              <button v-if="canEdit" type="button" class="tw-act-btn is-ai" @click="openReorgDialog">
                 <Sparkles :size="13" />
                 <span>AI 重整本节</span>
               </button>
-              <button type="button" class="tw-act-btn" @click="openEditDialog(selectedNode)">
+              <button v-if="canEdit" type="button" class="tw-act-btn" @click="openEditDialog(selectedNode)">
                 <Pencil :size="13" />
                 <span>属性</span>
               </button>
-              <button type="button" class="tw-act-btn" @click="openSplitDialog(selectedNode)">
+              <button v-if="canEdit" type="button" class="tw-act-btn" @click="openSplitDialog(selectedNode)">
                 <Scissors :size="13" />
                 <span>拆分</span>
               </button>
@@ -731,6 +740,7 @@ async function confirmTriggerStage2() {
                 <span>问 AI</span>
               </button>
               <button
+                v-if="canEdit"
                 type="button"
                 class="tw-act-btn is-danger"
                 @click="handleDeleteNode(selectedNode)"
@@ -772,12 +782,12 @@ async function confirmTriggerStage2() {
           </div>
 
           <!-- 节点正文渲染（支持双击进入 Tiptap+MathLive 编辑态） -->
-          <div class="tw-content-scroll" @dblclick="isDocEditing = true">
+          <div class="tw-content-scroll" @dblclick="canEdit && (isDocEditing = true)">
             <div
               v-if="selectedNode.contentMarkdown"
               ref="docProseRef"
               class="tw-markdown-prose"
-              title="双击正文快速进入 Tiptap + MathLive 在线编辑"
+              :title="canEdit ? '双击正文快速进入 Tiptap + MathLive 在线编辑' : '只读预览'"
               v-html="renderSafeMarkdown(selectedNode.contentMarkdown, false)"
             />
             <div v-else class="tw-no-body">
@@ -789,6 +799,7 @@ async function confirmTriggerStage2() {
               <div class="tw-children-head">
                 <span>下属知识节点（{{ selectedNode.children.length }}）</span>
                 <button
+                  v-if="canEdit"
                   type="button"
                   class="tw-stream-link"
                   @click="openCreateDialog(selectedNode.id)"

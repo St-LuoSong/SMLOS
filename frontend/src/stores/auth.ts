@@ -14,6 +14,7 @@ import {
   type RegisterPayload,
   type UserProfile,
 } from '@/services/auth'
+import { clearAuthorizedImageCache } from '@/services/knowledge'
 import { useThemeStore } from '@/stores/theme'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -46,6 +47,7 @@ export const useAuthStore = defineStore('auth', () => {
     initialized.value = true
     localStorage.removeItem(ACCESS_TOKEN_KEY)
     localStorage.removeItem(REFRESH_TOKEN_KEY)
+    clearAuthorizedImageCache()
   }
 
   function setUser(next: UserProfile) {

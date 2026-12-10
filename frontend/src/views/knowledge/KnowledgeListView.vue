@@ -371,7 +371,12 @@ function jumpToAssistant(item: KnowledgeBaseItem) {
 }
 
 function handleGlobalKeydown(evt: KeyboardEvent) {
-  if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === 'k') {
+  const target = evt.target as HTMLElement | null
+  const inEditable =
+    target?.tagName === 'INPUT' ||
+    target?.tagName === 'TEXTAREA' ||
+    target?.isContentEditable
+  if (!inEditable && !evt.ctrlKey && !evt.metaKey && !evt.altKey && evt.key === '/') {
     evt.preventDefault()
     searchInputRef.value?.focus()
   }
@@ -575,10 +580,11 @@ onBeforeUnmount(() => {
             <button type="button" class="mini-icon-btn" title="基于此库向 AI 提问" @click="jumpToAssistant(kb)">
               <MessageSquareText :size="14" />
             </button>
-            <button type="button" class="mini-icon-btn" title="编辑信息" @click="openEditDialog(kb)">
+            <button v-if="kb.canManage" type="button" class="mini-icon-btn" title="编辑信息" @click="openEditDialog(kb)">
               <Pencil :size="14" />
             </button>
             <button
+              v-if="kb.canManage"
               type="button"
               class="mini-icon-btn"
               :title="kb.archived ? '取消归档' : '归档'"
@@ -587,7 +593,7 @@ onBeforeUnmount(() => {
               <ArchiveRestore v-if="kb.archived" :size="14" />
               <Archive v-else :size="14" />
             </button>
-            <button type="button" class="mini-icon-btn is-danger" title="删除知识库" @click="handleDelete(kb)">
+            <button v-if="kb.canDelete" type="button" class="mini-icon-btn is-danger" title="删除知识库" @click="handleDelete(kb)">
               <Trash2 :size="14" />
             </button>
           </div>
@@ -664,11 +670,11 @@ onBeforeUnmount(() => {
           <template #default="{ row }">
             <div @click.stop>
               <el-button link type="primary" @click="jumpToAssistant(row)">问答</el-button>
-              <el-button link type="primary" @click="openEditDialog(row)">编辑</el-button>
-              <el-button link @click="handleToggleArchive(row)">
+              <el-button v-if="row.canManage" link type="primary" @click="openEditDialog(row)">编辑</el-button>
+              <el-button v-if="row.canManage" link @click="handleToggleArchive(row)">
                 {{ row.archived ? '恢复' : '归档' }}
               </el-button>
-              <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+              <el-button v-if="row.canDelete" link type="danger" @click="handleDelete(row)">删除</el-button>
             </div>
           </template>
         </el-table-column>

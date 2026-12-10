@@ -671,11 +671,26 @@ export async function uploadKbImage(
   return data.data
 }
 
+const AUTHORIZED_IMAGE_CACHE_MAX = 80
 const authorizedImageCache = new Map<string, string>()
 
 /**
- * 通过携带 JWT 的 Axios 请求拉取受保护的知识库图片资源并缓存为 blob URL，
- * 避免暴露无鉴权公开链接，同时支持在 Tiptap 编辑器与 Markdown 阅读区无缝回显。
+ * 清理全部已缓存的知识库鉴权图片 blob URL（用于用户登出/切换账号，防止内存泄漏与跨账号残留）。
+ */
+export function clearAuthorizedImageCache(): void {
+  for (const blobUrl of authorizedImageCache.values()) {
+    try {
+      URL.revokeObjectURL(blobUrl)
+    } catch {
+      // ignore
+    }
+  }
+  authorizedImageCache.clear()
+}
+
+/**
+ * 通过携带 JWT 的 Axios 请求拉取受保护的知识库图片资源并按 LRU 缓存为 blob URL，
+ * 避免暴露无鉴权公开链接，同时防止长会话无限增长泄漏内存。
  */
 export async function resolveAuthorizedKbImageUrl(apiUrl: string): Promise<string> {
   if (!apiUrl || !apiUrl.startsWith('/api/v1/')) {
@@ -683,10 +698,26 @@ export async function resolveAuthorizedKbImageUrl(apiUrl: string): Promise<strin
   }
   const cached = authorizedImageCache.get(apiUrl)
   if (cached) {
+    authorizedImageCache.delete(apiUrl)
+    authorizedImageCache.set(apiUrl, cached)
     return cached
   }
   const resp = await http.get<Blob>(apiUrl, { responseType: 'blob' })
   const blobUrl = URL.createObjectURL(resp.data)
+  if (authorizedImageCache.size >= AUTHORIZED_IMAGE_CACHE_MAX) {
+    const oldestKey = authorizedImageCache.keys().next().value
+    if (oldestKey !== undefined) {
+      const oldestUrl = authorizedImageCache.get(oldestKey)
+      if (oldestUrl) {
+        try {
+          URL.revokeObjectURL(oldestUrl)
+        } catch {
+          // ignore
+        }
+      }
+      authorizedImageCache.delete(oldestKey)
+    }
+  }
   authorizedImageCache.set(apiUrl, blobUrl)
   return blobUrl
 }

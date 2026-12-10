@@ -503,8 +503,10 @@ async function handleRenameSession(session: ChatSessionItem) {
     const updated = await updateChatSession(session.id, { title: value.trim() })
     sessions.value = sessions.value.map((s) => (s.id === updated.id ? updated : s))
     ElMessage.success('已更新会话名称')
-  } catch {
-    // cancelled
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(extractApiError(error, '重命名会话失败'))
+    }
   }
 }
 
@@ -539,8 +541,10 @@ async function handleDeleteSession(session: ChatSessionItem) {
       }
     }
     ElMessage.success('已删除会话')
-  } catch {
-    // cancelled
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(extractApiError(error, '删除会话失败'))
+    }
   }
 }
 

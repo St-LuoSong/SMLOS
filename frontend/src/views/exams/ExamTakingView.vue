@@ -525,7 +525,13 @@ function handleBeforeUnload(evt: BeforeUnloadEvent) {
   }
 }
 
+function revokeHandwritingBlobUrls() {
+  Object.values(handwritingBlobUrls.value).forEach((url) => URL.revokeObjectURL(url))
+  handwritingBlobUrls.value = {}
+}
+
 watch(attemptId, () => {
+  revokeHandwritingBlobUrls()
   void loadAttempt()
 })
 
@@ -540,7 +546,7 @@ onBeforeUnmount(() => {
     window.clearTimeout(debounceSaveTimer)
   }
   window.removeEventListener('beforeunload', handleBeforeUnload)
-  Object.values(handwritingBlobUrls.value).forEach((url) => URL.revokeObjectURL(url))
+  revokeHandwritingBlobUrls()
 })
 </script>
 

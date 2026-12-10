@@ -367,8 +367,10 @@ async function handleDeletePaper(paper: PaperSummaryItem) {
     await deleteExamPaper(paper.id)
     ElMessage.success('已删除试卷')
     await loadPapers()
-  } catch {
-    // cancelled
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(extractApiError(error, '删除试卷失败'))
+    }
   }
 }
 
@@ -382,13 +384,20 @@ async function handleDeleteBankItem(item: BankQuestionItem) {
     await deleteBankQuestion(item.id)
     ElMessage.success('已移出题库')
     await loadBank()
-  } catch {
-    // cancelled
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(extractApiError(error, '移除题库题目失败'))
+    }
   }
 }
 
 function handleGlobalKeydown(evt: KeyboardEvent) {
-  if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === 'k') {
+  const target = evt.target as HTMLElement | null
+  const inEditable =
+    target?.tagName === 'INPUT' ||
+    target?.tagName === 'TEXTAREA' ||
+    target?.isContentEditable
+  if (!inEditable && !evt.ctrlKey && !evt.metaKey && !evt.altKey && evt.key === '/') {
     evt.preventDefault()
     searchInputRef.value?.focus()
   }

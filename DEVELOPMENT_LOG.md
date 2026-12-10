@@ -43,6 +43,18 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-10
+- **全栈深度体检 · 第二批 P1 权限闭环、前端门控、弹窗滚屏、静默报错与内存泄漏修复（`P1-1`~`P1-9`）**
+  - **后端共享知识库权限对齐（`P1-1` / `P1-2`）**：
+    - `AsyncTaskService.java`：注入 `KbPermissionService`，将 `triggerFileParse`、`triggerFileStage2Deepening`、`estimateFileVisionEnhance`、`triggerFileVisionEnhance` 统一由 `ownerUserId` 改为 `requireEditAccess`，并在 `retryTask` 补齐 `DOC_VISION_ENHANCE` 重试支持，彻底打通共享 `EDITOR`/`ADMIN` 上传解析与重试链路。
+    - `ExamAttemptService.java`：`openHandwritingImage` 允许统考出卷人、工作组 `OWNER`/`ADMIN` 与系统管理员查看考生手写演算图；`MistakeBookService.java` 错题 AI 诊断支持共享可读知识库上下文；`ExamService.java` 指定共享知识库时允许协作者浏览与复用该库题库。
+  - **全站前端 RBAC 门控、`403` 自动刷新与工作组交互补齐（`P1-3` / `P1-4` / `P1-5` / `P1-9`）**：
+    - `KnowledgeDetailView.vue` / `KnowledgeTreeWorkbench.vue` / `TiptapNodeEditor.vue` / `KnowledgeListView.vue`：修正 `canEditKb`/`canManageKb` 初始值，补齐目录树工作台、Tiptap 文档编辑器、Tab 2 上传区/删除/解析/Vision 及知识库卡片/列表的全部 `canEdit`/`canManage`/`canDelete` 门控；明确标注连续流编辑为「编辑本地草稿」；`TiptapNodeEditor` 遇 `403` 自动停止心跳与自动保存死循环并锁为只读。
+    - `WorkgroupView.vue`：补齐「编辑工作组信息」弹窗、知识库所有者在共享卡片直接切换权限下拉框、`403/404` 自动重载工作组列表及统考成绩单表 `max-height="55vh"` 滚屏保护。
+  - **弹窗视口限制、深色表格、静默报错、`Ctrl+K` 冲突与内存泄漏修复（`P1-6` / `P1-7` / `P1-8`）**：
+    - `common.css` / `dark-overrides.css`：为全局 `.el-dialog__body` 增加 `max-height: calc(84vh - 126px); overflow-y: auto` 滚动保护，补齐夜间模式 `.el-table td`、`fixed="right"` 固定列、hover 行及弹窗/日期选择器适配。
+    - 修复 `AssistantView`、`ExamCenterView`、`ExamPreviewView`、`MistakeBookView`、`TaskCenterView`、`ExamReportView` 中 7 处静默吞错；保留 `Ctrl+K` 专用于顶栏全局检索，将 3 个列表页局部搜索快捷键统一为 `/`。
+    - `knowledge.ts` / `auth.ts`：`authorizedImageCache` 升级为 80 条 LRU 自动 `revokeObjectURL` 缓存并在登出时全量清理；`ExamReportView` 与 `ExamTakingView` 切换 `attemptId` 时及时释放旧手写图 `blob:` URL；`knowledge-detail.css` 增加 `content-visibility: auto`、`KnowledgeDocEditor` 防抖 `innerText` 与标题扫描消除敲键同步重排。
+  - **验证结果**：`npm --prefix frontend run build` 0 错误（`20.28s`）、`mvn test -DskipITs` **61/61 通过**（`18.06s`）。
 - **全栈深度体检 · 第一批 P0 严重安全/阻断/崩溃/性能漏洞修复（`P0-1`~`P0-8`）**
   - **统考防答案泄露与防越权刷分（`P0-1` / `P0-2`）**：
     - `ExamGradingService.java`：新增 `requireAnswersReleased` 与 `areAnswersReleasedForExaminee`，统一拦截 `GROUP` 统考的 `AFTER_DEADLINE`（截止前）与 `MANUAL` 策略，封堵考生直调 `POST /grade` 偷看答案与错题本提前同步泄题路径（截止后首次查报告自动幂等补同步错题）；禁止普通考生对已批改统考重复触发 `POST /grade` 覆盖管理员人工调分；`ExamReportView.vue` 为「重新 AI 批改」按钮补充 `v-if="report.canManualAdjust"` 门控。

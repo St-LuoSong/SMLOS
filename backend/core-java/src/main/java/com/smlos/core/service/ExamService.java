@@ -593,11 +593,13 @@ public class ExamService {
             knowledgeBaseService.requireReadableKb(currentUser, kbId);
         }
         LambdaQueryWrapper<KbQuestionBank> query = new LambdaQueryWrapper<KbQuestionBank>()
-                .eq(KbQuestionBank::getOwnerUserId, currentUser.userId())
                 .orderByDesc(KbQuestionBank::getUpdatedAt)
                 .orderByDesc(KbQuestionBank::getId);
         if (kbId != null) {
+            // 指定知识库已通过 requireReadableKb 鉴权，共享成员可共同浏览该库题库
             query.eq(KbQuestionBank::getKbId, kbId);
+        } else {
+            query.eq(KbQuestionBank::getOwnerUserId, currentUser.userId());
         }
         if (questionType != null && !questionType.isBlank() && !"ALL".equalsIgnoreCase(questionType)) {
             query.eq(KbQuestionBank::getQuestionType, questionType.trim().toUpperCase(Locale.ROOT));
@@ -678,7 +680,6 @@ public class ExamService {
         List<KbQuestionBank> candidates = questionBankMapper.selectList(
                 new LambdaQueryWrapper<KbQuestionBank>()
                         .eq(KbQuestionBank::getKbId, kbId)
-                        .eq(KbQuestionBank::getOwnerUserId, userId)
                         .eq(KbQuestionBank::getQuestionType, questionType)
                         .eq(KbQuestionBank::getDifficulty, difficulty)
                         .orderByAsc(KbQuestionBank::getUsageCount)

@@ -1542,6 +1542,8 @@
 .doc-section-block {
   scroll-margin-top: 16px;
   padding-bottom: 10px;
+  content-visibility: auto;
+  contain-intrinsic-size: 240px;
 }
 
 .section-heading-row {

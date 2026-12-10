@@ -184,6 +184,7 @@ const undoStack = ref<HistoryEntry[]>([])
 const redoStack = ref<HistoryEntry[]>([])
 const isComposing = ref(false)
 let historyDebounceTimer: number | null = null
+let headingSyncTimer: number | null = null
 
 const canUndo = computed(() => undoStack.value.length > 1)
 const canRedo = computed(() => redoStack.value.length > 0)
@@ -385,19 +386,33 @@ function buildSavePayload(): EditorSavePayload {
 
 function scheduleAutoSave(historyMode: 'immediate' | 'debounced' | 'none' = 'immediate') {
   if (!canvasRef.value) return
-  const latestHtml = canvasRef.value.innerHTML
-  currentHtml.value = latestHtml
-  currentPlainText.value = canvasRef.value.innerText || ''
-  syncHeadingsFromDom()
 
   if (historyMode === 'immediate') {
+    const latestHtml = canvasRef.value.innerHTML
+    currentHtml.value = latestHtml
+    currentPlainText.value = canvasRef.value.innerText || ''
+    syncHeadingsFromDom()
     if (historyDebounceTimer !== null) {
       window.clearTimeout(historyDebounceTimer)
       historyDebounceTimer = null
     }
     pushHistorySnapshot(latestHtml)
   } else if (historyMode === 'debounced') {
-    scheduleDebouncedHistory(latestHtml)
+    if (headingSyncTimer !== null) {
+      window.clearTimeout(headingSyncTimer)
+    }
+    headingSyncTimer = window.setTimeout(() => {
+      headingSyncTimer = null
+      if (!canvasRef.value) return
+      currentHtml.value = canvasRef.value.innerHTML
+      currentPlainText.value = canvasRef.value.innerText || ''
+      syncHeadingsFromDom()
+    }, 280)
+    scheduleDebouncedHistory(canvasRef.value.innerHTML)
+  } else {
+    currentHtml.value = canvasRef.value.innerHTML
+    currentPlainText.value = canvasRef.value.innerText || ''
+    syncHeadingsFromDom()
   }
 
   if (autoSaveTimer) window.clearTimeout(autoSaveTimer)
@@ -1310,6 +1325,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   aiAbortController?.abort()
   if (autoSaveTimer) window.clearTimeout(autoSaveTimer)
+  if (headingSyncTimer !== null) window.clearTimeout(headingSyncTimer)
   clearHistoryStacks()
 })
 </script>

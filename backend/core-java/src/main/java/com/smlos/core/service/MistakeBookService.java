@@ -25,6 +25,7 @@ import com.smlos.core.mapper.KbNodeMapper;
 import com.smlos.core.mapper.KnowledgeBaseMapper;
 import com.smlos.core.mapper.MistakeBookMapper;
 import com.smlos.core.security.AuthenticatedUser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,6 +67,9 @@ public class MistakeBookService {
     private final ExamAttemptService examAttemptService;
     private final ChatSessionMapper chatSessionMapper;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private KbPermissionService kbPermissionService;
 
     public MistakeBookService(
             MistakeBookMapper mistakeBookMapper,
@@ -641,7 +645,9 @@ public class MistakeBookService {
         Long validKbId = null;
         if (kbId != null) {
             KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
-            if (kb != null && Objects.equals(kb.getOwnerUserId(), currentUser.userId())) {
+            boolean readable = kb != null && (Objects.equals(kb.getOwnerUserId(), currentUser.userId())
+                    || (kbPermissionService != null && kbPermissionService.resolveAccessLevel(currentUser, kb).atLeast(KbPermissionService.AccessLevel.READ)));
+            if (readable) {
                 validKbId = kb.getId();
             }
         }

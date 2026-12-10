@@ -61,6 +61,21 @@ html.dark .smlos-surface-card {
   background: rgba(100, 116, 139, 0.54);
 }
 
+/* 全局弹窗视口最大高度与内部独立滚动保护（排除自定义 Flex 锁高导出弹窗） */
+.el-dialog:not(.smlos-export-dialog) .el-dialog__body {
+  max-height: calc(84vh - 126px);
+  overflow-y: auto;
+}
+
+.el-dialog:not(.smlos-export-dialog) .el-dialog__body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.el-dialog:not(.smlos-export-dialog) .el-dialog__body::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.34);
+  border-radius: 999px;
+}
+
 /* ============================================================================
  * 高保真结构化 Markdown 通用渲染样式（GitHub Callout / 复杂合并表 / 代码块高亮 / 鉴权图）
  * 统一适配日间浅色与夜间深色双主题

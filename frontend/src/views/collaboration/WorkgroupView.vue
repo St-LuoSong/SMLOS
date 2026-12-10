@@ -10,6 +10,7 @@ import {
   Crown,
   KeyRound,
   LogOut,
+  Pencil,
   Plus,
   RefreshCw,
   Share2,
@@ -37,6 +38,7 @@ import {
   revokeKbShareFromWorkgroup,
   shareKbToWorkgroup,
   transferWorkgroupOwnership,
+  updateWorkgroup,
   updateWorkgroupMemberRole,
   type GroupExamItem,
   type GroupExamScoreboardRow,
@@ -62,10 +64,14 @@ const activeGroupId = ref<string | null>(null)
 const detail = ref<WorkgroupDetail | null>(null)
 const activeTab = ref<'kbs' | 'members' | 'exams'>('kbs')
 
-// 创建 / 邀请码加入工作组
+// 创建 / 邀请码加入 / 编辑工作组
 const createVisible = ref(false)
 const createForm = ref({ name: '', description: '' })
 const creating = ref(false)
+
+const editGroupVisible = ref(false)
+const editGroupForm = ref({ name: '', description: '' })
+const updatingGroup = ref(false)
 
 const joinVisible = ref(false)
 const joinCode = ref('')
@@ -159,10 +165,57 @@ async function selectGroup(groupId: string) {
   loadingDetail.value = true
   try {
     detail.value = await fetchWorkgroupDetail(groupId)
-  } catch (error) {
+  } catch (error: any) {
     ElMessage.error(extractApiError(error, '加载工作组详情失败'))
+    if (error?.response?.status === 403 || error?.response?.status === 404) {
+      detail.value = null
+      await loadGroups(false)
+    }
   } finally {
     loadingDetail.value = false
+  }
+}
+
+function openEditGroupDialog() {
+  if (!activeGroup.value) return
+  editGroupForm.value = {
+    name: activeGroup.value.name,
+    description: activeGroup.value.description || '',
+  }
+  editGroupVisible.value = true
+}
+
+async function handleUpdateGroup() {
+  if (!activeGroup.value || !editGroupForm.value.name.trim()) {
+    ElMessage.warning('请输入工作组名称')
+    return
+  }
+  updatingGroup.value = true
+  try {
+    await updateWorkgroup(activeGroup.value.id, {
+      name: editGroupForm.value.name.trim(),
+      description: editGroupForm.value.description.trim() || undefined,
+    })
+    editGroupVisible.value = false
+    ElMessage.success('已更新工作组信息')
+    await selectGroup(activeGroup.value.id)
+    await loadGroups(true)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '更新工作组信息失败'))
+  } finally {
+    updatingGroup.value = false
+  }
+}
+
+async function handleChangeSharePermission(kbId: string, permission: SharePermission) {
+  if (!activeGroup.value) return
+  try {
+    await shareKbToWorkgroup(activeGroup.value.id, { kbId, permission })
+    ElMessage.success(`已调整共享权限为：${SHARE_PERM_LABELS[permission]}`)
+    await selectGroup(activeGroup.value.id)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '调整知识库共享权限失败'))
+    await selectGroup(activeGroup.value.id)
   }
 }
 
@@ -560,6 +613,10 @@ onMounted(() => {
               <Share2 :size="14" />
               <span>共享知识库</span>
             </button>
+            <button v-if="isManager" type="button" class="wg-ghost-btn" @click="openEditGroupDialog">
+              <Pencil :size="14" />
+              <span>编辑信息</span>
+            </button>
             <button v-if="isManager" type="button" class="wg-ghost-btn" @click="inviteVisible = true">
               <UserPlus :size="14" />
               <span>邀请成员</span>
@@ -647,7 +704,18 @@ onMounted(() => {
             <div v-else class="wg-kb-grid">
               <div v-for="item in detail.sharedKbs" :key="item.shareId" class="wg-kb-card">
                 <div class="wg-kb-top">
-                  <span class="wg-perm-badge" :class="`perm-${item.permission.toLowerCase()}`">
+                  <el-select
+                    v-if="item.ownerUserId === myUserId"
+                    :model-value="item.permission"
+                    size="small"
+                    style="width: 148px"
+                    @change="(val: SharePermission) => handleChangeSharePermission(item.kbId, val)"
+                  >
+                    <el-option label="只读浏览 & RAG" value="READ" />
+                    <el-option label="可上传 & 协同编辑" value="EDIT" />
+                    <el-option label="管理权限" value="MANAGE" />
+                  </el-select>
+                  <span v-else class="wg-perm-badge" :class="`perm-${item.permission.toLowerCase()}`">
                     {{ SHARE_PERM_LABELS[item.permission] || item.permission }}
                   </span>
                   <button
@@ -943,13 +1011,35 @@ onMounted(() => {
       </template>
     </el-dialog>
 
+    <!-- 编辑工作组信息弹窗 -->
+    <el-dialog v-model="editGroupVisible" title="编辑工作组信息" width="460px">
+      <el-form label-position="top">
+        <el-form-item label="工作组名称" required>
+          <el-input v-model="editGroupForm.name" maxlength="120" show-word-limit />
+        </el-form-item>
+        <el-form-item label="工作组简介">
+          <el-input
+            v-model="editGroupForm.description"
+            type="textarea"
+            :rows="3"
+            maxlength="1000"
+            show-word-limit
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editGroupVisible = false">取消</el-button>
+        <el-button type="primary" :loading="updatingGroup" @click="handleUpdateGroup">保存修改</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 组内统考成绩单弹窗 -->
     <el-dialog v-model="scoreboardVisible" :title="`统考成绩单 · ${scoreboardTitle}`" width="680px">
-      <el-table :data="scoreboardRows" v-loading="scoreboardLoading" style="width: 100%">
+      <el-table :data="scoreboardRows" v-loading="scoreboardLoading" max-height="55vh" style="width: 100%">
         <el-table-column label="成员" min-width="150">
           <template #default="{ row }">
             <strong>{{ row.nickname }}</strong>
-            <small style="margin-left: 6px; color: #64748b">@{{ row.username }}</small>
+            <small style="margin-left: 6px; color: var(--color-text-muted)">@{{ row.username }}</small>
           </template>
         </el-table-column>
         <el-table-column label="角色" width="95">
