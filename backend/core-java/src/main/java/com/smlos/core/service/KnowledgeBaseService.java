@@ -21,6 +21,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -230,7 +232,7 @@ public class KnowledgeBaseService {
         );
         for (KbSourceFile file : files) {
             sourceFileMapper.deleteById(file.getId());
-            minioStorageService.removeObjectQuietly(file.getMinioBucket(), file.getMinioObjectKey());
+            removeSourceAfterCommit(file, true);
         }
         kbNodeMapper.delete(new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kbId));
         knowledgeBaseMapper.deleteById(kb.getId());
@@ -358,7 +360,7 @@ public class KnowledgeBaseService {
                 continue;
             }
             boolean onlyFromThisFile = referencedFileIds.size() == 1;
-            boolean userEdited = Integer.valueOf(1).equals(node.getIsUserEdited());
+            boolean userEdited = node.isNativeDocument() || Integer.valueOf(1).equals(node.getIsUserEdited());
 
             if (deleteUneditedNodes && onlyFromThisFile && !userEdited) {
                 kbNodeMapper.deleteById(node.getId());
@@ -372,12 +374,8 @@ public class KnowledgeBaseService {
         }
 
         sourceFileMapper.deleteById(file.getId());
-        minioStorageService.removeObjectQuietly(file.getMinioBucket(), file.getMinioObjectKey());
+        removeSourceAfterCommit(file, preservedMarked == 0);
         // 一致性资产清理：若该原件无保留节点继续引用，同步清除解析产生的 MinIO 图片/流程图资产前缀
-        if (preservedMarked == 0) {
-            String assetPrefix = "kb-assets/" + kbId + "/" + fileId + "/";
-            minioStorageService.removeObjectsByPrefixQuietly(minioStorageService.getRawBucket(), assetPrefix);
-        }
         AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
         if (pyClient != null) {
             pyClient.deleteVectorsByFileQuietly(kbId, fileId);
@@ -392,6 +390,22 @@ public class KnowledgeBaseService {
                 deletedNodes,
                 preservedMarked
         );
+    }
+
+    private void removeSourceAfterCommit(KbSourceFile file, boolean removeAssets) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                minioStorageService.removeObjectQuietly(file.getMinioBucket(), file.getMinioObjectKey());
+                if (removeAssets) {
+                    minioStorageService.removeObjectsByPrefixQuietly(file.getMinioBucket(),
+                            "kb-assets/" + file.getKbId() + "/" + file.getId() + "/");
+                }
+                if ("docx".equals(file.getFileExt()) || "pptx".equals(file.getFileExt())) {
+                    minioStorageService.removeObjectsByPrefixQuietly(file.getMinioBucket(), SourcePreviewService.prefix(file));
+                }
+            }
+        });
     }
 
     public KnowledgeBaseDtos.KbOutlineResponse listKnowledgeBaseNodes(
@@ -602,6 +616,9 @@ public class KnowledgeBaseService {
                 node.getSortOrder() != null ? node.getSortOrder() : 0,
                 node.getVersion() != null ? node.getVersion() : 1,
                 node.getUpdatedAt(),
+                node.getAssetOrigin(),
+                node.getDocFormat(),
+                node.getCreatedBy() == null ? null : node.getCreatedBy().toString(),
                 children
         );
     }
@@ -770,6 +787,8 @@ public class KnowledgeBaseService {
                 file.getPageCount(),
                 file.getStage1Status(),
                 file.getStage2Status(),
+                file.getPreviewStatus(),
+                file.getPreviewAttempt(),
                 file.getParseError(),
                 file.getCreatedAt(),
                 file.getUpdatedAt(),

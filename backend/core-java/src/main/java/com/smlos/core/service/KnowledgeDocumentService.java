@@ -148,6 +148,7 @@ public class KnowledgeDocumentService {
     ) {
         KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
         KbNode node = requireNodeInKb(kbId, nodeId);
+        requireWritableDocument(node);
         boolean forceOverwrite = Boolean.TRUE.equals(request.forceOverwrite());
 
         if (!forceOverwrite
@@ -252,6 +253,7 @@ public class KnowledgeDocumentService {
     ) {
         KnowledgeBase kb = requireOwnedKb(currentUser, kbId);
         KbNode node = requireNodeInKb(kbId, nodeId);
+        requireWritableDocument(node);
 
         if (request != null
                 && request.expectedVersion() != null
@@ -565,6 +567,12 @@ public class KnowledgeDocumentService {
                 indexedChunks,
                 vectorSyncStatus
         );
+    }
+
+    private static void requireWritableDocument(KbNode node) {
+        if (!node.isNativeDocument()) {
+            throw BusinessException.forbidden(40370, "原件解析节点只读，请在自建文档中编辑");
+        }
     }
 
     private KnowledgeBase requireReadableKb(AuthenticatedUser currentUser, Long kbId) {

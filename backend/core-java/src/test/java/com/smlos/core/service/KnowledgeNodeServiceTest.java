@@ -154,8 +154,17 @@ class KnowledgeNodeServiceTest {
         assertThat(cap.getAllValues()).allSatisfy(n -> assertThat(n.getParentId()).isEqualTo(20L));
     }
 
+    @Test
+    void sourceNodeRejectsMutationEvenForOwner() {
+        when(knowledgeBaseMapper.selectById(301L)).thenReturn(kb);
+        when(kbNodeMapper.selectOne(any())).thenReturn(new KbNode());
+
+        assertThatThrownBy(() -> nodeService.deleteNode(alice, 301L, 10L, true))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("只读");
+    }
+
     private KbNode makeNode(Long id, Long parentId, String title, int version) {
-        KbNode n = new KbNode();
+        KbNode n = KbNode.newRichText(101L);
         n.setId(id);
         n.setKbId(301L);
         n.setParentId(parentId);
@@ -163,7 +172,6 @@ class KnowledgeNodeServiceTest {
         n.setTitle(title);
         n.setVersion(version);
         n.setSortOrder(1);
-        n.setIsUserEdited(0);
         n.setSourceFileRemoved(0);
         return n;
     }

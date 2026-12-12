@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     litellm_master_key: str = "sk-smlos-litellm-dev-master-key"
 
     gpu_ocr_enabled: bool = False
+    smlos_office_preview_enabled: bool = False
 
 
 @lru_cache

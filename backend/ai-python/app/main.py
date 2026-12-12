@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import hmac
 import logging
 from typing import Any
+from uuid import UUID
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -27,6 +28,7 @@ from app.services.vector_store import (
     upsert_node_chunks,
 )
 from app.worker.broker import broker
+from app.worker.preview import preview_broker, process_preview
 from app.worker.tasks import (
     ping_worker,
     process_doc_export,
@@ -53,18 +55,20 @@ def verify_internal_token(
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    broker_started = False
-    if not broker.is_worker_process:
-        try:
-            await broker.startup()
-            broker_started = True
-        except Exception as exc:
-            logger.warning("Taskiq broker startup skipped (Valkey unavailable): %s", exc)
+    started = []
+    brokers = [broker, preview_broker] if settings.smlos_office_preview_enabled else [broker]
+    for queue in brokers:
+        if not queue.is_worker_process:
+            try:
+                await queue.startup()
+                started.append(queue)
+            except Exception as exc:
+                logger.warning("Taskiq broker startup skipped (Valkey unavailable): %s", exc)
     try:
         yield
     finally:
-        if broker_started and not broker.is_worker_process:
-            await broker.shutdown()
+        for queue in reversed(started):
+            await queue.shutdown()
 
 
 # ADR-010: ai-python 为无状态内部工具引擎，不直接放行前端浏览器 CORS，仅接受 core-java 内部调用
@@ -137,6 +141,19 @@ async def internal_capabilities() -> dict[str, Any]:
         "task_queue": "taskiq-redis",
         "vector_store": "qdrant-hybrid-dense-sparse",
     }
+
+
+class PreviewRequest(BaseModel):
+    file_id: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+    attempt: UUID
+
+
+@app.post("/internal/v1/tasks/preview", status_code=202, dependencies=[Depends(verify_internal_token)])
+async def enqueue_preview(request: PreviewRequest) -> dict[str, str]:
+    if not settings.smlos_office_preview_enabled:
+        raise HTTPException(status_code=503, detail="Office preview disabled")
+    await process_preview.kiq(request.file_id, str(request.attempt))
+    return {"status": "QUEUED"}
 
 
 class PingTaskRequest(BaseModel):

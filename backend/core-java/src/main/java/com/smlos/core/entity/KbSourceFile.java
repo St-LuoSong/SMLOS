@@ -1,6 +1,8 @@
 package com.smlos.core.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -25,10 +27,24 @@ public class KbSourceFile {
     private String stage1Status;
     private String stage2Status;
     private String parseError;
+    // Only conditional preview transitions may write these fields, never a stale parse callback.
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private String previewStatus;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private String previewAttempt;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private LocalDateTime previewChangedAt;
     @TableLogic
     private Integer deleted;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    public String getPreviewStatus() { return previewStatus; }
+    public void setPreviewStatus(String previewStatus) { this.previewStatus = previewStatus; }
+    public String getPreviewAttempt() { return previewAttempt; }
+    public void setPreviewAttempt(String previewAttempt) { this.previewAttempt = previewAttempt; }
+    public LocalDateTime getPreviewChangedAt() { return previewChangedAt; }
+    public void setPreviewChangedAt(LocalDateTime previewChangedAt) { this.previewChangedAt = previewChangedAt; }
 
     public Long getId() {
         return id;

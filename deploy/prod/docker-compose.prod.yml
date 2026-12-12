@@ -18,7 +18,7 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - smlos_mysql_data:/var/lib/mysql
-      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+      - ../mysql/init:/docker-entrypoint-initdb.d:ro
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
@@ -91,8 +91,8 @@ services:
 
   litellm:
     build:
-      context: ./litellm
-      dockerfile: Dockerfile
+      context: ../litellm
+      dockerfile: ../prod/Dockerfile.litellm
     image: smlos-litellm:prod
     container_name: smlos-litellm
     restart: unless-stopped
@@ -100,7 +100,7 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?required}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-sk-placeholder-configure-in-provider-center}
     volumes:
-      - ./litellm/config.yaml:/app/config.yaml:ro
+      - ../litellm/config.yaml:/app/config.yaml:ro
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     networks:
       - smlos-net
@@ -113,14 +113,15 @@ services:
 
   ai-python:
     build:
-      context: ./ai-python
-      dockerfile: Dockerfile
+      context: ../../backend/ai-python
+      dockerfile: ../../deploy/prod/Dockerfile.ai-python
     image: smlos-ai-python:prod
     container_name: smlos-ai-python
     restart: unless-stopped
     environment:
       APP_HOST: 0.0.0.0
       APP_PORT: 8000
+      SMLOS_OFFICE_PREVIEW_ENABLED: ${SMLOS_OFFICE_PREVIEW_ENABLED:-false}
       SMLOS_INTERNAL_TOKEN: ${SMLOS_INTERNAL_TOKEN:?required}
       CORE_JAVA_CALLBACK_BASE_URL: http://core-java:8080
       VALKEY_URL: redis://:${VALKEY_PASSWORD:?required}@valkey:6379/0
@@ -150,8 +151,8 @@ services:
 
   ai-worker:
     build:
-      context: ./ai-python
-      dockerfile: Dockerfile
+      context: ../../backend/ai-python
+      dockerfile: ../../deploy/prod/Dockerfile.ai-python
     image: smlos-ai-python:prod
     container_name: smlos-ai-worker
     restart: unless-stopped
@@ -174,15 +175,51 @@ services:
     networks:
       - smlos-net
 
+  preview-worker:
+    profiles: ["preview"]
+    build:
+      context: ../../backend/ai-python
+      dockerfile: ../../deploy/prod/Dockerfile.preview-worker
+    image: smlos-preview-worker:prod
+    container_name: smlos-preview-worker
+    mem_limit: 768m
+    cpus: "1.0"
+    pids_limit: 128
+    restart: unless-stopped
+    init: true
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 90s
+    command: ["taskiq", "worker", "app.worker.preview:preview_broker", "--workers", "1", "--max-async-tasks", "1", "--shutdown-timeout", "75"]
+    environment:
+      SMLOS_OFFICE_PREVIEW_ENABLED: ${SMLOS_OFFICE_PREVIEW_ENABLED:-false}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-smlosadmin}
+      MINIO_SECURE: "false"
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?required}
+      VALKEY_URL: redis://:${VALKEY_PASSWORD:?required}@valkey:6379/0
+      SMLOS_INTERNAL_TOKEN: ${SMLOS_INTERNAL_TOKEN:?required}
+      CORE_JAVA_CALLBACK_BASE_URL: http://core-java:8080
+    depends_on:
+      core-java:
+        condition: service_healthy
+    networks:
+      - smlos-net
+
   core-java:
     build:
-      context: ./core-java
-      dockerfile: Dockerfile
+      context: ../../backend/core-java
+      dockerfile: ../../deploy/prod/Dockerfile.core-java
     image: smlos-core-java:prod
     container_name: smlos-core-java
     restart: unless-stopped
     environment:
       SERVER_PORT: 8080
+      SMLOS_OFFICE_PREVIEW_ENABLED: ${SMLOS_OFFICE_PREVIEW_ENABLED:-false}
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_DATABASE: ${MYSQL_DATABASE:-smlos}
@@ -230,8 +267,8 @@ services:
 
   web:
     build:
-      context: ./web
-      dockerfile: Dockerfile
+      context: ../../frontend
+      dockerfile: ../../deploy/prod/Dockerfile.web
     image: smlos-web:prod
     container_name: smlos-web
     restart: unless-stopped

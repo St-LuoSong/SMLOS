@@ -871,7 +871,7 @@ public class AsyncTaskService {
         int maxSort = 0;
 
         for (KbNode node : allNodes) {
-            if (!referencesOnlyFile(node.getSourceAnchorsJson(), fileIdStr)) {
+            if (node.isNativeDocument() || !referencesOnlyFile(node.getSourceAnchorsJson(), fileIdStr)) {
                 continue;
             }
             if (Long.valueOf(0L).equals(node.getParentId())) {
@@ -985,6 +985,7 @@ public class AsyncTaskService {
         List<KbNode> existingNodes = kbNodeMapper.selectList(
                 new LambdaQueryWrapper<KbNode>()
                         .eq(KbNode::getKbId, file.getKbId())
+                        .eq(KbNode::getAssetOrigin, "SOURCE")
                         .eq(KbNode::getIsUserEdited, 0)
         );
         for (KbNode node : existingNodes) {
@@ -1042,6 +1043,7 @@ public class AsyncTaskService {
         List<KbNode> existingNodes = kbNodeMapper.selectList(
                 new LambdaQueryWrapper<KbNode>()
                         .eq(KbNode::getKbId, file.getKbId())
+                        .eq(KbNode::getAssetOrigin, "SOURCE")
                         .eq(KbNode::getIsUserEdited, 0)
         );
         for (KbNode node : existingNodes) {

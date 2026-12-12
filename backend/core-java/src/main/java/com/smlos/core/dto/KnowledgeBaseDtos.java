@@ -118,6 +118,8 @@ public final class KnowledgeBaseDtos {
             Integer pageCount,
             String stage1Status,
             String stage2Status,
+            String previewStatus,
+            String previewAttempt,
             String parseError,
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
@@ -154,6 +156,8 @@ public final class KnowledgeBaseDtos {
                     pageCount,
                     stage1Status,
                     stage2Status,
+                null,
+                null,
                     parseError,
                     createdAt,
                     updatedAt,
@@ -203,6 +207,9 @@ public final class KnowledgeBaseDtos {
             int sortOrder,
             int version,
             LocalDateTime updatedAt,
+            String assetOrigin,
+            String docFormat,
+            String createdBy,
             List<KbNodeResponse> children
     ) {}
 

@@ -250,8 +250,19 @@ class KnowledgeDocumentServiceTest {
         verify(minioStorageService).downloadStream("smlos-raw-files", "kb-assets/301/88/p1_fig1.png");
     }
 
+    @Test
+    void forceOverwriteCannotConvertSourceToNativeDocument() {
+        when(knowledgeBaseMapper.selectById(301L)).thenReturn(kb);
+        when(kbNodeMapper.selectOne(any())).thenReturn(new KbNode());
+        var request = new KnowledgeDocumentDtos.SaveNodeDocumentRequest(
+                "覆盖", null, "新内容", null, null, 1, true);
+
+        assertThatThrownBy(() -> service.saveNodeDocument(alice, 301L, 10L, request))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("只读");
+    }
+
     private KbNode makeNode(Long id, String title, String md, int version) {
-        KbNode node = new KbNode();
+        KbNode node = KbNode.newRichText(101L);
         node.setId(id);
         node.setKbId(301L);
         node.setParentId(0L);
