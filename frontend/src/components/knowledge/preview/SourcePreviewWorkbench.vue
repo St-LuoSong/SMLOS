@@ -518,6 +518,7 @@ defineExpose({
     <!-- 顶部极简透明信息栏（无底框，对齐参考图） -->
     <header class="spw-topbar">
       <div class="spw-title-wrap">
+        <slot name="topbar-leading" />
         <span class="spw-readonly-pill">只读原件</span>
         <h3 class="spw-filename" :title="file.originalFilename">{{ file.originalFilename }}</h3>
         <span class="spw-meta-chip">{{ totalPagesCount }} 页</span>

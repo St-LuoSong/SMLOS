@@ -143,14 +143,20 @@ const pageTextCache = new Map<number, string>()
 
 // DOM refs & 渲染任务追踪
 const scrollAreaRef = ref<HTMLElement | null>(null)
+const thumbRailRef = ref<HTMLElement | null>(null)
 const pageWrapRefs = new Map<number, HTMLElement>()
 const canvasRefs = new Map<number, HTMLCanvasElement>()
 const textLayerRefs = new Map<number, HTMLElement>()
+const thumbItemRefs = new Map<number, HTMLElement>()
 const thumbCanvasRefs = new Map<number, HTMLCanvasElement>()
 const renderedScaleByPage = new Map<number, number>()
 const activeRenderTasks = new Map<number, any>()
 let intersectionObserver: IntersectionObserver | null = null
+let thumbObserver: IntersectionObserver | null = null
 let resizeObserver: ResizeObserver | null = null
+const thumbRenderQueue: number[] = []
+const thumbQueuedSet = new Set<number>()
+let thumbQueueRunning = false
 let activeRenderGeneration = 0
 
 // 划词菜单 & 框选截图
@@ -240,6 +246,14 @@ function setTextLayerRef(pageNo: number, el: unknown) {
   }
 }
 
+function setThumbItemRef(pageNo: number, el: unknown) {
+  if (el instanceof HTMLElement) {
+    thumbItemRefs.set(pageNo, el)
+  } else {
+    thumbItemRefs.delete(pageNo)
+  }
+}
+
 function setThumbCanvasRef(pageNo: number, el: unknown) {
   if (el instanceof HTMLCanvasElement) {
     thumbCanvasRefs.set(pageNo, el)
@@ -285,6 +299,13 @@ async function destroyCurrentDocument() {
     intersectionObserver.disconnect()
     intersectionObserver = null
   }
+  if (thumbObserver) {
+    thumbObserver.disconnect()
+    thumbObserver = null
+  }
+  thumbRenderQueue.length = 0
+  thumbQueuedSet.clear()
+  thumbQueueRunning = false
   if (pdfDocRef.value) {
     try {
       await pdfDocRef.value.destroy()
@@ -560,32 +581,94 @@ async function renderSurroundingPages(centerPage: number, force = false) {
   }
 }
 
+function enqueueThumbRender(pageNo: number) {
+  const canvas = thumbCanvasRefs.get(pageNo)
+  if (!canvas || canvas.dataset.rendered === '1' || thumbQueuedSet.has(pageNo)) return
+  thumbQueuedSet.add(pageNo)
+  thumbRenderQueue.push(pageNo)
+  if (!thumbQueueRunning) {
+    void drainThumbQueue()
+  }
+}
+
+async function drainThumbQueue() {
+  if (thumbQueueRunning) return
+  thumbQueueRunning = true
+  const gen = activeRenderGeneration
+  try {
+    while (thumbRenderQueue.length > 0) {
+      if (gen !== activeRenderGeneration || !showThumbnails.value) break
+      const doc = pdfDocRef.value
+      if (!doc) break
+      const pageNo = thumbRenderQueue.shift()!
+      thumbQueuedSet.delete(pageNo)
+      const canvas = thumbCanvasRefs.get(pageNo)
+      if (!canvas || canvas.dataset.rendered === '1') continue
+      try {
+        const page = await doc.getPage(pageNo)
+        if (gen !== activeRenderGeneration || !showThumbnails.value) break
+        const vp = page.getViewport({ scale: 0.2 })
+        canvas.width = Math.max(1, Math.floor(vp.width))
+        canvas.height = Math.max(1, Math.floor(vp.height))
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+          await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise
+          canvas.dataset.rendered = '1'
+        }
+      } catch {
+        // ignore single thumbnail render error
+      }
+    }
+  } finally {
+    thumbQueueRunning = false
+  }
+}
+
 async function renderThumbnails() {
   const doc = pdfDocRef.value
   if (!doc || !showThumbnails.value) return
   await nextTick()
-  const gen = activeRenderGeneration
-  const limit = Math.min(totalPages.value, 80)
-  for (let p = 1; p <= limit; p++) {
-    if (gen !== activeRenderGeneration || !showThumbnails.value) return
-    const canvas = thumbCanvasRefs.get(p)
-    if (!canvas || canvas.dataset.rendered === '1') continue
-    try {
-      const page = await doc.getPage(p)
-      const vp = page.getViewport({ scale: 0.22 })
-      canvas.width = Math.max(1, Math.floor(vp.width))
-      canvas.height = Math.max(1, Math.floor(vp.height))
-      const ctx = canvas.getContext('2d')
-      if (ctx) {
-        ctx.fillStyle = '#ffffff'
-        ctx.fillRect(0, 0, canvas.width, canvas.height)
-        await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise
-        canvas.dataset.rendered = '1'
+  if (thumbObserver) {
+    thumbObserver.disconnect()
+    thumbObserver = null
+  }
+  const rail = thumbRailRef.value
+  if (!rail) return
+
+  thumbObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const p = Number((entry.target as HTMLElement).dataset.thumbPage || 0)
+        if (p >= 1) {
+          enqueueThumbRender(p)
+        }
       }
-    } catch {
-      // ignore thumbnail error
+    },
+    {
+      root: rail,
+      rootMargin: '360px 0px',
+      threshold: 0.01,
+    },
+  )
+
+  for (let p = 1; p <= totalPages.value; p++) {
+    const el = thumbItemRefs.get(p)
+    if (el) {
+      thumbObserver.observe(el)
     }
   }
+
+  // 立即优先渲染当前页附近的缩略图，并把当前页滚入缩略图视口
+  const start = Math.max(1, currentPage.value - 3)
+  const end = Math.min(totalPages.value, currentPage.value + 6)
+  for (let p = start; p <= end; p++) {
+    enqueueThumbRender(p)
+  }
+  const activeThumb = thumbItemRefs.get(currentPage.value)
+  activeThumb?.scrollIntoView({ block: 'nearest' })
 }
 
 async function setLayoutMode(mode: PdfLayoutMode) {
@@ -1025,7 +1108,19 @@ watch(
 watch(showThumbnails, (open) => {
   if (open) {
     void renderThumbnails()
+  } else if (thumbObserver) {
+    thumbObserver.disconnect()
+    thumbObserver = null
+    thumbRenderQueue.length = 0
+    thumbQueuedSet.clear()
   }
+})
+
+watch(currentPage, (pageNo) => {
+  if (!showThumbnails.value) return
+  const el = thumbItemRefs.get(pageNo)
+  el?.scrollIntoView({ block: 'nearest' })
+  enqueueThumbRender(pageNo)
 })
 
 onMounted(() => {
@@ -1208,16 +1303,22 @@ defineExpose({
 
     <!-- 主阅读舞台（透明无框 + 左悬浮缩略图轨 + 左右翻页圆钮 + 底部悬浮页码条） -->
     <div class="pdf-stage-body">
-      <aside v-if="showThumbnails && totalPages > 0" class="pdf-thumbs-float-rail">
+      <aside v-if="showThumbnails && totalPages > 0" ref="thumbRailRef" class="pdf-thumbs-float-rail">
         <button
-          v-for="p in Math.min(totalPages, 80)"
+          v-for="p in totalPages"
           :key="p"
+          :ref="(el) => setThumbItemRef(p, el)"
+          :data-thumb-page="p"
           type="button"
           class="pdf-thumb-item"
           :class="{ 'is-active': p === currentPage, 'is-hit': searchHits.includes(p) }"
           @click="jumpToPage(p)"
         >
-          <canvas :ref="(el) => setThumbCanvasRef(p, el)" class="pdf-thumb-canvas" />
+          <canvas
+            :ref="(el) => setThumbCanvasRef(p, el)"
+            class="pdf-thumb-canvas"
+            :style="{ aspectRatio: `${defaultPageSize.width} / ${defaultPageSize.height}` }"
+          />
           <span class="pdf-thumb-no">{{ p }}</span>
         </button>
       </aside>

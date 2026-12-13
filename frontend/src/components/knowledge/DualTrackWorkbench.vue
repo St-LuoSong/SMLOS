@@ -892,18 +892,6 @@ watch(
 
     <!-- 右侧主工作舞台：默认 100% 全宽透明无框预览，打开伴学面板后平滑切换 60% / 40% -->
     <main class="dtw-main-area" :class="{ 'is-companion-open': companionOpen }">
-      <div v-if="sidebarCollapsed" class="dtw-expand-float">
-        <button
-          type="button"
-          class="dtw-expand-btn"
-          title="展开文档目录与知识树"
-          @click="sidebarCollapsed = false"
-        >
-          <PanelLeftOpen :size="14" />
-          <span>展开目录</span>
-        </button>
-      </div>
-
       <!-- 情况 A：浏览原始上传资料（全宽 100% 或 60% + 40% 伴学双栏） -->
       <template v-if="activeTrack === 'source'">
         <div class="dtw-primary-pane" :class="{ 'is-sixty': companionOpen }">
@@ -935,8 +923,31 @@ watch(
             @create-annotation="handleCreateAnnotation"
             @select-annotation="handleSelectAnnotationFromCanvas"
             @insert-crop-to-note="handleInsertCropToNote"
-          />
+          >
+            <template #topbar-leading>
+              <button
+                v-if="sidebarCollapsed"
+                type="button"
+                class="dtw-expand-btn"
+                title="展开文档目录与知识树"
+                @click="sidebarCollapsed = false"
+              >
+                <PanelLeftOpen :size="14" />
+                <span>展开目录</span>
+              </button>
+            </template>
+          </SourcePreviewWorkbench>
           <div v-else class="dtw-empty-stage">
+            <button
+              v-if="sidebarCollapsed"
+              type="button"
+              class="dtw-expand-btn"
+              title="展开文档目录与知识树"
+              @click="sidebarCollapsed = false"
+            >
+              <PanelLeftOpen :size="14" />
+              <span>展开目录</span>
+            </button>
             <UploadCloud :size="36" />
             <h4>暂无原始上传资料</h4>
             <p>上传 PDF、Word、PPT、Excel、图片或 Markdown 后，即可在无框全宽视口中高保真阅读与伴学。</p>
@@ -1237,6 +1248,16 @@ watch(
         <div v-if="activeNote" class="dtw-full-note-card">
           <div class="dtw-note-top-banner">
             <div class="dtw-ntb-left">
+              <button
+                v-if="sidebarCollapsed"
+                type="button"
+                class="dtw-expand-btn"
+                title="展开文档目录与知识树"
+                @click="sidebarCollapsed = false"
+              >
+                <PanelLeftOpen :size="14" />
+                <span>展开目录</span>
+              </button>
               <span class="dtw-native-badge">自编文档</span>
               <strong>{{ activeNote.title }}</strong>
             </div>
@@ -1277,6 +1298,16 @@ watch(
           </div>
         </div>
         <div v-else class="dtw-empty-stage">
+          <button
+            v-if="sidebarCollapsed"
+            type="button"
+            class="dtw-expand-btn"
+            title="展开文档目录与知识树"
+            @click="sidebarCollapsed = false"
+          >
+            <PanelLeftOpen :size="14" />
+            <span>展开目录</span>
+          </button>
           <NotebookPen :size="36" />
           <h4>开始撰写你的自编课程文档</h4>
           <p>支持字体字号、对齐、表格、MathLive 数学公式、图片编辑、撤销重做与云端自动保存同步 RAG。</p>
@@ -1595,18 +1626,11 @@ watch(
   overflow: hidden;
 }
 
-.dtw-expand-float {
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  z-index: 25;
-}
-
 .dtw-expand-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 11px;
+  padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid rgba(99, 102, 241, 0.35);
   background: rgba(255, 255, 255, 0.88);
@@ -1614,7 +1638,15 @@ watch(
   color: #4f46e5;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.dtw-expand-btn:hover {
+  border-color: #6366f1;
+  background: rgba(99, 102, 241, 0.1);
 }
 
 .dtw-borderless-shell.is-dark .dtw-expand-btn {

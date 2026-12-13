@@ -86,6 +86,10 @@
     - `KnowledgeDetailView.vue` 与 `DualTrackWorkbench.vue` 按 `canManage` / `canRequestFileChange` 动态切换直传直删与「申请上传 / 申请删除」审批流，隐藏 `Viewer` 全部写与投稿入口；自编文档列表新增删除入口并按 `canManage || (canEdit && note.createdBy === myUserId)` 精准门控。
   - **修复全局左侧导航栏折叠不完全 Bug（`AppSidebar.vue`）**：
     - 为 `<aside class="sidebar">` 显式锁定并同步过渡 `width` / `min-width` / `max-width` / `flex-basis`（展开 `232px` ↔ 折叠 `68px`），彻底解决折叠后仅隐去文字而宽度未真正收缩的问题；重构折叠态 `.brand-bar` 为居中纵向排布避免 Logo 与折叠按钮互相挤压截断；重置 `.sidebar.is-collapsed .nav-badge.is-count` 的 `min-width: 0` 消除图标偏心，并补充折叠态活跃任务角标圆点。
+  - **知识库详情双轨细节修复与 M4 全链路实机验收达成（合并回 `main`）**：
+    - 修复 `DualTrackWorkbench.vue` / `SourcePreviewWorkbench.vue` 左侧目录折叠后 `展开目录` 绝对定位遮挡原件文件名的问题：改用 `#topbar-leading` 与 `.dtw-ntb-left` 文档流内联插槽排布，零遮挡覆盖全视图态。
+    - 升级 `PdfPreviewPane.vue` 缩略图轨：移除原 `Math.min(totalPages, 80)` 硬截断权宜限制，重构为全量 `totalPages` 占位 + `IntersectionObserver(rootMargin: '360px 0px')` 视口按需懒加载串行渲染队列与 `currentPage` 双向滚动跟随，300+ 页 PDF 完整显示全部页码缩略图且低内存流畅滚动。
+    - **M4 实机集成验收（`verify_m4_e2e.py`，10/10 断言全过，18s）**：隔离拉起打包后的 `core-java`（`:18089`）直连本地 MySQL 8.4（自动完成 Flyway `V8`~`V10` 迁移）、Valkey 8 与 MinIO，完整验证原件预览流 `200`/`nosniff` 与外部 `403`、四角色能力位、私有/共享批注隔离、`Editor` 直传/直删原件 `403` 及仅删本人创建原生文档、`Viewer` 投稿 `403`、`PENDING_ADD/DELETE` 暂存隔离、管理员预览审批、`409` 防双审与审批后正式入库/删除；前端 `npm --prefix frontend run build`（`22.02s`）、Java `mvn package -DskipITs`（**80/80**，`19.87s`）、Python `pytest`（**37/37**，`6.25s`）全绿通过，M4 成果合并回 `main`。
   - **全栈三端验证**：`mvn -f backend/core-java/pom.xml test -DskipITs` **80 / 80 通过**（`20.68s`）；`npm --prefix frontend run build` **0 错误通过**（`40.06s`）；`pytest backend/ai-python/tests -q` **37 / 37 通过**（`6.25s`）。
 
 - **知识库详情页信息架构重构与 PDF 白屏/无框双页伴学工作台升级（`TASK-019` 深度精修）**
