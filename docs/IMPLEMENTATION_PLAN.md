@@ -82,8 +82,9 @@
   - **验收结果**：开发存量副本 V7 → V8、隔离环境鉴权预览与单并发转换已通过（详见 `DEVELOPMENT_LOG.md`）；生产副本迁移、上线锁窗口和全角色回归仍由 `ISSUE-006` / `TASK-027` 跟进。
 - **`TASK-019` 统一高保真互动预览窗与双区对照工作台**（`REQ-007`、`ADR-014`、`ADR-015`）
   - **依赖**：`TASK-018`。
-  - **模块边界**：`core-java`（`kb_source_annotation` 独立批注表与 CRUD/组内共享开关校验）、`frontend`（知识库详情页拆分为「原始资料库（只读）」与「我的笔记与创作（可编辑）」双区；引入按需懒加载的 `pdfjs-dist` 增强预览器 + Excel 只读多 Sheet 表格预览；叠加划词问 AI/加入重点本/带回跳锚点摘录笔记/高亮批注、区域框选截图发 Vision/插笔记、AI 引用页码定位高亮及左右分屏对照编辑）。
+  - **模块边界**：`core-java`（Flyway `V9__kb_source_annotation.sql` 独立批注表与 CRUD/组内共享开关校验 + 框选截图 Vision 解析鉴权接口）、`ai-python`（`/internal/v1/vision/explain-crop` 无状态推导接口）、`frontend`（知识库详情页拆分为「原始资料库（只读）」与「我的笔记与创作（可编辑）」双区；引入按需懒加载的 `pdfjs-dist` 增强预览器 + `exceljs` 只读多 Sheet 表格预览；叠加划词问 AI/加入重点本/带回跳锚点摘录笔记/高亮批注、区域框选截图发 Vision/插笔记、AI 引用页码定位高亮及左右分屏对照编辑）。
   - **验收标准**：移除上传原件的编辑入口；AI 回答点击 `[1]` 精确跳到原件对应页；划词批注/框选截图/左右分屏在深浅双主题下全通。
+  - **验收结果**：已完成代码交付、懒加载拆包核验与三端单测（Java 73/73、Python 37/37、前端 0 错构建）；浏览器可视化与实机联调回归待启动服务后抽检。
 - **`TASK-020` 工作组原件变更审批流（轻量 PR 机制）与精细 RBAC 闭环**（`REQ-010`、`ADR-017`）
   - **依赖**：`TASK-018`、`TASK-019`。
   - **模块边界**：`core-java`（`kb_file_change_request` 审核单表、`WorkgroupFileRequestController/Service`、MinIO `kb-staging/` 暂存与审批后转正入库/解析或清理、`Editor` 仅可直删本人创建原生文档）、`frontend`（工作组「资料审核队列」含角标、先在统一预览窗预览待审文件再批复通过/驳回、提交者撤回、全界面角色按钮门控）。
@@ -92,7 +93,7 @@
 ### M5：原生多形态自建文档引擎与学习场景模板库（P0 / P1）
 - **`TASK-021` 模板库基础设施、文本型独立化与纯表格型（Univer）引擎**（`REQ-008`、`REQ-009`、`ADR-016`）
   - **依赖**：`TASK-019`。
-  - **模块边界**：`core-java`（Flyway `V9` 落地 `kb_doc_template` 系统预置模板与结构化内容同步文本接口）、`ai-python`（原生文档文本切片增量同步 Qdrant）、`frontend`（新建文档与模板中心弹窗；`RICH_TEXT` 独立工作区；按需懒加载接入 `@univerjs/preset-sheets-core` 并按 Vue 非响应式+`dispose()` 规范挂载，支持多 Sheet/公式/导入导出 `.xlsx`）。
+  - **模块边界**：`core-java`（Flyway `V10` 落地 `kb_doc_template` 系统预置模板与结构化内容同步文本接口，因 `V9` 已用于 `TASK-019` 批注表）、`ai-python`（原生文档文本切片增量同步 Qdrant）、`frontend`（新建文档与模板中心弹窗；`RICH_TEXT` 独立工作区；按需懒加载接入 `@univerjs/preset-sheets-core` 并按 Vue 非响应式+`dispose()` 规范挂载，支持多 Sheet/公式/导入导出 `.xlsx`）。
   - **验收标准**：文本与表格模板一键创建；Univer 表格编辑/乐观锁冲突/保存刷新无损还原且触发 Qdrant 检索命中；切换路由无内存泄漏。
 - **`TASK-022` 双图形引擎（思维导图 + 流程图）与卡片式轻演示文稿（SlideDeck）**（`REQ-008`、`REQ-009`、`ADR-016`）
   - **依赖**：`TASK-021`。

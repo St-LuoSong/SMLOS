@@ -44,7 +44,7 @@
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-018` | 知识库双轨底座与后端 LibreOffice 单并发转预览 PDF 管线 | `REQ-007` | `core-java` / `ai-python` / `deploy` | `DONE` | 提交 `ec7f806`；V8 已在开发库副本验证，鉴权、单次转换、缓存、删除与降级通过隔离 API 验收，生产迁移门槛见 `ISSUE-006` |
-| `TASK-019` | 统一高保真互动预览窗与双区对照工作台 | `REQ-007` | `frontend` / `core-java` | `TODO` | `pdfjs-dist` + 只读表格预览、划词/框选截图/页码溯源/批注表/左右分屏 |
+| `TASK-019` | 统一高保真互动预览窗与双区对照工作台 | `REQ-007` | `frontend` / `core-java` / `ai-python` | `DONE` | 提交 `6255416`/`57d4101`；V9 批注表 + Vision 框选解析 + 无框双页预览/DOCX 降级 + 60/40 伴学台 + 双 Tab 去切片重构（Java 73/73、Python 37/37、前端 0 错构建） |
 | `TASK-020` | 工作组原件变更审批流（轻量 PR 机制）与精细 RBAC 闭环 | `REQ-010` | `core-java` / `frontend` | `TODO` | `kb_file_change_request`、`PENDING_ADD/DELETE` 先预览后入库、Editor 仅删己创原生文档 |
 
 ### V2 演进规划 · M5：原生多形态自建文档引擎与学习场景模板库（P0 / P1）
@@ -71,6 +71,32 @@
 | `TASK-027` | 全角色 RBAC 越权 E2E、2C 3.5G 云端压测与生产平滑升级 | `REQ-007`~`012` | `all` | `TODO` | 多角色权限矩阵实测、LibreOffice 单并发内存监控与云端灰度升级 |
 
 ## 2. 已完成任务记录（Changelog）
+
+### 2026-12-13
+
+- **知识库详情页信息架构重构与 PDF 白屏/无框双页伴学工作台升级（`TASK-019` 深度精修）**
+  - **根治 PDF 白屏与 3 个横向白框 Bug（`PdfPreviewPane.vue`）**：修正 `loadPdfBlob` 中 `loading = false` 晚于 `nextTick() + setupPageObserver() + renderPage()` 导致的 `<canvas>` 未挂载静默跳过与默认 300×150 横向空白框根因；改为先解析首页真实宽高比预占位、挂载 DOM 后再绑定 `IntersectionObserver(root: scrollAreaRef, rootMargin: '420px 0px')` 与 `ResizeObserver` 自适应重算，并用 `transform: [dpr, 0, 0, dpr, 0, 0]` 高清渲染 + 取消竞态 `RenderTask`。
+  - **透明无框视口 + 双页并排 + DOCX 自动降级（`PdfPreviewPane.vue`、`SourcePreviewWorkbench.vue`、`DocxHtmlPreviewPane.vue`）**：移除预览视口外层卡片框与不透明底色，落地顶部悬浮玻璃胶囊工具栏、左侧细缩略图轨、左右悬浮翻页圆钮与底部居中分页条；支持「适合页宽 / 单页居中 / 双页并排视图」彻底消灭右侧 40% 留白；自动解析 PDF 内置书签（`doc.getOutline()`）；引入纯 BSD-2-Clause 按需懒加载的 `mammoth`，当 `.docx` 未开启后端 LibreOffice 转换（503）时自动无缝降级为完整排版 HTML 预览。
+  - **60% / 40% 自适应伴学工作台与 AI 本页助教（`DualTrackWorkbench.vue`、`PageAiTutorPane.vue`、`TiptapNodeEditor.vue`）**：未打开右侧面板时预览区 100% 全宽；点击「分屏对照笔记」「AI 本页助教」「批注」平滑滑出右侧 40% 玻璃态伴学面板（支持随时一键收起）；新增真实流式 `PageAiTutorPane.vue`（绑定当前知识库与原件页码上下文，支持一键将回答插入右侧笔记）；扩展 `TiptapNodeEditor.vue` 实时提取 `H1/H2/H3` 标题联动左侧双向大纲树并支持护眼纸张底色。
+  - **知识库详情页 2-Tab 重构与前台彻底去切片化（`KnowledgeDetailView.vue`、`knowledge-detail.css`）**：顶部收敛为「文档目录与知识树」与「资料与索引管理」2 个 Tab，移除原 818 行前台解析切片/原文连续流/结构化知识树展示；左侧严格区分「原始上传资料 (只读)」（含 PDF 内置书签）与「自编文档与笔记 (可编辑)」（含 H1/H2/H3 双向大纲）；「资料与索引管理」集中承载批量上传/多选批量删除/多文档整合导出/阶段 2 确认深化/Vision 还原与「已向量化 · 可用于 AI 问答」状态展示。
+  - **构建验证**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）**0 错误通过**（`22.37s`）。
+- **`TASK-019` 完成：统一高保真互动预览窗、独立批注表与双区对照工作台（`REQ-007` / `ADR-014` / `ADR-015`）**
+  - **`backend/core-java/`**：
+    - 新增 Flyway `V9__kb_source_annotation.sql` 落地 `kb_source_annotation` 独立原件批注表（含页码、位置标签、高亮/区域坐标 `anchor_json`、颜色与 `PRIVATE`/`WORKGROUP` 共享开关）。
+    - 新增 `KbSourceAnnotation`、`KbSourceAnnotationMapper`、`SourceAnnotationDtos`、`SourceAnnotationService` 与 `SourceAnnotationController`（`/api/v1/knowledge-bases/{kbId}/files/{fileId}/annotations` 及 `/preview-vision-explain`）：全接口接入 `KbPermissionService` 统一鉴权；批注仅作者可改与切换共享状态，作者或 `MANAGE`/`OWNER` 可删；框选截图 Vision 解析校验图像格式与 4MB 上限，复用 `AiProviderService` 解析 `VISION` Provider 软限额并记录 `PREVIEW_VISION_EXPLAIN` 调用日志。
+    - 新增 `SourceAnnotationServiceTest`（5 项鉴权、共享边界与 Vision 审计单测）。
+  - **`backend/ai-python/`**：
+    - 在 `app/services/vision_enhance.py` 新增无状态 `explain_crop_with_vision`，在 `app/main.py` 暴露受 `X-Internal-Token` 保护的 `POST /internal/v1/vision/explain-crop`；新增 `tests/test_vision_crop.py`（2 项单测）。
+  - **`frontend/`**：
+    - 引入按需懒加载依赖 `pdfjs-dist`（Apache-2.0）与 `exceljs`（MIT），入口主 JS 体积几乎零增长（`1,174.95 kB` / gzip `389.32 kB`），`pdf.worker.min.mjs`、`pdf-*.js` 与 `exceljs.min-*.js` 均独立拆包。
+    - 新增 `components/knowledge/preview/PdfPreviewPane.vue`（缩放、缩略图、页码直达、全文搜索、4 种护眼底色、持久化高亮叠加层、划词悬浮菜单、区域框选高清截图、跳页脉冲高亮）、`SpreadsheetPreviewPane.vue`（多 Sheet、合并单元格、冻结首行与筛选）与 `SourcePreviewWorkbench.vue`（202 轮询转换中、503 降级下载、图片缩放/框选、MD/TXT 原生渲染与源码切换、私有/组内共享批注抽屉与 AI Vision 推导弹窗）。
+    - 新增 `components/knowledge/DualTrackWorkbench.vue` 并重构 `KnowledgeDetailView.vue` 为「原始资料库（只读）」+「我的笔记与创作（可编辑原生文档）」双区默认工作台，彻底移除上传原件编辑入口；扩展 `TiptapNodeEditor.vue` 支持左右分屏对照实时摘录/插图与点击回跳原件页码。
+    - 改造 `AssistantView.vue`（点击 `[1]` 及引用卡片定位原件对应页）、`MistakeBookView.vue`、`ExamReportView.vue` 与 `KnowledgeTreeWorkbench.vue`，全站打通原件页码溯源跳转。
+  - **工程验证结果**：
+    - Java `mvn.cmd -f backend/core-java/pom.xml -o test -DskipITs`（JDK 21）：**73/73 通过**（`22.32s`）；
+    - Python `pytest -v`：**37/37 通过**（`6.67s`）；
+    - 前端 `npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）：**0 错误通过**（`20.59s`）；
+    - 说明：本次未在本地起真实 Docker/MySQL/浏览器做人工可视化走查，联调与深浅主题实机回归待环境拉起后进一步抽检。
 
 ### 2026-12-12
 
