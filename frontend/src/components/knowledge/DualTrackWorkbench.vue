@@ -36,6 +36,7 @@ import { extractApiError } from '@/services/http'
 import {
   createKbNode,
   createSourceAnnotation,
+  deleteKbNode,
   deleteSourceAnnotation,
   listSourceAnnotations,
   updateSourceAnnotation,
@@ -46,12 +47,14 @@ import {
   type SourceAnnotationColor,
   type SourceAnnotationItem,
 } from '@/services/knowledge'
+import { useAuthStore } from '@/stores/auth'
 
 interface FlatNativeNote {
   id: string
   title: string
   summary: string | null
   docFormat: string
+  createdBy: string | null
   depth: number
   updatedAt: string
   version: number
@@ -70,6 +73,7 @@ const props = defineProps<{
   isDark: boolean
   canEdit: boolean
   canManage: boolean
+  canRequestFileChange?: boolean
   initialFileId?: string | null
   initialPage?: number | null
   jumpSeq?: number
@@ -81,11 +85,15 @@ const emit = defineEmits<{
   (e: 'open-export'): void
   (e: 'open-vision', file: KbSourceFileItem): void
   (e: 'delete-file', file: KbSourceFileItem): void
+  (e: 'request-delete-file', file: KbSourceFileItem): void
   (
     e: 'add-highlight',
     payload: { text: string; fileId: string; filename: string; pageNo: number; locationLabel: string },
   ): void
 }>()
+
+const authStore = useAuthStore()
+const myUserId = computed(() => String(authStore.user?.id || ''))
 
 const sidebarCollapsed = ref(false)
 const keyword = ref('')
@@ -142,6 +150,7 @@ function flattenNativeNotes(
         title: n.title || '未命名自编文档',
         summary: n.summary,
         docFormat: n.docFormat || 'RICH_TEXT',
+        createdBy: n.createdBy || null,
         depth,
         updatedAt: n.updatedAt,
         version: n.version,
@@ -222,6 +231,44 @@ function selectNativeNote(note: FlatNativeNote) {
     activeTrack.value = 'note'
   } else {
     companionTab.value = 'notes'
+  }
+}
+
+function canDeleteNativeNote(note: FlatNativeNote): boolean {
+  if (props.canManage) return true
+  return props.canEdit && Boolean(note.createdBy && myUserId.value && note.createdBy === myUserId.value)
+}
+
+async function handleDeleteNativeNote(note: FlatNativeNote) {
+  if (!canDeleteNativeNote(note)) {
+    ElMessage.warning('工作组协作者仅可直接删除本人创建的自建文档')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定彻底删除自编文档「${note.title}」吗？该操作不可恢复。`,
+      '删除自编文档',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteKbNode(props.kbId, note.id, true)
+    if (activeNoteId.value === note.id) {
+      activeNoteId.value = null
+      if (props.files.length > 0) {
+        activeTrack.value = 'source'
+      }
+    }
+    ElMessage.success(`已删除自编文档「${note.title}」`)
+    emit('refresh')
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '删除自编文档失败'))
   }
 }
 
@@ -654,14 +701,14 @@ watch(
               <span class="dtw-count">{{ files.length }}</span>
             </div>
             <button
-              v-if="canEdit"
+              v-if="canManage || canRequestFileChange"
               type="button"
               class="dtw-sec-act"
-              title="上传原始资料"
+              :title="canManage ? '上传原始资料' : '提交上传审核申请'"
               @click="emit('open-upload')"
             >
               <UploadCloud :size="12" />
-              <span>上传</span>
+              <span>{{ canManage ? '上传' : '申请上传' }}</span>
             </button>
           </div>
 
@@ -714,6 +761,15 @@ watch(
                     class="dtw-row-icon is-danger"
                     title="删除原件"
                     @click="emit('delete-file', f)"
+                  >
+                    <Trash2 :size="13" />
+                  </button>
+                  <button
+                    v-else-if="canRequestFileChange"
+                    type="button"
+                    class="dtw-row-icon is-danger"
+                    title="申请删除原件（需管理员审核）"
+                    @click="emit('request-delete-file', f)"
                   >
                     <Trash2 :size="13" />
                   </button>
@@ -797,6 +853,16 @@ watch(
                     <span>v{{ note.version }}</span>
                   </div>
                 </div>
+                <div v-if="canDeleteNativeNote(note)" class="dtw-row-acts" @click.stop>
+                  <button
+                    type="button"
+                    class="dtw-row-icon is-danger"
+                    title="删除自编文档"
+                    @click="handleDeleteNativeNote(note)"
+                  >
+                    <Trash2 :size="13" />
+                  </button>
+                </div>
               </div>
 
               <!-- 实时提取的自编文档 H1/H2/H3 双向 ScrollSpy 大纲树 -->
@@ -875,9 +941,9 @@ watch(
             <h4>暂无原始上传资料</h4>
             <p>上传 PDF、Word、PPT、Excel、图片或 Markdown 后，即可在无框全宽视口中高保真阅读与伴学。</p>
             <div class="dtw-empty-acts">
-              <button v-if="canEdit" type="button" class="dtw-primary-btn" @click="emit('open-upload')">
+              <button v-if="canManage || canRequestFileChange" type="button" class="dtw-primary-btn" @click="emit('open-upload')">
                 <UploadCloud :size="14" />
-                <span>上传原始资料</span>
+                <span>{{ canManage ? '上传原始资料' : '申请上传原始资料' }}</span>
               </button>
               <button
                 v-if="canEdit"

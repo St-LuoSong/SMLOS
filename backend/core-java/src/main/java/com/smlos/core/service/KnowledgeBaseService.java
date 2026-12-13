@@ -143,7 +143,7 @@ public class KnowledgeBaseService {
                     KbPermissionService.AccessLevel level = currentUser.userId().equals(kb.getOwnerUserId())
                             ? KbPermissionService.AccessLevel.OWNER
                             : sharedMap.getOrDefault(kb.getId(), KbPermissionService.AccessLevel.READ);
-                    return buildKbResponse(kb, userNames.getOrDefault(kb.getLastModifiedBy(), "未知用户"), level);
+                    return buildKbResponse(currentUser, kb, userNames.getOrDefault(kb.getLastModifiedBy(), "未知用户"), level);
                 })
                 .toList();
     }
@@ -154,7 +154,7 @@ public class KnowledgeBaseService {
                 ? kbPermissionService.resolveAccessLevel(currentUser, kb)
                 : KbPermissionService.AccessLevel.OWNER;
         Map<Long, String> names = resolveUserDisplayNames(List.of(kb));
-        return buildKbResponse(kb, names.getOrDefault(kb.getLastModifiedBy(), currentUser.username()), level);
+        return buildKbResponse(currentUser, kb, names.getOrDefault(kb.getLastModifiedBy(), currentUser.username()), level);
     }
 
     @Transactional
@@ -200,7 +200,7 @@ public class KnowledgeBaseService {
                 ? kbPermissionService.resolveAccessLevel(currentUser, saved)
                 : KbPermissionService.AccessLevel.OWNER;
         Map<Long, String> names = resolveUserDisplayNames(List.of(saved));
-        return buildKbResponse(saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()), level);
+        return buildKbResponse(currentUser, saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()), level);
     }
 
     @Transactional
@@ -216,7 +216,7 @@ public class KnowledgeBaseService {
                 ? kbPermissionService.resolveAccessLevel(currentUser, saved)
                 : KbPermissionService.AccessLevel.OWNER;
         Map<Long, String> names = resolveUserDisplayNames(List.of(saved));
-        return buildKbResponse(saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()), level);
+        return buildKbResponse(currentUser, saved, names.getOrDefault(saved.getLastModifiedBy(), currentUser.username()), level);
     }
 
     @Transactional
@@ -265,7 +265,11 @@ public class KnowledgeBaseService {
             MultipartFile[] files,
             boolean autoStage2
     ) {
-        KnowledgeBase kb = requireEditableKb(currentUser, kbId);
+        KnowledgeBase kb = requireDirectFileManageableKb(
+                currentUser,
+                kbId,
+                "工作组编辑者不能直接上传原件，请提交资料上传审核申请"
+        );
         if (files == null || files.length == 0) {
             throw BusinessException.badRequest(40040, "请选择至少一个文件上传");
         }
@@ -341,7 +345,25 @@ public class KnowledgeBaseService {
             Long fileId,
             boolean deleteUneditedNodes
     ) {
-        KnowledgeBase kb = requireManageableKb(currentUser, kbId);
+        KnowledgeBase kb = requireDirectFileManageableKb(
+                currentUser,
+                kbId,
+                "工作组编辑者不能直接删除原件，请提交删除审核申请"
+        );
+        return deleteSourceFileInternal(currentUser, kb, fileId, deleteUneditedNodes);
+    }
+
+    /**
+     * 供工作组审批流通过后复用的正式删除原件实现（由调用方提前校验审批权）。
+     */
+    @Transactional
+    public KnowledgeBaseDtos.FileDeleteResult deleteSourceFileInternal(
+            AuthenticatedUser operator,
+            KnowledgeBase kb,
+            Long fileId,
+            boolean deleteUneditedNodes
+    ) {
+        Long kbId = kb.getId();
         KbSourceFile file = sourceFileMapper.selectById(fileId);
         if (file == null || !kbId.equals(file.getKbId())) {
             throw BusinessException.notFound(40421, "未找到该原始资料文件");
@@ -367,7 +389,7 @@ public class KnowledgeBaseService {
                 deletedNodes++;
             } else {
                 node.setSourceFileRemoved(1);
-                node.setLastModifiedBy(currentUser.userId());
+                node.setLastModifiedBy(operator.userId());
                 kbNodeMapper.updateById(node);
                 preservedMarked++;
             }
@@ -381,7 +403,7 @@ public class KnowledgeBaseService {
             pyClient.deleteVectorsByFileQuietly(kbId, fileId);
         }
 
-        kb.setLastModifiedBy(currentUser.userId());
+        kb.setLastModifiedBy(operator.userId());
         kb.setLastModifiedAt(LocalDateTime.now());
         knowledgeBaseMapper.updateById(kb);
 
@@ -390,6 +412,90 @@ public class KnowledgeBaseService {
                 deletedNodes,
                 preservedMarked
         );
+    }
+
+    /**
+     * 供工作组审批流批准上传申请后复用：将暂存字节转正为正式原件并派发阶段 1 异步解析。
+     */
+    @Transactional
+    public KbSourceFile ingestApprovedStagingFile(
+            AuthenticatedUser approver,
+            KnowledgeBase kb,
+            Long originalUploaderUserId,
+            String originalFilename,
+            String mimeType,
+            byte[] bytes,
+            boolean autoStage2
+    ) {
+        String safeName = sanitizeFilename(originalFilename);
+        String ext = extractExtension(safeName);
+        validateExtensionAndSize(safeName, ext, bytes != null ? bytes.length : 0L);
+
+        String sha256 = computeSha256(bytes);
+        KbSourceFile duplicate = sourceFileMapper.selectOne(
+                new LambdaQueryWrapper<KbSourceFile>()
+                        .eq(KbSourceFile::getKbId, kb.getId())
+                        .eq(KbSourceFile::getContentSha256, sha256)
+                        .last("LIMIT 1")
+        );
+        if (duplicate != null) {
+            throw BusinessException.conflict(
+                    40910,
+                    "知识库中已存在内容完全相同的原件「" + duplicate.getOriginalFilename() + "」，无法重复入库"
+            );
+        }
+
+        String bucket = minioStorageService.getRawBucket();
+        String ym = LocalDateTime.now().format(YM_FMT);
+        String uniquePrefix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String objectKey = "kb/" + kb.getId() + "/" + ym + "/" + uniquePrefix + "_" + safeName;
+        String resolvedMime = resolveMimeType(mimeType, ext);
+
+        minioStorageService.uploadBytes(bucket, objectKey, bytes, resolvedMime);
+
+        KbSourceFile entity = new KbSourceFile();
+        entity.setKbId(kb.getId());
+        entity.setUploaderUserId(originalUploaderUserId != null ? originalUploaderUserId : approver.userId());
+        entity.setOriginalFilename(safeName);
+        entity.setFileExt(ext);
+        entity.setMimeType(resolvedMime);
+        entity.setFileSizeBytes((long) bytes.length);
+        entity.setContentSha256(sha256);
+        entity.setMinioBucket(bucket);
+        entity.setMinioObjectKey(objectKey);
+        entity.setStage1Status("UPLOADED");
+        entity.setStage2Status(autoStage2 ? "PENDING" : "SKIPPED");
+        sourceFileMapper.insert(entity);
+
+        KbSourceFile savedFile = sourceFileMapper.selectById(entity.getId());
+        kb.setLastModifiedBy(approver.userId());
+        kb.setLastModifiedAt(LocalDateTime.now());
+        knowledgeBaseMapper.updateById(kb);
+
+        AsyncTaskService taskService = asyncTaskServiceProvider.getIfAvailable();
+        if (taskService != null && savedFile != null) {
+            taskService.enqueueStage1Parse(approver, kb, savedFile);
+        }
+        return savedFile != null ? savedFile : entity;
+    }
+
+    KnowledgeBase requireDirectFileManageableKb(AuthenticatedUser currentUser, Long kbId, String forbiddenMessage) {
+        if (kbPermissionService != null) {
+            return kbPermissionService.requireDirectFileManageAccess(currentUser, kbId, forbiddenMessage);
+        }
+        return requireOwnedKb(currentUser, kbId);
+    }
+
+    void validateExtensionAndSize(String originalName, String ext, long sizeBytes) {
+        if (sizeBytes <= 0) {
+            throw BusinessException.badRequest(40041, "文件内容为空：" + originalName);
+        }
+        if (sizeBytes > MAX_FILE_SIZE_BYTES) {
+            throw BusinessException.badRequest(40042, "单文件大小不能超过 50MB：" + originalName);
+        }
+        if (!ALLOWED_EXTENSIONS.contains(ext)) {
+            throw BusinessException.badRequest(40043, "不支持的文件格式（." + ext + "）：" + originalName);
+        }
     }
 
     private void removeSourceAfterCommit(KbSourceFile file, boolean removeAssets) {
@@ -721,10 +827,11 @@ public class KnowledgeBaseService {
     }
 
     private KnowledgeBaseDtos.KbResponse buildKbResponse(KnowledgeBase kb, String modifierName) {
-        return buildKbResponse(kb, modifierName, KbPermissionService.AccessLevel.OWNER);
+        return buildKbResponse(null, kb, modifierName, KbPermissionService.AccessLevel.OWNER);
     }
 
     private KnowledgeBaseDtos.KbResponse buildKbResponse(
+            AuthenticatedUser currentUser,
             KnowledgeBase kb,
             String modifierName,
             KbPermissionService.AccessLevel level
@@ -742,6 +849,14 @@ public class KnowledgeBaseService {
                 new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kb.getId())
         );
         KbPermissionService.AccessLevel eff = level != null ? level : KbPermissionService.AccessLevel.OWNER;
+        boolean canDirectManage = (currentUser == null || kbPermissionService == null)
+                ? eff.atLeast(KbPermissionService.AccessLevel.MANAGE)
+                : kbPermissionService.canDirectManageSourceFiles(currentUser, kb);
+        Long approvalGroupId = (!canDirectManage && eff.atLeast(KbPermissionService.AccessLevel.EDIT)
+                && currentUser != null && kbPermissionService != null)
+                ? kbPermissionService.findApprovalGroupIdForEditor(currentUser, kb)
+                : null;
+        boolean canRequestFileChange = approvalGroupId != null;
 
         return new KnowledgeBaseDtos.KbResponse(
                 String.valueOf(kb.getId()),
@@ -762,8 +877,10 @@ public class KnowledgeBaseService {
                 kb.getUpdatedAt(),
                 eff.name(),
                 eff.atLeast(KbPermissionService.AccessLevel.EDIT),
-                eff.atLeast(KbPermissionService.AccessLevel.MANAGE),
-                eff.atLeast(KbPermissionService.AccessLevel.OWNER)
+                canDirectManage,
+                eff.atLeast(KbPermissionService.AccessLevel.OWNER),
+                canRequestFileChange,
+                approvalGroupId != null ? String.valueOf(approvalGroupId) : null
         );
     }
 
@@ -890,7 +1007,7 @@ public class KnowledgeBaseService {
         return ids;
     }
 
-    private String sanitizeFilename(String rawName) {
+    String sanitizeFilename(String rawName) {
         String name = (rawName == null || rawName.isBlank()) ? "unnamed_file" : rawName.trim();
         name = name.replace("\\", "/");
         int slash = name.lastIndexOf('/');
@@ -904,7 +1021,7 @@ public class KnowledgeBaseService {
         return name.length() > 200 ? name.substring(name.length() - 200) : name;
     }
 
-    private String extractExtension(String filename) {
+    String extractExtension(String filename) {
         int dot = filename.lastIndexOf('.');
         if (dot <= 0 || dot == filename.length() - 1) {
             return "";
@@ -912,7 +1029,7 @@ public class KnowledgeBaseService {
         return filename.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
-    private String computeSha256(byte[] bytes) {
+    String computeSha256(byte[] bytes) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
             return HexFormat.of().formatHex(digest);
@@ -921,7 +1038,7 @@ public class KnowledgeBaseService {
         }
     }
 
-    private String resolveMimeType(String clientContentType, String ext) {
+    String resolveMimeType(String clientContentType, String ext) {
         if (clientContentType != null && !clientContentType.isBlank()
                 && !"application/octet-stream".equalsIgnoreCase(clientContentType)) {
             return clientContentType;

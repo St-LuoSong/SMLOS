@@ -22,6 +22,8 @@ export interface KnowledgeBaseItem {
   canEdit?: boolean
   canManage?: boolean
   canDelete?: boolean
+  canRequestFileChange?: boolean
+  approvalGroupId?: string | null
 }
 
 export interface UpsertKnowledgeBasePayload {

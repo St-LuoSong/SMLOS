@@ -84,6 +84,127 @@ public class KbPermissionService {
         return requireAccess(user, kbId, AccessLevel.OWNER, "仅知识库所有者可执行该操作");
     }
 
+    /**
+     * TASK-020 / REQ-010: 判断用户是否对知识库拥有「原件直通增删与全量节点删除」权限。
+     * 仅知识库原所有者（OWNER）、拥有 MANAGE 权限的协作者，或在任一以 EDIT/MANAGE 共享该库的工作组中担任 OWNER/ADMIN 的成员拥有直通权；
+     * 工作组普通 EDITOR 不可直通增删原件（需走原件变更审批流），且仅可删除本人创建的原生自建文档。
+     */
+    public boolean canDirectManageSourceFiles(AuthenticatedUser user, KnowledgeBase kb) {
+        if (user == null || kb == null) {
+            return false;
+        }
+        if (user.userId().equals(kb.getOwnerUserId())) {
+            return true;
+        }
+        List<WorkgroupMember> memberships = workgroupMemberMapper.selectList(
+                new LambdaQueryWrapper<WorkgroupMember>().eq(WorkgroupMember::getUserId, user.userId())
+        );
+        if (memberships.isEmpty()) {
+            return false;
+        }
+        Map<Long, String> roleByGroup = new HashMap<>();
+        for (WorkgroupMember m : memberships) {
+            roleByGroup.put(m.getGroupId(), m.getRole());
+        }
+        List<Workgroup> activeGroups = workgroupMapper.selectByIds(roleByGroup.keySet());
+        Set<Long> activeGroupIds = activeGroups.stream().map(Workgroup::getId).collect(Collectors.toSet());
+        if (activeGroupIds.isEmpty()) {
+            return false;
+        }
+        List<WorkgroupKbShare> shares = workgroupKbShareMapper.selectList(
+                new LambdaQueryWrapper<WorkgroupKbShare>()
+                        .eq(WorkgroupKbShare::getKbId, kb.getId())
+                        .in(WorkgroupKbShare::getGroupId, activeGroupIds)
+        );
+        for (WorkgroupKbShare share : shares) {
+            String role = roleByGroup.get(share.getGroupId());
+            if (role == null) {
+                continue;
+            }
+            String upperRole = role.trim().toUpperCase(Locale.ROOT);
+            AccessLevel shareCap = sharePermissionToCap(share.getPermission());
+            if (("OWNER".equals(upperRole) || "ADMIN".equals(upperRole)) && shareCap.atLeast(AccessLevel.EDIT)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public KnowledgeBase requireDirectFileManageAccess(AuthenticatedUser user, Long kbId, String forbiddenMessage) {
+        KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
+        if (kb == null) {
+            throw BusinessException.notFound(40420, "课程知识库不存在");
+        }
+        if (!canDirectManageSourceFiles(user, kb)) {
+            throw BusinessException.forbidden(40325, forbiddenMessage);
+        }
+        return kb;
+    }
+
+    /**
+     * 当用户作为工作组 EDITOR 访问共享知识库时，返回首个可提交原件变更审批的工作组 ID；
+     * 若用户已拥有直通权或仅拥有只读权限，返回 null。
+     */
+    public Long findApprovalGroupIdForEditor(AuthenticatedUser user, KnowledgeBase kb) {
+        if (user == null || kb == null || canDirectManageSourceFiles(user, kb)) {
+            return null;
+        }
+        List<WorkgroupMember> memberships = workgroupMemberMapper.selectList(
+                new LambdaQueryWrapper<WorkgroupMember>().eq(WorkgroupMember::getUserId, user.userId())
+        );
+        if (memberships.isEmpty()) {
+            return null;
+        }
+        Map<Long, String> roleByGroup = new HashMap<>();
+        for (WorkgroupMember m : memberships) {
+            roleByGroup.put(m.getGroupId(), m.getRole());
+        }
+        List<Workgroup> activeGroups = workgroupMapper.selectByIds(roleByGroup.keySet());
+        Set<Long> activeGroupIds = activeGroups.stream().map(Workgroup::getId).collect(Collectors.toSet());
+        if (activeGroupIds.isEmpty()) {
+            return null;
+        }
+        List<WorkgroupKbShare> shares = workgroupKbShareMapper.selectList(
+                new LambdaQueryWrapper<WorkgroupKbShare>()
+                        .eq(WorkgroupKbShare::getKbId, kb.getId())
+                        .in(WorkgroupKbShare::getGroupId, activeGroupIds)
+        );
+        for (WorkgroupKbShare share : shares) {
+            String role = roleByGroup.get(share.getGroupId());
+            if (role != null && "EDITOR".equalsIgnoreCase(role.trim())
+                    && sharePermissionToCap(share.getPermission()).atLeast(AccessLevel.EDIT)) {
+                return share.getGroupId();
+            }
+        }
+        return null;
+    }
+
+    public boolean canApproveRequestsForKb(AuthenticatedUser user, Long groupId, KnowledgeBase kb) {
+        if (user == null || kb == null) {
+            return false;
+        }
+        if (user.userId().equals(kb.getOwnerUserId())) {
+            return true;
+        }
+        return groupId != null && isGroupAdminOrOwner(user.userId(), groupId);
+    }
+
+    public String getMemberRole(Long userId, Long groupId) {
+        if (userId == null || groupId == null) {
+            return null;
+        }
+        Workgroup group = workgroupMapper.selectById(groupId);
+        if (group == null) {
+            return null;
+        }
+        WorkgroupMember member = workgroupMemberMapper.selectOne(
+                new LambdaQueryWrapper<WorkgroupMember>()
+                        .eq(WorkgroupMember::getGroupId, groupId)
+                        .eq(WorkgroupMember::getUserId, userId)
+        );
+        return member != null && member.getRole() != null ? member.getRole().trim().toUpperCase(Locale.ROOT) : null;
+    }
+
     public KnowledgeBase requireAccess(
             AuthenticatedUser user,
             Long kbId,

@@ -5,6 +5,7 @@ import com.smlos.core.common.BusinessException;
 import com.smlos.core.dto.WorkgroupDtos;
 import com.smlos.core.entity.ExamAttempt;
 import com.smlos.core.entity.ExamPaper;
+import com.smlos.core.entity.KbFileChangeRequest;
 import com.smlos.core.entity.KbNode;
 import com.smlos.core.entity.KbSourceFile;
 import com.smlos.core.entity.KnowledgeBase;
@@ -14,6 +15,7 @@ import com.smlos.core.entity.WorkgroupKbShare;
 import com.smlos.core.entity.WorkgroupMember;
 import com.smlos.core.mapper.ExamAttemptMapper;
 import com.smlos.core.mapper.ExamPaperMapper;
+import com.smlos.core.mapper.KbFileChangeRequestMapper;
 import com.smlos.core.mapper.KbNodeMapper;
 import com.smlos.core.mapper.KbSourceFileMapper;
 import com.smlos.core.mapper.KnowledgeBaseMapper;
@@ -22,6 +24,7 @@ import com.smlos.core.mapper.WorkgroupKbShareMapper;
 import com.smlos.core.mapper.WorkgroupMapper;
 import com.smlos.core.mapper.WorkgroupMemberMapper;
 import com.smlos.core.security.AuthenticatedUser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -60,6 +63,7 @@ public class WorkgroupService {
     private final SysUserMapper sysUserMapper;
     private final ExamPaperMapper examPaperMapper;
     private final ExamAttemptMapper examAttemptMapper;
+    private KbFileChangeRequestMapper fileChangeRequestMapper;
 
     public WorkgroupService(
             WorkgroupMapper workgroupMapper,
@@ -81,6 +85,11 @@ public class WorkgroupService {
         this.sysUserMapper = sysUserMapper;
         this.examPaperMapper = examPaperMapper;
         this.examAttemptMapper = examAttemptMapper;
+    }
+
+    @Autowired(required = false)
+    public void setFileChangeRequestMapper(KbFileChangeRequestMapper fileChangeRequestMapper) {
+        this.fileChangeRequestMapper = fileChangeRequestMapper;
     }
 
     public List<WorkgroupDtos.WorkgroupSummaryDto> listMyWorkgroups(AuthenticatedUser currentUser) {
@@ -734,6 +743,13 @@ public class WorkgroupService {
                         .eq(ExamPaper::getTargetGroupId, group.getId())
                         .eq(ExamPaper::getStatus, "PUBLISHED")
         );
+        Long pCnt = fileChangeRequestMapper != null
+                ? fileChangeRequestMapper.selectCount(
+                        new LambdaQueryWrapper<KbFileChangeRequest>()
+                                .eq(KbFileChangeRequest::getGroupId, group.getId())
+                                .eq(KbFileChangeRequest::getStatus, "PENDING")
+                )
+                : 0L;
         boolean canSeeCode = "OWNER".equalsIgnoreCase(myRole) || "ADMIN".equalsIgnoreCase(myRole);
         SysUser owner = owners.get(group.getOwnerUserId());
         return new WorkgroupDtos.WorkgroupSummaryDto(
@@ -747,6 +763,7 @@ public class WorkgroupService {
                 mCnt != null ? mCnt.intValue() : 0,
                 sCnt != null ? sCnt.intValue() : 0,
                 eCnt != null ? eCnt.intValue() : 0,
+                pCnt != null ? pCnt.intValue() : 0,
                 group.getCreatedAt(),
                 group.getUpdatedAt()
         );

@@ -72,9 +72,30 @@ public final class WorkgroupDtos {
             int memberCount,
             int sharedKbCount,
             int groupExamCount,
+            int pendingFileRequestCount,
             LocalDateTime createdAt,
             LocalDateTime updatedAt
-    ) {}
+    ) {
+        public WorkgroupSummaryDto(
+                String id,
+                String name,
+                String description,
+                String ownerUserId,
+                String ownerName,
+                String myRole,
+                String inviteCode,
+                int memberCount,
+                int sharedKbCount,
+                int groupExamCount,
+                LocalDateTime createdAt,
+                LocalDateTime updatedAt
+        ) {
+            this(
+                    id, name, description, ownerUserId, ownerName, myRole, inviteCode,
+                    memberCount, sharedKbCount, groupExamCount, 0, createdAt, updatedAt
+            );
+        }
+    }
 
     public record WorkgroupMemberDto(
             String id,

@@ -45,12 +45,12 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-018` | 知识库双轨底座与后端 LibreOffice 单并发转预览 PDF 管线 | `REQ-007` | `core-java` / `ai-python` / `deploy` | `DONE` | 提交 `ec7f806`；V8 已在开发库副本验证，鉴权、单次转换、缓存、删除与降级通过隔离 API 验收，生产迁移门槛见 `ISSUE-006` |
 | `TASK-019` | 统一高保真互动预览窗与双区对照工作台 | `REQ-007` | `frontend` / `core-java` / `ai-python` | `DONE` | 提交 `6255416`/`57d4101`；V9 批注表 + Vision 框选解析 + 无框双页预览/DOCX 降级 + 60/40 伴学台 + 双 Tab 去切片重构（Java 73/73、Python 37/37、前端 0 错构建） |
-| `TASK-020` | 工作组原件变更审批流（轻量 PR 机制）与精细 RBAC 闭环 | `REQ-010` | `core-java` / `frontend` | `TODO` | `kb_file_change_request`、`PENDING_ADD/DELETE` 先预览后入库、Editor 仅删己创原生文档 |
+| `TASK-020` | 工作组原件变更审批流（轻量 PR 机制）与精细 RBAC 闭环 | `REQ-010` | `core-java` / `frontend` | `DONE` | Flyway V10 `kb_file_change_request`、`PENDING_ADD/DELETE` 先预览后入库、Editor 仅删己创原生文档，并同步修复全局侧边栏折叠宽度与布局错位（Java 80/80、Python 37/37、前端 0 错构建） |
 
 ### V2 演进规划 · M5：原生多形态自建文档引擎与学习场景模板库（P0 / P1）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-021` | 模板库基础设施、文本型独立化与纯表格型（Univer）引擎 | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | Flyway V9 `kb_doc_template`、Univer Sheets Core 非响应式挂载、保存同步 Qdrant |
+| `TASK-021` | 模板库基础设施、文本型独立化与纯表格型（Univer）引擎 | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | Flyway V11 `kb_doc_template`、Univer Sheets Core 非响应式挂载、保存同步 Qdrant |
 | `TASK-022` | 双图形引擎（思维导图 + 流程图）与卡片式轻演示文稿（SlideDeck） | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | `simple-mind-map` + `@vue-flow/core` + 卡片 PPT + `python-pptx` 导出与全模板补齐 |
 
 ### V2 演进规划 · M6：智能组卷系统模板化升级与引擎五项扩展（P1）
@@ -73,6 +73,20 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-13
+
+- **`TASK-020` 完成：工作组原件变更审批流、精细 RBAC 闭环与全局左侧导航栏折叠修复（`REQ-010` / `ADR-017`，M4 收口达成）**
+  - **数据库与后端审批流（`backend/core-java/`）**：
+    - 新增 Flyway `V10__workgroup_file_change_request.sql`、`KbFileChangeRequest` 实体、`KbFileChangeRequestMapper`（含 `WHERE id = ? AND status = 'PENDING' AND deleted = 0` 原子防并发双审更新）、`WorkgroupFileRequestDtos`、`WorkgroupFileRequestService` 与 `WorkgroupFileRequestController`（`/api/v1/workgroups/{groupId}/file-requests/**`）。
+    - **原件暂存审批闭环**：`Editor` 提交 `PENDING_ADD` 上传申请后原件仅落 MinIO `kb-staging/{kbId}/...`，**不写入 `kb_source_file`、不触发解析与 Qdrant 向量索引**；`PENDING_DELETE` 保持原件服务直至批复；支持受鉴权在线预览接口（仅提交者 / 组 Owner & Admin / KB 原所有者 / 系统管理员可读，其余返回 `403`）；批准 `ADD` 自动转正入库、派发阶段 1 解析并清理暂存对象，驳回/撤回自动清理暂存对象；`WorkgroupSummaryDto` 新增 `pendingFileRequestCount` 待审计数。
+    - **精细 RBAC 拦截加固**：`KbPermissionService` 新增 `canDirectManageSourceFiles` / `requireDirectFileManageAccess` / `findApprovalGroupIdForEditor` / `canApproveRequestsForKb`；`KnowledgeBaseService.uploadSourceFiles` 与 `deleteSourceFile` 严格阻断工作组 `Editor` 直传/直删（返回 `403/40325`），`KbResponse` 透出 `canRequestFileChange` 与 `approvalGroupId`；`KnowledgeNodeService.deleteNode` 与 `mergeNodes` 严格限制工作组 `Editor` 仅可直接删除本人创建（`created_by == currentUserId`）的原生自建文档（含级联子树校验，越权返回 `403/40327`）。
+    - 新增 `WorkgroupFileRequestServiceTest`（5 项）、扩展 `KbPermissionServiceTest` 与 `KnowledgeNodeServiceTest`。
+  - **前端工作组审批队列与双轨权限门控（`frontend/`）**：
+    - 新增 `components/collaboration/FileRequestPreviewDialog.vue`（复用 `PdfPreviewPane` / `DocxHtmlPreviewPane` / `SpreadsheetPreviewPane` / 图片与 Markdown 预览，内置审批意见与一键通过/驳回）。
+    - `WorkgroupView.vue` + `workgroup.css` 新增「资料审核队列」Tab（带待审角标、状态筛选、提交上传申请弹窗、预览/通过/驳回/撤回操作与全角色按钮门控）。
+    - `KnowledgeDetailView.vue` 与 `DualTrackWorkbench.vue` 按 `canManage` / `canRequestFileChange` 动态切换直传直删与「申请上传 / 申请删除」审批流，隐藏 `Viewer` 全部写与投稿入口；自编文档列表新增删除入口并按 `canManage || (canEdit && note.createdBy === myUserId)` 精准门控。
+  - **修复全局左侧导航栏折叠不完全 Bug（`AppSidebar.vue`）**：
+    - 为 `<aside class="sidebar">` 显式锁定并同步过渡 `width` / `min-width` / `max-width` / `flex-basis`（展开 `232px` ↔ 折叠 `68px`），彻底解决折叠后仅隐去文字而宽度未真正收缩的问题；重构折叠态 `.brand-bar` 为居中纵向排布避免 Logo 与折叠按钮互相挤压截断；重置 `.sidebar.is-collapsed .nav-badge.is-count` 的 `min-width: 0` 消除图标偏心，并补充折叠态活跃任务角标圆点。
+  - **全栈三端验证**：`mvn -f backend/core-java/pom.xml test -DskipITs` **80 / 80 通过**（`20.68s`）；`npm --prefix frontend run build` **0 错误通过**（`40.06s`）；`pytest backend/ai-python/tests -q` **37 / 37 通过**（`6.25s`）。
 
 - **知识库详情页信息架构重构与 PDF 白屏/无框双页伴学工作台升级（`TASK-019` 深度精修）**
   - **根治 PDF 白屏与 3 个横向白框 Bug（`PdfPreviewPane.vue`）**：修正 `loadPdfBlob` 中 `loading = false` 晚于 `nextTick() + setupPageObserver() + renderPage()` 导致的 `<canvas>` 未挂载静默跳过与默认 300×150 横向空白框根因；改为先解析首页真实宽高比预占位、挂载 DOM 后再绑定 `IntersectionObserver(root: scrollAreaRef, rootMargin: '420px 0px')` 与 `ResizeObserver` 自适应重算，并用 `transform: [dpr, 0, 0, dpr, 0, 0]` 高清渲染 + 取消竞态 `RenderTask`。

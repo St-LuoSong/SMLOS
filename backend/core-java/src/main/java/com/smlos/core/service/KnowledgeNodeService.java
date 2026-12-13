@@ -48,6 +48,10 @@ public class KnowledgeNodeService {
     @Autowired(required = false)
     private KbPermissionService kbPermissionService;
 
+    void setKbPermissionService(KbPermissionService kbPermissionService) {
+        this.kbPermissionService = kbPermissionService;
+    }
+
     public KnowledgeNodeService(
             KnowledgeBaseMapper knowledgeBaseMapper,
             KbNodeMapper kbNodeMapper,
@@ -312,6 +316,15 @@ public class KnowledgeNodeService {
         }
 
         AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
+        boolean canDeleteAnyNode = kbPermissionService == null
+                || kbPermissionService.canDirectManageSourceFiles(currentUser, kb);
+        if (!canDeleteAnyNode) {
+            for (KbNode abs : absorbed) {
+                if (!currentUser.userId().equals(abs.getCreatedBy())) {
+                    throw BusinessException.forbidden(40327, "工作组编辑者仅可合并删除本人创建的自建文档，涉及他人文档需管理员权限");
+                }
+            }
+        }
         for (KbNode abs : absorbed) {
             kbNodeMapper.deleteById(abs.getId());
             if (pyClient != null) {
@@ -400,10 +413,31 @@ public class KnowledgeNodeService {
         List<KbNode> allNodes = kbNodeMapper.selectList(
                 new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kbId)
         );
+        Map<Long, KbNode> nodeById = new HashMap<>();
         Map<Long, List<KbNode>> childrenMap = new HashMap<>();
         for (KbNode n : allNodes) {
+            nodeById.put(n.getId(), n);
             long pid = n.getParentId() != null ? n.getParentId() : 0L;
             childrenMap.computeIfAbsent(pid, k -> new ArrayList<>()).add(n);
+        }
+
+        // TASK-020 / REQ-010: 工作组 Editor 仅可直接删除本人创建的原生自建文档（级联时校验整个子树）
+        boolean canDeleteAnyNode = kbPermissionService == null
+                || kbPermissionService.canDirectManageSourceFiles(currentUser, kb);
+        if (!canDeleteAnyNode) {
+            if (!currentUser.userId().equals(target.getCreatedBy())) {
+                throw BusinessException.forbidden(40327, "工作组编辑者仅可直接删除本人创建的自建文档，删除他人创建的文档需管理员权限");
+            }
+            if (cascadeChildren) {
+                List<Long> subtreeIds = new ArrayList<>();
+                collectSubtreeIds(nodeId, childrenMap, subtreeIds, new HashSet<>());
+                for (Long sid : subtreeIds) {
+                    KbNode sub = nodeById.get(sid);
+                    if (sub != null && !currentUser.userId().equals(sub.getCreatedBy())) {
+                        throw BusinessException.forbidden(40327, "子树中包含他人创建的自建文档，工作组编辑者无权级联删除");
+                    }
+                }
+            }
         }
 
         int deletedCount = 0;

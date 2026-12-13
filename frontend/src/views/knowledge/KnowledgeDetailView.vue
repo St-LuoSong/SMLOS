@@ -70,6 +70,7 @@ import {
   triggerFileStage1Parse,
   type AsyncTaskItem,
 } from '@/services/tasks'
+import { submitDeleteFileRequest, submitUploadFileRequest } from '@/services/workgroup'
 import { useThemeStore } from '@/stores/theme'
 import {
   aggregateKbDocuments,
@@ -105,6 +106,10 @@ const kb = ref<KnowledgeBaseItem | null>(null)
 const accessRevoked = ref(false)
 const canEditKb = computed(() => Boolean(kb.value?.canEdit))
 const canManageKb = computed(() => Boolean(kb.value?.canManage))
+const canRequestFileChange = computed(() =>
+  Boolean(kb.value?.canRequestFileChange && kb.value?.approvalGroupId),
+)
+const approvalGroupId = computed(() => kb.value?.approvalGroupId || null)
 const files = ref<KbSourceFileItem[]>([])
 const outlineTree = ref<KbNodeItem[]>([])
 const outlineLoading = ref(false)
@@ -1160,6 +1165,52 @@ function handleDrop(evt: DragEvent) {
 
 async function executeBatchUpload(selectedFiles: File[]) {
   if (!kbId.value || uploading.value) return
+  if (!canManageKb.value && canRequestFileChange.value && approvalGroupId.value) {
+    let reason = ''
+    try {
+      const promptRes = await ElMessageBox.prompt(
+        `您当前为工作组协作者，本次选择的 ${selectedFiles.length} 份资料将先提交至工作组管理员审核队列（通过后才会入库解析）。`,
+        '提交资料上传审核申请',
+        {
+          confirmButtonText: '提交审核',
+          cancelButtonText: '取消',
+          inputPlaceholder: '可选：填写申请说明（如来源章节、质量核验要点）',
+          inputValue: '',
+        },
+      )
+      reason = promptRes.value || ''
+    } catch {
+      return
+    }
+    uploading.value = true
+    uploadPercent.value = 15
+    let submitted = 0
+    const failedReasons: string[] = []
+    try {
+      for (let i = 0; i < selectedFiles.length; i++) {
+        const f = selectedFiles[i]
+        try {
+          await submitUploadFileRequest(approvalGroupId.value, kbId.value, f, reason, autoStage2.value)
+          submitted++
+        } catch (err) {
+          failedReasons.push(`${f.name}：${extractApiError(err, '提交失败')}`)
+        }
+        uploadPercent.value = Math.round(((i + 1) / selectedFiles.length) * 100)
+      }
+      if (submitted > 0 && failedReasons.length === 0) {
+        ElMessage.success(`已提交 ${submitted} 份上传审核申请，请前往「我的工作组 → 资料审核队列」查看进度`)
+      } else if (submitted > 0) {
+        ElMessage.warning(`成功提交 ${submitted} 份，失败 ${failedReasons.length} 份：${failedReasons[0]}`)
+      } else if (failedReasons.length > 0) {
+        ElMessage.error(failedReasons[0])
+      }
+    } finally {
+      uploading.value = false
+      uploadPercent.value = 0
+    }
+    return
+  }
+
   uploading.value = true
   uploadPercent.value = 0
   try {
@@ -1182,6 +1233,32 @@ async function executeBatchUpload(selectedFiles: File[]) {
   } finally {
     uploading.value = false
     uploadPercent.value = 0
+  }
+}
+
+async function handleRequestDeleteFile(file: KbSourceFileItem) {
+  if (!approvalGroupId.value) return
+  try {
+    const promptRes = await ElMessageBox.prompt(
+      `确认向工作组管理员提交删除原件「${file.originalFilename}」的申请吗？管理员批准前原件将继续保留服务。`,
+      '提交原件删除审核申请',
+      {
+        confirmButtonText: '提交删除申请',
+        cancelButtonText: '取消',
+        inputPlaceholder: '请填写删除理由（如：已有新版课件替代 / 资料有误）',
+        inputValue: '',
+      },
+    )
+    await submitDeleteFileRequest(approvalGroupId.value, {
+      kbId: kbId.value,
+      fileId: file.id,
+      reason: promptRes.value || '',
+      deleteUneditedNodes: false,
+    })
+    ElMessage.success('已提交删除审核申请，等待工作组管理员审批')
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    ElMessage.error(extractApiError(err, '提交删除审核申请失败'))
   }
 }
 
@@ -1475,9 +1552,14 @@ onBeforeUnmount(() => {
             <Sparkles :size="14" />
             <span>基于本库提问</span>
           </button>
-          <button v-if="canEditKb" type="button" class="hero-sec-btn" @click="openUploadTab">
+          <button
+            v-if="canManageKb || canRequestFileChange"
+            type="button"
+            class="hero-sec-btn"
+            @click="openUploadTab"
+          >
             <Plus :size="14" />
-            <span>上传资料</span>
+            <span>{{ canManageKb ? '上传资料' : '申请上传资料' }}</span>
           </button>
           <el-dropdown trigger="click" placement="bottom-end" @command="handleHeroMoreCommand">
             <button
@@ -1587,6 +1669,7 @@ onBeforeUnmount(() => {
         :is-dark="isDark"
         :can-edit="canEditKb"
         :can-manage="canManageKb"
+        :can-request-file-change="canRequestFileChange"
         :initial-file-id="previewJumpFileId"
         :initial-page="previewJumpPage"
         :jump-seq="previewJumpSeq"
@@ -1595,13 +1678,14 @@ onBeforeUnmount(() => {
         @open-export="openKbExportDialog()"
         @open-vision="(f) => openVisionEnhanceForFile(f.id, f.originalFilename)"
         @delete-file="(f) => openDeleteDialog(f)"
+        @request-delete-file="(f) => handleRequestDeleteFile(f)"
         @add-highlight="handlePreviewAddHighlight"
       />
 
       <!-- TAB 2: 原始资料留存库（完整保留原有真实上传/解析/下载/删除功能） -->
       <div v-else class="files-tab-stack">
         <section
-          v-if="canEditKb"
+          v-if="canManageKb || canRequestFileChange"
           class="upload-dropzone"
           :class="{ 'is-dragging': isDragging, 'is-uploading': uploading }"
           @dragover.prevent="isDragging = true"
@@ -1620,9 +1704,19 @@ onBeforeUnmount(() => {
           <div class="upload-icon-wrap">
             <UploadCloud :size="28" />
           </div>
-          <div class="upload-title">拖拽课程资料到此处，或点击批量选择文件</div>
+          <div class="upload-title">
+            {{
+              canManageKb
+                ? '拖拽课程资料到此处，或点击批量选择文件'
+                : '拖拽课程资料到此处，提交工作组上传审核申请'
+            }}
+          </div>
           <div class="upload-hint">
-            支持 PDF、Word (DOC/DOCX/RTF)、PPT/PPTX、Excel/CSV、Markdown/TXT、图片 (PNG/JPG/WEBP)，单文件最大 50MB；自动计算 SHA-256 指纹去重并永久留存原件
+            {{
+              canManageKb
+                ? '支持 PDF、Word (DOC/DOCX/RTF)、PPT/PPTX、Excel/CSV、Markdown/TXT、图片 (PNG/JPG/WEBP)，单文件最大 50MB；自动计算 SHA-256 指纹去重并永久留存原件'
+                : '您当前为工作组协作者（EDITOR）：提交的原件将暂存至待审队列（不污染向量索引），由工作组管理员预览批准后正式入库解析'
+            }}
           </div>
 
           <div class="upload-options" @click.stop>
@@ -1793,6 +1887,14 @@ onBeforeUnmount(() => {
                 </el-button>
                 <el-button v-if="canManageKb" link type="danger" @click="openDeleteDialog(row)">
                   <Trash2 :size="14" />
+                </el-button>
+                <el-button
+                  v-else-if="canRequestFileChange"
+                  link
+                  type="danger"
+                  @click="handleRequestDeleteFile(row)"
+                >
+                  申请删除
                 </el-button>
               </template>
             </el-table-column>
