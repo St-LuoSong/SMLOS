@@ -1,7 +1,29 @@
 .kb-detail-page {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
+}
+
+/* 无框透明工作区画布（用于文档目录与知识树 Tab，彻底消除预览区外层卡片壳） */
+.kb-workspace-card.is-borderless-canvas {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  overflow: visible !important;
+}
+
+.kb-workspace-card.is-borderless-canvas .workspace-tabs-bar {
+  background: transparent;
+  border-bottom: none;
+  padding: 0 2px 10px;
+}
+
+.files-panel-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* ============================================================================

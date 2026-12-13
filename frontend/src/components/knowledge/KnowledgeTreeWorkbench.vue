@@ -59,6 +59,7 @@ const emit = defineEmits<{
   (e: 'refresh'): void
   (e: 'ask-ai-node', nodeId: string): void
   (e: 'download-file', fileId: string, filename: string): void
+  (e: 'preview-source', fileId: string, pageNo: number): void
   (e: 'switch-to-reader'): void
   (e: 'open-export'): void
 }>()
@@ -711,13 +712,33 @@ async function confirmTriggerStage2() {
 
             <div class="tw-detail-actions">
               <button
-                v-if="canEdit"
+                v-if="
+                  canEdit &&
+                  (selectedNode.assetOrigin === 'NATIVE' ||
+                    (selectedNode.assetOrigin == null && selectedNode.userEdited))
+                "
                 type="button"
                 class="tw-act-btn is-doc-edit"
                 @click="isDocEditing = true"
               >
                 <FilePenLine :size="13" />
                 <span>在线文档编辑</span>
+              </button>
+              <button
+                v-else-if="selectedNode.sourceAnchors?.[0]?.fileId"
+                type="button"
+                class="tw-act-btn is-doc-edit"
+                title="上传原件解析节点为只读；点击进入原件高保真预览窗"
+                @click="
+                  emit(
+                    'preview-source',
+                    selectedNode.sourceAnchors[0].fileId,
+                    selectedNode.sourceAnchors[0].pageNo || 1,
+                  )
+                "
+              >
+                <FileText :size="13" />
+                <span>预览原件（只读）</span>
               </button>
               <button v-if="canEdit" type="button" class="tw-act-btn is-ai" @click="openReorgDialog">
                 <Sparkles :size="13" />
@@ -760,7 +781,8 @@ async function confirmTriggerStage2() {
                 type="button"
                 class="tw-anchor-chip"
                 :disabled="selectedNode.sourceFileRemoved || !anc.fileId"
-                @click="emit('download-file', anc.fileId, anc.filename)"
+                title="点击在原件预览窗定位到对应页码"
+                @click="emit('preview-source', anc.fileId, anc.pageNo || 1)"
               >
                 <FileText :size="12" />
                 <span>{{ anc.filename || '原始文档' }}</span>

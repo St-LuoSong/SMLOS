@@ -885,7 +885,7 @@ async function handleMessageContentClick(msg: ChatMessageItem, evt: MouseEvent) 
     return
   }
 
-  // 2. [1]/[2] 引用徽章点击展开并高亮下方对应卡片
+  // 2. [1]/[2] 引用徽章点击：优先直达原件高保真预览窗定位对应页码，同时展开下方来源卡片
   const btn = target?.closest<HTMLElement>('[data-cite-index]')
   if (!btn) return
   const citeIdx = Number(btn.dataset.citeIndex)
@@ -898,6 +898,10 @@ async function handleMessageContentClick(msg: ChatMessageItem, evt: MouseEvent) 
       highlightedCitationKey.value = null
     }
   }, 2200)
+  const cite = msg.citations.find((c) => c.index === citeIdx)
+  if (cite && cite.fileId) {
+    openCitationInPreview(cite)
+  }
 }
 
 function cancelCitePreviewClose() {
@@ -979,6 +983,32 @@ function jumpToTurn(turn: ConversationTurnNode) {
   activeTurnIndex.value = turn.turnIndex
   suppressTurnObserverUntil = Date.now() + 750
   target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+function handleCitationHoverClick(msgId: string) {
+  const preview = citationHoverPreview.value
+  if (!preview) return
+  if (preview.cite.fileId) {
+    openCitationInPreview(preview.cite)
+  } else {
+    toggleCitation(msgId, preview.cite.index)
+  }
+  citationHoverPreview.value = null
+}
+
+function openCitationInPreview(cite: ChatCitationItem) {
+  const targetKbId = selectedKbId.value || activeSession.value?.kbId
+  if (!targetKbId || !cite.fileId) {
+    ElMessage.info('该引用缺少原件定位信息')
+    return
+  }
+  void router.push({
+    path: `/knowledge-bases/${targetKbId}`,
+    query: {
+      fileId: cite.fileId,
+      page: String(cite.pageNo && cite.pageNo > 0 ? cite.pageNo : 1),
+    },
+  })
 }
 
 async function handleDownloadCitationFile(cite: ChatCitationItem) {
@@ -1432,10 +1462,7 @@ onBeforeUnmount(() => {
                   }"
                   @mouseenter="cancelCitePreviewClose"
                   @mouseleave="scheduleCitePreviewClose"
-                  @click.stop="
-                    toggleCitation(msg.id, citationHoverPreview.cite.index);
-                    citationHoverPreview = null
-                  "
+                  @click.stop="handleCitationHoverClick(msg.id)"
                 >
                   <div class="chp-head">
                     <span class="chp-badge">[{{ citationHoverPreview.cite.index }}]</span>
@@ -1448,7 +1475,9 @@ onBeforeUnmount(() => {
                     </span>
                   </div>
                   <p class="chp-snippet">{{ citationHoverPreview.cite.snippet }}</p>
-                  <div class="chp-foot">点击展开完整来源卡片</div>
+                  <div class="chp-foot">
+                    <span>点击定位原件对应页</span>
+                  </div>
                 </div>
 
                 <div
@@ -1501,17 +1530,28 @@ onBeforeUnmount(() => {
                         <p class="cite-snippet">{{ cite.snippet }}</p>
                         <div class="cite-footer">
                           <span class="cite-score">检索相关度：{{ cite.score.toFixed(3) }}</span>
-                          <el-button
-                            v-if="cite.fileId"
-                            link
-                            type="primary"
-                            size="small"
-                            :loading="downloadingFileId === cite.fileId"
-                            @click.stop="handleDownloadCitationFile(cite)"
+                          <div style="display: inline-flex; gap: 8px; align-items: center">
+                            <el-button
+                              v-if="cite.fileId"
+                              link
+                              type="primary"
+                              size="small"
+                              @click.stop="openCitationInPreview(cite)"
+                            >
+                              定位原件{{ cite.pageNo ? `第 ${cite.pageNo} 页` : '' }}
+                            </el-button>
+                            <el-button
+                              v-if="cite.fileId"
+                              link
+                              type="info"
+                              size="small"
+                              :loading="downloadingFileId === cite.fileId"
+                              @click.stop="handleDownloadCitationFile(cite)"
                           >
                             <Download :size="12" style="margin-right: 3px" />
-                            下载原件
-                          </el-button>
+                              下载原件
+                            </el-button>
+                          </div>
                         </div>
                       </div>
                     </div>

@@ -41,13 +41,10 @@ import {
   UploadCloud,
   Wand2,
 } from 'lucide-vue-next'
+import DualTrackWorkbench from '@/components/knowledge/DualTrackWorkbench.vue'
 import ImmersiveReaderOverlay from '@/components/knowledge/ImmersiveReaderOverlay.vue'
-import KnowledgeDocEditor, {
-  type EditorSavePayload,
-} from '@/components/knowledge/KnowledgeDocEditor.vue'
 import KnowledgeExportDialog from '@/components/knowledge/KnowledgeExportDialog.vue'
 import KnowledgeMindmapDialog from '@/components/knowledge/KnowledgeMindmapDialog.vue'
-import KnowledgeTreeWorkbench from '@/components/knowledge/KnowledgeTreeWorkbench.vue'
 import VisionEnhanceDialog from '@/components/knowledge/VisionEnhanceDialog.vue'
 import { createChatSession, streamChatMessage } from '@/services/chat'
 import { generateExamPaper } from '@/services/exams'
@@ -112,9 +109,13 @@ const files = ref<KbSourceFileItem[]>([])
 const outlineTree = ref<KbNodeItem[]>([])
 const outlineLoading = ref(false)
 
-// 主标签页切换 & 双视图模式（原文连续流 vs TASK-014 结构化多级知识树，彻底避免数据覆盖冲突）
-const activeTab = ref<'outline' | 'files'>('outline')
-const outlineViewMode = ref<'reader' | 'tree'>('reader')
+// 顶部主导航 Tab：严格收敛为「文档目录与知识树」与「资料与索引管理」（彻底幕后化 RAG 切片）
+const activeTab = ref<'dual' | 'files'>('dual')
+const previewJumpFileId = ref<string | null>(null)
+const previewJumpPage = ref<number | null>(null)
+const previewJumpSeq = ref(0)
+const selectedManageFileIds = ref<string[]>([])
+const batchDeletingManaged = ref(false)
 const exportDialogVisible = ref(false)
 const visionDialogVisible = ref(false)
 const visionTargetFile = ref<{ fileId: string; filename: string } | null>(null)
@@ -252,7 +253,7 @@ const viewingDraftMode = ref(true)
 
 // 类飞书编辑模式状态
 const isEditing = ref(false)
-const editorCompRef = ref<InstanceType<typeof KnowledgeDocEditor> | null>(null)
+const editorCompRef = ref<any>(null)
 const editInitialMarkdown = ref('')
 const editInitialHtml = ref<string | null>(null)
 const editorRestoreSeq = ref(0)
@@ -534,6 +535,8 @@ async function loadData() {
 
     if (outline.totalNodes === 0 && fileList.length === 0) {
       activeTab.value = 'files'
+    } else {
+      syncPreviewJumpFromRoute()
     }
   } catch (error: any) {
     if (error?.response?.status === 403) {
@@ -719,7 +722,7 @@ function setupScrollSpy() {
   scrollSpyObserver = null
   sentinelObserver?.disconnect()
   sentinelObserver = null
-  if (isEditing.value || activeTab.value !== 'outline') return
+  if (isEditing.value || activeTab.value !== 'dual') return
   const rootEl = readerScrollRef.value
   if (!rootEl) return
 
@@ -1050,7 +1053,7 @@ function enterEditMode(appendNewSection = false) {
     activeTab.value = 'files'
     return
   }
-  activeTab.value = 'outline'
+  activeTab.value = 'dual'
   const existingDraft = localDrafts.value[doc.docKey]
   let md = existingDraft?.markdown ?? serializeDocToMarkdown(doc)
   if (appendNewSection) {
@@ -1231,10 +1234,15 @@ async function handleTriggerReparse(file: KbSourceFileItem) {
 
 async function handleTriggerStage2Quick(file: KbSourceFileItem) {
   if (file.stage2Status === 'AWAITING_CONFIRM') {
-    activeTab.value = 'outline'
-    outlineViewMode.value = 'tree'
-    ElMessage.info('已切换至「结构化知识树」工作台，请在顶部横幅确认大文档深化页码范围')
-    return
+    try {
+      await ElMessageBox.confirm(
+        `《${file.originalFilename}》页数较多（${file.pageCount || '未知'} 页），确认启动阶段 2 后台知识深化提取吗？深化结果将静默支撑 AI 导读、出题与导出。`,
+        '确认启动阶段 2 知识深化',
+        { confirmButtonText: '确认启动', cancelButtonText: '取消', type: 'info' },
+      )
+    } catch {
+      return
+    }
   }
   triggeringStage2Id.value = file.id
   try {
@@ -1246,6 +1254,47 @@ async function handleTriggerStage2Quick(file: KbSourceFileItem) {
   } finally {
     triggeringStage2Id.value = null
   }
+}
+
+function handleManagedSelectionChange(rows: KbSourceFileItem[]) {
+  selectedManageFileIds.value = rows.map((r) => r.id)
+}
+
+async function handleBatchDeleteManagedFiles() {
+  if (!canManageKb.value || selectedManageFileIds.value.length === 0) return
+  try {
+    await ElMessageBox.confirm(
+      `确定批量删除选中的 ${selectedManageFileIds.value.length} 份原始资料吗？已沉淀的自编文档与笔记将保留不受影响。`,
+      '批量删除原始资料',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  batchDeletingManaged.value = true
+  try {
+    let ok = 0
+    for (const fid of selectedManageFileIds.value) {
+      await deleteKbSourceFile(kbId.value, fid, true)
+      ok++
+    }
+    selectedManageFileIds.value = []
+    ElMessage.success(`已批量删除 ${ok} 份原始资料`)
+    await loadData()
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '批量删除部分资料失败'))
+  } finally {
+    batchDeletingManaged.value = false
+  }
+}
+
+function vectorIndexBadge(status: string): { type: 'success' | 'warning' | 'danger' | 'info'; text: string } {
+  if (status === 'COMPLETED') return { type: 'success', text: '已向量化 · 可用于 AI 问答' }
+  if (status === 'PARSING' || status === 'PENDING' || status === 'QUEUED') {
+    return { type: 'warning', text: '向量索引构建中...' }
+  }
+  if (status === 'FAILED') return { type: 'danger', text: '索引异常 · 需重试' }
+  return { type: 'info', text: '待解析索引' }
 }
 
 async function handleReaderContentClick(evt: MouseEvent) {
@@ -1274,6 +1323,87 @@ watch([activeTab, isEditing, viewingDraftMode, activeDocKey, visibleSectionLimit
     void hydrateAuthorizedImagesInElement(readerScrollRef.value)
   })
 })
+
+function openSourcePreviewAt(fileId: string, pageNo = 1) {
+  previewJumpFileId.value = fileId
+  previewJumpPage.value = Math.max(1, pageNo || 1)
+  previewJumpSeq.value++
+  activeTab.value = 'dual'
+}
+
+function syncPreviewJumpFromRoute() {
+  const qFileId = typeof route.query.fileId === 'string' ? route.query.fileId.trim() : ''
+  const qPage = Number(route.query.page || 0)
+  if (qFileId) {
+    openSourcePreviewAt(qFileId, Number.isFinite(qPage) && qPage >= 1 ? qPage : 1)
+  }
+}
+
+function handlePreviewAskAi(payload: {
+  text: string
+  fileId: string
+  filename: string
+  pageNo: number
+  locationLabel: string
+}) {
+  const snippet = payload.text.slice(0, 1200)
+  const prompt = `请结合原件《${payload.filename}》（${payload.locationLabel}）中的以下内容为我详细解释原理与考点：\n\n> ${snippet}`
+  storePendingAutoPrompt(kbId.value, prompt)
+  void router.push({ path: '/assistant', query: { kbId: kbId.value } })
+}
+
+function handleHighlightDrawerJump(item: KbHighlightBookmark) {
+  highlightsDrawerOpen.value = false
+  if (item.docKey.startsWith('file:')) {
+    openSourcePreviewAt(
+      item.docKey.slice(5),
+      Number(item.sectionId.replace(/^page:/, '')) || 1,
+    )
+  } else {
+    const matched = files.value.find((f) => f.originalFilename === item.filename)
+    if (matched) {
+      openSourcePreviewAt(matched.id, item.pageNo || 1)
+    } else {
+      activeTab.value = 'dual'
+    }
+  }
+}
+
+function handlePreviewAddHighlight(payload: {
+  text: string
+  fileId: string
+  filename: string
+  pageNo: number
+  locationLabel: string
+}) {
+  const id = `src-${payload.fileId}-p${payload.pageNo}-${Date.now()}`
+  const next: KbHighlightBookmark[] = [
+    {
+      id,
+      kbId: kbId.value,
+      docKey: `file:${payload.fileId}`,
+      filename: payload.filename,
+      sectionId: `page:${payload.pageNo}`,
+      sectionTitle: payload.locationLabel,
+      chunkId: id,
+      pageNo: payload.pageNo,
+      locationLabel: payload.locationLabel,
+      excerpt: payload.text.slice(0, 260),
+      createdAt: new Date().toISOString(),
+    },
+    ...highlights.value,
+  ]
+  highlights.value = next
+  saveKbHighlights(kbId.value, next)
+  ElMessage.success('已加入「课程重点本」')
+}
+
+watch(
+  () => [route.query.fileId, route.query.page] as const,
+  () => {
+    syncPreviewJumpFromRoute()
+  },
+)
 
 onMounted(() => {
   void loadData()
@@ -1408,19 +1538,22 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 主工作台容器（rounded-2xl） -->
-    <section class="kb-workspace-card">
-      <!-- 顶部 Tab 切换与学习进度摘要 -->
+    <!-- 主工作台容器（文档目录与知识树模式下透明无框，彻底消灭外层嵌套壳与右侧留白） -->
+    <section
+      class="kb-workspace-card"
+      :class="{ 'is-borderless-canvas': activeTab === 'dual' }"
+    >
+      <!-- 顶部 2 Tab 导航与状态胶囊 -->
       <div class="workspace-tabs-bar">
         <div class="tab-pills-group">
           <button
             type="button"
             class="ws-tab-btn"
-            :class="{ 'is-active': activeTab === 'outline' }"
-            @click="activeTab = 'outline'"
+            :class="{ 'is-active': activeTab === 'dual' }"
+            @click="activeTab = 'dual'"
           >
-            <FolderTree :size="15" />
-            <span>知识目录浏览（{{ totalDeduplicatedNodes }}）</span>
+            <BookOpen :size="15" />
+            <span>文档目录与知识树（{{ files.length }}）</span>
           </button>
           <button
             type="button"
@@ -1429,44 +1562,11 @@ onBeforeUnmount(() => {
             @click="activeTab = 'files'"
           >
             <UploadCloud :size="15" />
-            <span>原始资料留存库（{{ files.length }}）</span>
+            <span>资料与索引管理（{{ files.length }}）</span>
           </button>
         </div>
 
         <div class="ws-progress-right">
-          <!-- 双视图胶囊切换（原文连续流 vs 多级可拖拽结构化知识树） -->
-          <div v-if="activeTab === 'outline'" class="view-mode-capsule">
-            <button
-              type="button"
-              class="vm-btn"
-              :class="{ 'is-active': outlineViewMode === 'reader' }"
-              @click="outlineViewMode = 'reader'"
-            >
-              <BookOpen :size="13" />
-              <span>原文连续流</span>
-            </button>
-            <button
-              type="button"
-              class="vm-btn"
-              :class="{ 'is-active': outlineViewMode === 'tree' }"
-              @click="outlineViewMode = 'tree'"
-            >
-              <FolderTree :size="13" />
-              <span>结构化知识树</span>
-              <span
-                v-if="files.some((f) => f.stage2Status === 'AWAITING_CONFIRM')"
-                class="vm-alert-dot"
-                title="有超大文档待确认阶段 2 知识深化"
-              />
-            </button>
-          </div>
-
-          <span v-if="overallMasteryStats.total > 0" class="mastery-summary">
-            <CheckCircle2 :size="13" />
-            已掌握 {{ overallMasteryStats.mastered }}/{{ overallMasteryStats.total }} 节（{{
-              overallMasteryStats.percent
-            }}%）
-          </span>
           <button
             type="button"
             class="highlights-pill-btn"
@@ -1478,856 +1578,25 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- TAB 1A: 结构化多级知识目录树工作台（TASK-014 阶段 2 深化、拖拽、合并/拆分、单节点 AI 重整） -->
-      <KnowledgeTreeWorkbench
-        v-if="activeTab === 'outline' && outlineViewMode === 'tree'"
+      <!-- TAB 1: 文档目录与知识树（原始上传资料只读无框预览 + 自编文档与笔记可编辑 + 60/40 伴学工作台） -->
+      <DualTrackWorkbench
+        v-if="activeTab === 'dual'"
         :kb-id="kbId"
-        :outline-tree="outlineTree"
         :files="files"
+        :outline-tree="outlineTree"
         :is-dark="isDark"
         :can-edit="canEditKb"
+        :can-manage="canManageKb"
+        :initial-file-id="previewJumpFileId"
+        :initial-page="previewJumpPage"
+        :jump-seq="previewJumpSeq"
         @refresh="loadData"
-        @ask-ai-node="askAiAboutKb($event)"
-        @download-file="(fid, fname) => handleDownloadByFileId(fid, fname)"
-        @switch-to-reader="outlineViewMode = 'reader'"
+        @open-upload="activeTab = 'files'"
         @open-export="openKbExportDialog()"
+        @open-vision="(f) => openVisionEnhanceForFile(f.id, f.originalFilename)"
+        @delete-file="(f) => openDeleteDialog(f)"
+        @add-highlight="handlePreviewAddHighlight"
       />
-
-      <!-- TAB 1B: 飞书云文档式「原文连续流」双栏工作台 -->
-      <div
-        v-else-if="activeTab === 'outline'"
-        class="feishu-workbench"
-        :class="{ 'is-sidebar-collapsed': outlineSidebarCollapsed }"
-        v-loading="outlineLoading"
-      >
-        <!-- 左栏：手风琴文件树 + 去重大纲 + ScrollSpy（支持丝滑折叠态） -->
-        <aside class="outline-sidebar" :class="{ 'is-collapsed': outlineSidebarCollapsed }">
-          <div class="sidebar-controls">
-            <div class="sidebar-top-row">
-              <div class="sidebar-search-wrap">
-                <Search :size="14" class="search-ic" />
-                <input
-                  v-model="outlineKeyword"
-                  type="text"
-                  class="sidebar-search-input"
-                  placeholder="搜索章节标题或知识点..."
-                />
-              </div>
-              <el-tooltip content="收起目录栏" placement="bottom" :show-after="200">
-                <button
-                  type="button"
-                  class="outline-collapse-btn"
-                  aria-label="收起目录栏"
-                  @click="toggleOutlineSidebar"
-                >
-                  <PanelLeftClose :size="15" />
-                </button>
-              </el-tooltip>
-            </div>
-
-            <!-- 多选批量删除操作条 vs 常规筛选胶囊行 -->
-            <div v-if="batchDeleteMode" class="batch-delete-bar">
-              <div class="batch-bar-left">
-                <span class="batch-count-text">已选 {{ selectedDeleteFileIds.length }} 项</span>
-                <button type="button" class="batch-link-btn" @click="toggleSelectAllDeleteFiles">
-                  {{ allDeletableSelected ? '取消全选' : '全选' }}
-                </button>
-              </div>
-              <div class="batch-bar-right">
-                <button
-                  type="button"
-                  class="batch-confirm-btn"
-                  :disabled="selectedDeleteFileIds.length === 0 || batchDeleting"
-                  @click="confirmBatchDeleteFiles"
-                >
-                  {{ batchDeleting ? '删除中...' : '确认删除' }}
-                </button>
-                <button type="button" class="batch-cancel-btn" @click="toggleBatchDeleteMode">
-                  取消
-                </button>
-              </div>
-            </div>
-
-            <div v-else class="status-filter-pills">
-              <button
-                type="button"
-                class="sf-pill"
-                :class="{ 'is-active': statusFilter === 'ALL' }"
-                @click="statusFilter = 'ALL'"
-              >
-                全部
-              </button>
-              <button
-                type="button"
-                class="sf-pill"
-                :class="{ 'is-active': statusFilter === 'READING' }"
-                @click="statusFilter = 'READING'"
-              >
-                在读
-              </button>
-              <button
-                type="button"
-                class="sf-pill"
-                :class="{ 'is-active': statusFilter === 'MASTERED' }"
-                @click="statusFilter = 'MASTERED'"
-              >
-                已掌握
-              </button>
-              <button
-                v-if="canManageKb"
-                type="button"
-                class="sf-delete-trigger"
-                title="批量删除文档"
-                :disabled="deletableDocs.length === 0"
-                @click="toggleBatchDeleteMode"
-              >
-                <Trash2 :size="12" />
-                <span>删除</span>
-              </button>
-            </div>
-          </div>
-
-          <div ref="sidebarScrollRef" class="accordion-tree-scroll">
-            <div v-if="aggregatedDocs.length === 0" class="sidebar-empty">
-              <BookOpen :size="28" class="empty-ic" />
-              <p>暂无解析生成的知识目录</p>
-              <span>请先前往「原始资料留存库」上传课件或教材文档。</span>
-              <button type="button" class="empty-upload-btn" @click="activeTab = 'files'">
-                前往上传资料
-              </button>
-            </div>
-
-            <!-- 手风琴文档列表 -->
-            <div v-else class="accordion-list">
-              <div
-                v-for="doc in aggregatedDocs"
-                :key="doc.docKey"
-                class="acc-file-group"
-                :class="{ 'is-active-doc': activeDoc?.docKey === doc.docKey }"
-              >
-                <!-- 一级节点：原始文件 -->
-                <button
-                  type="button"
-                  class="acc-file-header"
-                  @click="selectAccordionDoc(doc)"
-                >
-                  <input
-                    v-if="batchDeleteMode && doc.fileId"
-                    type="checkbox"
-                    class="batch-file-checkbox"
-                    :checked="selectedDeleteFileIds.includes(doc.fileId)"
-                    @click.stop="toggleSelectDeleteFile(doc.fileId)"
-                  />
-                  <span v-else class="acc-chevron">
-                    <ChevronDown v-if="expandedDocKeys[doc.docKey]" :size="14" />
-                    <ChevronRight v-else :size="14" />
-                  </span>
-                  <span class="file-ext-icon" :class="`tone-${getExtMeta(doc.fileExt).tone}`">
-                    <component :is="getExtMeta(doc.fileExt).icon" :size="13" />
-                  </span>
-                  <span class="acc-file-name" :title="doc.filename">{{ doc.filename }}</span>
-                  <span class="acc-count-badge">{{ doc.deduplicatedSectionCount }}</span>
-                </button>
-
-                <!-- 展开的去重多级大纲树 -->
-                <div v-if="expandedDocKeys[doc.docKey]" class="acc-outline-body">
-                  <!-- 编辑模式：实时同步 Markdown H1~H3 大纲 -->
-                  <template v-if="isEditing && activeDoc?.docKey === doc.docKey">
-                    <div class="edit-sync-hint">
-                      <Pencil :size="11" />
-                      <span>大纲随正文编辑实时同步</span>
-                    </div>
-                    <button
-                      v-for="h in liveEditHeadings"
-                      :key="h.id"
-                      type="button"
-                      class="outline-item-btn"
-                      :class="[
-                        `level-${h.level}`,
-                        { 'is-active': activeEditHeadingId === h.id },
-                      ]"
-                      @click="handleEditHeadingClick(h)"
-                    >
-                      <span class="active-bar" />
-                      <span class="outline-item-title" :title="h.title">{{ h.title }}</span>
-                      <Pencil
-                        v-if="activeEditHeadingId === h.id"
-                        :size="11"
-                        class="editing-pencil-ic"
-                      />
-                    </button>
-                    <div v-if="liveEditHeadings.length === 0" class="acc-empty-hint">
-                      使用 # / ## / ### 添加章节标题
-                    </div>
-                  </template>
-
-                  <!-- 阅读模式：智能去重 + ScrollSpy 联动大纲 -->
-                  <template v-else>
-                    <div
-                      v-if="filteredSectionsForDoc(doc).length === 0"
-                      class="acc-empty-hint"
-                    >
-                      {{
-                        doc.sections.length === 0
-                          ? '正在等待阶段 1 解析生成章节...'
-                          : '无匹配的章节节点'
-                      }}
-                    </div>
-
-                    <button
-                      v-for="sec in filteredSectionsForDoc(doc)"
-                      :key="sec.id"
-                      :data-outline-item="sec.id"
-                      type="button"
-                      class="outline-item-btn"
-                      :class="[
-                        `level-${sec.level}`,
-                        {
-                          'is-active':
-                            activeDoc?.docKey === doc.docKey && activeSectionId === sec.id,
-                        },
-                      ]"
-                      @click="jumpToSection(sec.id, doc.docKey)"
-                    >
-                      <span class="active-bar" />
-                      <span class="outline-item-title" :title="sec.title">{{ sec.title }}</span>
-                      <span
-                        v-if="studyStatusMap[sec.id] === 'MASTERED'"
-                        class="node-status-pill is-mastered"
-                      >
-                        已掌握
-                      </span>
-                      <span
-                        v-else-if="
-                          activeDoc?.docKey === doc.docKey && activeSectionId === sec.id
-                        "
-                        class="node-status-pill is-reading"
-                      >
-                        在读
-                      </span>
-                    </button>
-
-                    <!-- 已过滤 PDF 原始目录页辅助折叠节点 -->
-                    <div v-if="doc.filteredTocChunks.length > 0" class="filtered-toc-block">
-                      <button
-                        type="button"
-                        class="filtered-toc-trigger"
-                        @click="
-                          expandedTocKeys[doc.docKey] = !expandedTocKeys[doc.docKey];
-                          if (activeDoc?.docKey === doc.docKey) {
-                            showFilteredTocDrawer = !!expandedTocKeys[doc.docKey]
-                          }
-                        "
-                      >
-                        <Filter :size="11" />
-                        <span>
-                          已过滤 {{ doc.filteredTocPageCount }} 页冗余目录（{{
-                            doc.filteredTocChunks.length
-                          }}
-                          切片）
-                        </span>
-                        <ChevronDown v-if="expandedTocKeys[doc.docKey]" :size="12" />
-                        <ChevronRight v-else :size="12" />
-                      </button>
-
-                      <div v-if="expandedTocKeys[doc.docKey]" class="filtered-toc-list">
-                        <div
-                          v-for="tc in doc.filteredTocChunks"
-                          :key="tc.chunkId"
-                          class="filtered-toc-item"
-                          @click="showFilteredTocDrawer = true"
-                        >
-                          <span>{{ tc.title }}</span>
-                          <small>{{ tc.locationLabel }}</small>
-                        </div>
-                      </div>
-                    </div>
-                  </template>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="canEditKb" class="sidebar-footer">
-            <button
-              type="button"
-              class="sidebar-add-btn"
-              :disabled="!activeDoc"
-              @click="enterEditMode(true)"
-            >
-              <Plus :size="14" />
-              <span>新建章节 / 补充大纲</span>
-            </button>
-          </div>
-        </aside>
-
-        <!-- 右栏：连续阅读流 / 飞书式内联编辑区 -->
-        <main class="reader-main-pane">
-          <div v-if="outlineSidebarCollapsed && isEditing" class="floating-expand-strip">
-            <button
-              type="button"
-              class="outline-expand-pill"
-              title="展开左侧目录栏"
-              @click="toggleOutlineSidebar"
-            >
-              <PanelLeftOpen :size="14" />
-              <span>展开目录</span>
-            </button>
-          </div>
-          <template v-if="activeDoc">
-            <!-- 编辑模式（绑定稳定 docKey，切断 auto-save 回流覆盖 DOM） -->
-            <KnowledgeDocEditor
-              v-if="isEditing"
-              :key="activeDoc.docKey"
-              ref="editorCompRef"
-              :doc="activeDoc"
-              :initial-markdown="editInitialMarkdown"
-              :initial-html="editInitialHtml"
-              :restore-seq="editorRestoreSeq"
-              :kb-id="kbId"
-              :kb-name="kb?.name || ''"
-              :is-dark="isDark"
-              :has-local-draft="Boolean(activeDocDraft)"
-              :draft-saved-at="activeDocDraft?.updatedAt || null"
-              @outline-sync="liveEditHeadings = $event"
-              @cursor-section-change="activeEditHeadingId = $event"
-              @auto-save="handleEditorAutoSave"
-              @save-and-exit="handleEditorSaveAndExit"
-              @cancel="handleEditorCancel"
-              @restore-original="handleRestoreOriginalDoc"
-            />
-
-            <!-- 连续阅读模式 -->
-            <template v-else>
-              <!-- 文档顶部工具栏 -->
-              <div class="doc-header-bar">
-                <div class="doc-header-left">
-                  <el-tooltip
-                    v-if="outlineSidebarCollapsed"
-                    content="展开左侧目录栏"
-                    placement="bottom"
-                    :show-after="150"
-                  >
-                    <button
-                      type="button"
-                      class="outline-expand-pill"
-                      aria-label="展开目录"
-                      @click="toggleOutlineSidebar"
-                    >
-                      <PanelLeftOpen :size="15" />
-                      <span>展开目录</span>
-                    </button>
-                  </el-tooltip>
-                  <span
-                    class="doc-header-icon"
-                    :class="`tone-${getExtMeta(activeDoc.fileExt).tone}`"
-                  >
-                    <component :is="getExtMeta(activeDoc.fileExt).icon" :size="16" />
-                  </span>
-                  <div class="doc-header-meta">
-                    <div class="doc-title-line">
-                      <h3>{{ activeDoc.filename }}</h3>
-                      <span
-                        class="doc-ext-pill"
-                        :class="`tone-${getExtMeta(activeDoc.fileExt).tone}`"
-                      >
-                        {{ getExtMeta(activeDoc.fileExt).label }}
-                      </span>
-                      <span v-if="activeDocDraft" class="draft-mode-chip">
-                        本地已修订 · {{ activeDocDraft.updatedAt }}
-                      </span>
-                    </div>
-                    <div class="doc-sub-line">
-                      <span>全文连续阅读流</span>
-                      <span>·</span>
-                      <span>{{ formatWordCount(activeDoc.wordCount) }} 字</span>
-                      <span>·</span>
-                      <span>预计阅读 {{ activeDoc.readingMinutes }} 分钟</span>
-                      <template v-if="activeDoc.totalChunks > activeDoc.deduplicatedSectionCount">
-                        <span>·</span>
-                        <span class="dedup-badge">
-                          已合并 {{ activeDoc.totalChunks }} 切片 →
-                          {{ activeDoc.deduplicatedSectionCount }} 章节
-                        </span>
-                      </template>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="doc-header-actions">
-                  <button
-                    v-if="canEditKb"
-                    type="button"
-                    class="doc-act-btn"
-                    title="在当前浏览器中快速编辑本地修订草稿；如需云端版本化同步与团队协作，请切至「结构化知识树」在线文档编辑"
-                    @click="enterEditMode(false)"
-                  >
-                    <Pencil :size="13" />
-                    <span>编辑本地草稿</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="doc-act-btn"
-                    :disabled="activeDoc.sections.length === 0 && !activeDocDraft"
-                    @click="immersiveOpen = true"
-                  >
-                    <Maximize2 :size="13" />
-                    <span>沉浸式阅读</span>
-                  </button>
-                  <button type="button" class="doc-act-btn is-ai-soft" @click="askAiAboutDoc()">
-                    <MessageSquareText :size="13" />
-                    <span>基于本文提问</span>
-                  </button>
-                  <el-dropdown trigger="click" placement="bottom-end" @command="handleDocMoreCommand">
-                    <button type="button" class="doc-act-btn is-more-trigger">
-                      <span>更多</span>
-                      <ChevronDown :size="13" />
-                    </button>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item
-                          command="toggle-draft"
-                          :disabled="!activeDocDraft"
-                        >
-                          <span class="kb-dd-item">
-                            <Layers :size="14" />
-                            <span>
-                              {{
-                                activeDocDraft
-                                  ? viewingDraftMode
-                                    ? '查看原解析流'
-                                    : '查看本地修订版'
-                                  : '查看原解析流（当前）'
-                              }}
-                            </span>
-                          </span>
-                        </el-dropdown-item>
-                        <el-dropdown-item
-                          command="view-source"
-                          :disabled="!activeDoc.fileId || downloadingId === activeDoc.fileId"
-                        >
-                          <span class="kb-dd-item">
-                            <ExternalLink :size="14" />
-                            <span>查看原件</span>
-                          </span>
-                        </el-dropdown-item>
-                        <el-dropdown-item command="export-doc" divided>
-                          <span class="kb-dd-item">
-                            <Download :size="14" />
-                            <span>导出当前文档</span>
-                          </span>
-                        </el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
-                </div>
-              </div>
-
-              <!-- 可滚动正文容器（IntersectionObserver ScrollSpy 监听根节点） -->
-              <div
-                ref="readerScrollRef"
-                class="doc-reading-scroll"
-                @click="handleReaderContentClick"
-                @dblclick="canEditKb && enterEditMode(false)"
-              >
-                <!-- 仅针对含数学公式/扫描复杂页的 PDF 展示按需 Vision 精细解析入口（简单文档完全零打扰） -->
-                <div
-                  v-if="
-                    canEditKb &&
-                    activeSourceFileMeta &&
-                    activeSourceFileMeta.fileExt.toLowerCase() === 'pdf' &&
-                    activeSourceFileMeta.stage1Status === 'COMPLETED' &&
-                    (activeSourceFileMeta.complexPageCount ?? 0) > 0
-                  "
-                  class="vision-enhance-banner"
-                  :class="{ 'is-done': activeSourceFileMeta.visionEnhanced }"
-                >
-                  <div class="veb-left">
-                    <Sparkles :size="15" class="veb-ic" />
-                    <div class="veb-text">
-                      <strong>
-                        {{
-                          activeSourceFileMeta.visionEnhanced
-                            ? '已完成 Vision 公式与复杂页精细还原'
-                            : `检测到 ${activeSourceFileMeta.complexPageCount} 页公式 / 扫描复杂页（已极速生成初版正文）`
-                        }}
-                      </strong>
-                      <span>
-                        <template v-if="(activeSourceFileMeta.formulaPageCount ?? 0) > 0">
-                          公式密集 {{ activeSourceFileMeta.formulaPageCount }} 页
-                        </template>
-                        <template
-                          v-if="
-                            (activeSourceFileMeta.formulaPageCount ?? 0) > 0 &&
-                            (activeSourceFileMeta.scannedPageCount ?? 0) > 0
-                          "
-                        >
-                          ·
-                        </template>
-                        <template v-if="(activeSourceFileMeta.scannedPageCount ?? 0) > 0">
-                          扫描页 {{ activeSourceFileMeta.scannedPageCount }} 页
-                        </template>
-                        · 点击可先查看预估 Token 与参考金额，支持按页码范围试跑
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    class="veb-action-btn"
-                    @click="
-                      openVisionEnhanceForFile(
-                        activeSourceFileMeta.id,
-                        activeSourceFileMeta.originalFilename,
-                      )
-                    "
-                  >
-                    <Wand2 :size="13" />
-                    <span>
-                      {{
-                        activeSourceFileMeta.visionEnhanced
-                          ? '重新选择页码增强'
-                          : '预估费用并还原 LaTeX'
-                      }}
-                    </span>
-                  </button>
-                </div>
-
-                <!-- 可折叠 AI 全文导读与核心提炼卡片 -->
-                <section class="ai-digest-card">
-                  <div class="ai-digest-head">
-                    <button
-                      type="button"
-                      class="digest-toggle-btn"
-                      @click="aiDigestExpanded = !aiDigestExpanded"
-                    >
-                      <Sparkles :size="15" class="digest-sparkle" />
-                      <span class="digest-title">AI 全文导读与核心提炼</span>
-                      <span v-if="activeDocDigest.fromAi" class="digest-ai-tag">AI 精炼</span>
-                      <ChevronUp v-if="aiDigestExpanded" :size="14" class="digest-chev" />
-                      <ChevronDown v-else :size="14" class="digest-chev" />
-                    </button>
-
-                    <div class="digest-actions">
-                      <el-tooltip
-                        content="调用 AI 重新提炼本篇核心主题与 3 条高频复习要点"
-                        placement="top"
-                        :show-after="220"
-                      >
-                        <button
-                          type="button"
-                          class="digest-pill-btn"
-                          :disabled="aiDigestRefreshing || activeDoc.sections.length === 0"
-                          @click.stop="handleAiRefreshDigest"
-                        >
-                          <Loader2 v-if="aiDigestRefreshing" :size="12" class="spin-ic" />
-                          <Wand2 v-else :size="12" />
-                          <span>AI 深度提炼</span>
-                        </button>
-                      </el-tooltip>
-                      <el-tooltip
-                        content="将当前文档的去重章节结构转化为可视化复习思维导图"
-                        placement="top"
-                        :show-after="220"
-                      >
-                        <button
-                          type="button"
-                          class="digest-pill-btn"
-                          :disabled="activeDoc.sections.length === 0"
-                          @click.stop="mindmapVisible = true"
-                        >
-                          <GitBranch :size="12" />
-                          <span>生成思维导图</span>
-                        </button>
-                      </el-tooltip>
-                      <el-tooltip
-                        content="基于本篇内容快速生成 3 道针对性自测题检验掌握度"
-                        placement="top"
-                        :show-after="220"
-                      >
-                        <button
-                          type="button"
-                          class="digest-pill-btn"
-                          :disabled="quickQuizLoading || activeDoc.sections.length === 0"
-                          @click.stop="handleQuickQuiz"
-                        >
-                          <Loader2 v-if="quickQuizLoading" :size="12" class="spin-ic" />
-                          <Sparkles v-else :size="12" />
-                          <span>随堂自测 (3题)</span>
-                        </button>
-                      </el-tooltip>
-                    </div>
-                  </div>
-
-                  <div v-if="aiDigestExpanded" class="ai-digest-body">
-                    <p class="digest-core-line">
-                      <strong>本篇核心：</strong>{{ activeDocDigest.coreTheme }}
-                    </p>
-                    <ol v-if="activeDocDigest.takeaways.length > 0" class="digest-points-list">
-                      <li v-for="(pt, idx) in activeDocDigest.takeaways" :key="idx">
-                        {{ pt }}
-                      </li>
-                    </ol>
-                  </div>
-                </section>
-
-                <!-- 本地修订版整文阅读态 -->
-                <article
-                  v-if="activeDocDraft && viewingDraftMode"
-                  class="continuous-article-wrap"
-                >
-                  <div class="draft-info-banner">
-                    <span>
-                      当前正在浏览你的本地修订版本（保存于 {{ activeDocDraft.updatedAt }}），双击正文可继续编辑。
-                    </span>
-                    <button
-                      type="button"
-                      class="draft-switch-link"
-                      @click="viewingDraftMode = false"
-                    >
-                      切回带页码锚点的原解析流
-                    </button>
-                  </div>
-                  <div
-                    class="feishu-prose markdown-prose"
-                    v-html="activeDocDraft.html ? sanitizeRichHtml(activeDocDraft.html) : renderSafeMarkdown(activeDocDraft.markdown, false)"
-                  />
-                </article>
-
-                <!-- 连续整文切片流（保留 data-chunk-id & data-page + 长文分块懒加载防卡顿） -->
-                <article
-                  v-else-if="activeDoc.sections.length > 0"
-                  class="continuous-article-wrap"
-                >
-                  <div
-                    v-if="loadingFullChunksId && loadingFullChunksId === activeDoc.fileId"
-                    class="full-chunks-loading-bar"
-                  >
-                    <Loader2 :size="14" class="spin-ic" />
-                    <span>正在加载该文档全部解析切片与完整章节内容...</span>
-                  </div>
-
-                  <section
-                    v-for="sec in visibleActiveSections"
-                    :key="sec.id"
-                    :id="sec.id"
-                    :data-section-anchor="sec.id"
-                    class="doc-section-block"
-                  >
-                    <div
-                      class="section-heading-row"
-                      :class="[
-                        `is-level-${sec.level}`,
-                        { 'is-flash-highlight': flashSectionId === sec.id },
-                      ]"
-                    >
-                      <component :is="`h${sec.level}`" class="section-heading-title">
-                        {{ sec.title }}
-                      </component>
-                      <div class="section-heading-meta">
-                        <span class="sec-page-chip">{{ sec.pageRangeLabel }}</span>
-                        <button
-                          type="button"
-                          class="sec-mastery-btn"
-                          :class="{ 'is-done': studyStatusMap[sec.id] === 'MASTERED' }"
-                          @click.stop="toggleSectionMastered(sec.id)"
-                        >
-                          <Check :size="11" />
-                          <span>{{
-                            studyStatusMap[sec.id] === 'MASTERED' ? '已掌握' : '标记掌握'
-                          }}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <!-- 该章节下所有合并后的连续切片段落 -->
-                    <div
-                      v-for="chunk in sec.chunks"
-                      :key="chunk.chunkId"
-                      :data-chunk-id="chunk.chunkId"
-                      :data-page="chunk.pageNo ?? ''"
-                      class="chunk-segment"
-                      :class="{ 'is-bookmarked': highlightChunkSet.has(chunk.chunkId) }"
-                    >
-                      <!-- 段落级轻量化 Hover 悬浮操作条 -->
-                      <div class="chunk-hover-toolbar" @dblclick.stop>
-                        <button
-                          type="button"
-                          class="cht-btn is-ai"
-                          @click.stop="askAiAboutChunk(sec, chunk)"
-                        >
-                          <Sparkles :size="12" />
-                          <span>针对此段问 AI</span>
-                        </button>
-                        <span class="cht-sep" />
-                        <button
-                          type="button"
-                          class="cht-btn"
-                          :disabled="!chunk.fileId || chunk.sourceFileRemoved"
-                          @click.stop="handleDownloadByFileId(chunk.fileId, chunk.filename)"
-                        >
-                          <FileText :size="12" />
-                          <span>溯源原件 · {{ chunk.locationLabel }}</span>
-                        </button>
-                        <span class="cht-sep" />
-                        <button
-                          type="button"
-                          class="cht-btn"
-                          :class="{ 'is-starred': highlightChunkSet.has(chunk.chunkId) }"
-                          @click.stop="toggleHighlightChunk(sec, chunk)"
-                        >
-                          <Star :size="12" />
-                          <span>{{
-                            highlightChunkSet.has(chunk.chunkId) ? '已入重点本' : '加入重点本'
-                          }}</span>
-                        </button>
-                      </div>
-
-                      <div
-                        class="feishu-prose markdown-prose"
-                        v-html="renderSafeMarkdown(chunk.cleanedMarkdown, false)"
-                      />
-                    </div>
-                  </section>
-
-                  <!-- 超长文档分块渐进加载哨兵 -->
-                  <div
-                    v-if="hasMoreVisibleSections"
-                    ref="loadMoreSentinelRef"
-                    class="lazy-load-sentinel"
-                  >
-                    <button
-                      type="button"
-                      class="lazy-load-btn"
-                      @click="
-                        visibleSectionLimit = Math.min(
-                          activeDoc.sections.length,
-                          visibleSectionLimit + 30,
-                        )
-                      "
-                    >
-                      加载更多章节（已渲染 {{ visibleActiveSections.length }} /
-                      {{ activeDoc.sections.length }} 节 · 共 {{ activeDoc.totalChunks }} 切片）
-                    </button>
-                  </div>
-
-                  <!-- 被过滤的 PDF 原始目录页可选展开区 -->
-                  <section
-                    v-if="showFilteredTocDrawer && activeDoc.filteredTocChunks.length > 0"
-                    class="filtered-toc-viewer"
-                  >
-                    <div class="ftv-head">
-                      <span>
-                        <Filter :size="13" />
-                        已折叠的 PDF 原始目录 / 页码索引切片（{{
-                          activeDoc.filteredTocChunks.length
-                        }}
-                        段，已自动排除出核心阅读流）
-                      </span>
-                      <button
-                        type="button"
-                        class="draft-switch-link"
-                        @click="showFilteredTocDrawer = false"
-                      >
-                        收起
-                      </button>
-                    </div>
-                    <div
-                      v-for="tc in activeDoc.filteredTocChunks"
-                      :key="tc.chunkId"
-                      :data-chunk-id="tc.chunkId"
-                      :data-page="tc.pageNo ?? ''"
-                      class="ftv-item"
-                    >
-                      <div class="ftv-item-meta">{{ tc.title }} · {{ tc.locationLabel }}</div>
-                      <pre class="ftv-raw">{{ tc.rawMarkdown }}</pre>
-                    </div>
-                  </section>
-                </article>
-
-                <!-- 尚未解析完成的文档提示 -->
-                <div v-else class="reader-empty-state">
-                  <BookOpen :size="34" class="empty-ic" />
-                  <h4>该原件尚未生成可阅读章节</h4>
-                  <p>
-                    当前状态：{{ stage1Label(activeDoc.stage1Status).text }}。你可以在「原始资料留存库」触发解析，或直接点击「编辑文档」撰写笔记。
-                  </p>
-                  <div class="reader-empty-actions">
-                    <button v-if="canEditKb" type="button" class="doc-act-btn is-ai" @click="enterEditMode(false)">
-                      <Pencil :size="13" />
-                      <span>直接开始撰写</span>
-                    </button>
-                    <button type="button" class="doc-act-btn" @click="activeTab = 'files'">
-                      <span>前往原件列表</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 底部章节导航与学习打卡栏 -->
-              <div v-if="activeDoc.sections.length > 0" class="reader-bottom-nav">
-                <div class="nav-links-left">
-                  <button
-                    type="button"
-                    class="sec-nav-link"
-                    :disabled="!prevSection"
-                    @click="prevSection && jumpToSection(prevSection.id)"
-                  >
-                    ← 上一章：{{ prevSection ? prevSection.title : '暂无' }}
-                  </button>
-                  <span class="nav-sep">|</span>
-                  <button
-                    type="button"
-                    class="sec-nav-link"
-                    :disabled="!nextSection"
-                    @click="nextSection && jumpToSection(nextSection.id)"
-                  >
-                    下一章：{{ nextSection ? nextSection.title : '已至文末' }} →
-                  </button>
-                </div>
-
-                <div class="nav-actions-right">
-                  <button
-                    v-if="activeSectionObj"
-                    type="button"
-                    class="bottom-master-btn"
-                    :class="{
-                      'is-mastered': studyStatusMap[activeSectionObj.id] === 'MASTERED',
-                    }"
-                    @click="toggleSectionMastered(activeSectionObj.id)"
-                  >
-                    <ThumbsUp :size="13" />
-                    <span>{{
-                      studyStatusMap[activeSectionObj.id] === 'MASTERED' ? '已掌握' : '懂了'
-                    }}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="bottom-ask-btn"
-                    @click="
-                      activeSectionObj
-                        ? askAiAboutChunk(activeSectionObj, activeSectionObj.chunks[0])
-                        : askAiAboutDoc()
-                    "
-                  >
-                    <MessageSquareText :size="13" />
-                    <span>提问 AI</span>
-                  </button>
-                </div>
-              </div>
-            </template>
-          </template>
-
-          <div v-else class="reader-empty-state">
-            <BookOpen :size="36" class="empty-ic" />
-            <h4>欢迎来到课程知识阅读空间</h4>
-            <p>上传 PDF、Word、PPT、Markdown 或图片课件后，将自动聚合为飞书式连续阅读流与去重大纲。</p>
-            <button type="button" class="hero-ai-btn" @click="activeTab = 'files'">
-              <UploadCloud :size="14" />
-              <span>上传第一份课程资料</span>
-            </button>
-          </div>
-        </main>
-      </div>
 
       <!-- TAB 2: 原始资料留存库（完整保留原有真实上传/解析/下载/删除功能） -->
       <div v-else class="files-tab-stack">
@@ -2370,21 +1639,42 @@ onBeforeUnmount(() => {
         <section class="files-panel">
           <div class="panel-header">
             <div>
-              <h3>原始资料留存库（{{ files.length }}）</h3>
-              <p class="panel-sub">全部文件经由后端鉴权代理下载，严禁未授权直链访问</p>
+              <h3>资料与后台向量索引管理（{{ files.length }}）</h3>
+              <p class="panel-sub">
+                集中管理批量上传/删除、多文档整合导出与后台 RAG 向量化状态（解析切片静默服务于 AI 问答、导图、出题与导出，前台不暴露）
+              </p>
             </div>
-            <el-button size="small" :loading="loading" @click="loadData">
-              <RefreshCw :size="13" style="margin-right: 4px" />
-              刷新
-            </el-button>
+            <div class="files-panel-acts">
+              <el-button
+                v-if="canManageKb && selectedManageFileIds.length > 0"
+                size="small"
+                type="danger"
+                plain
+                :loading="batchDeletingManaged"
+                @click="handleBatchDeleteManagedFiles"
+              >
+                <Trash2 :size="13" style="margin-right: 4px" />
+                批量删除（{{ selectedManageFileIds.length }}）
+              </el-button>
+              <el-button size="small" type="primary" plain @click="openKbExportDialog()">
+                <Download :size="13" style="margin-right: 4px" />
+                多文档整合导出
+              </el-button>
+              <el-button size="small" :loading="loading" @click="loadData">
+                <RefreshCw :size="13" style="margin-right: 4px" />
+                刷新
+              </el-button>
+            </div>
           </div>
 
           <el-table
             :data="files"
             style="width: 100%"
             empty-text="当前知识库暂无原件资料，请从上方拖拽或选择文件上传"
+            @selection-change="handleManagedSelectionChange"
           >
-            <el-table-column label="文件名" min-width="250">
+            <el-table-column v-if="canManageKb" type="selection" width="44" />
+            <el-table-column label="文件名" min-width="240">
               <template #default="{ row }">
                 <div class="file-name-cell">
                   <span class="file-ext-icon" :class="`tone-${getExtMeta(row.fileExt).tone}`">
@@ -2407,11 +1697,11 @@ onBeforeUnmount(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="阶段 1（索引状态）" width="190">
+            <el-table-column label="后台向量化状态" width="225">
               <template #default="{ row }">
                 <div class="stage1-cell">
-                  <el-tag :type="stage1Label(row.stage1Status).type" size="small">
-                    {{ stage1Label(row.stage1Status).text }}
+                  <el-tag :type="vectorIndexBadge(row.stage1Status).type" size="small">
+                    {{ vectorIndexBadge(row.stage1Status).text }}
                   </el-tag>
                   <span v-if="row.pageCount" class="page-chip">{{ row.pageCount }} 页</span>
                 </div>
@@ -2472,8 +1762,16 @@ onBeforeUnmount(() => {
               <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
             </el-table-column>
 
-            <el-table-column label="操作" width="225" align="right">
+            <el-table-column label="操作" width="275" align="right">
               <template #default="{ row }">
+                <el-button
+                  link
+                  type="primary"
+                  @click="openSourcePreviewAt(row.id, 1)"
+                >
+                  <BookOpen :size="13" style="margin-right: 3px" />
+                  预览
+                </el-button>
                 <el-button
                   v-if="canEditKb"
                   link
@@ -2482,7 +1780,7 @@ onBeforeUnmount(() => {
                   @click="handleTriggerReparse(row)"
                 >
                   <Sparkles :size="13" style="margin-right: 3px" />
-                  解析
+                  重索引
                 </el-button>
                 <el-button
                   link
@@ -2549,11 +1847,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="hl-jump-btn"
-              @click="
-                highlightsDrawerOpen = false;
-                activeTab = 'outline';
-                jumpToSection(item.sectionId, item.docKey)
-              "
+              @click="handleHighlightDrawerJump(item)"
             >
               定位原文 →
             </button>
