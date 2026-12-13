@@ -565,7 +565,9 @@ public class KnowledgeDocumentService {
                 versionCount,
                 activeEditors,
                 indexedChunks,
-                vectorSyncStatus
+                vectorSyncStatus,
+                node.getDocFormat() != null && !node.getDocFormat().isBlank() ? node.getDocFormat() : "RICH_TEXT",
+                node.getCreatedBy() != null ? String.valueOf(node.getCreatedBy()) : null
         );
     }
 

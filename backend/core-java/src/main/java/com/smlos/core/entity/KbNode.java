@@ -36,9 +36,13 @@ public class KbNode {
     private LocalDateTime updatedAt;
 
     public static KbNode newRichText(Long creatorId) {
+        return newNative(creatorId, "RICH_TEXT");
+    }
+
+    public static KbNode newNative(Long creatorId, String docFormat) {
         KbNode node = new KbNode();
         node.assetOrigin = "NATIVE";
-        node.docFormat = "RICH_TEXT";
+        node.docFormat = (docFormat != null && !docFormat.isBlank()) ? docFormat : "RICH_TEXT";
         node.createdBy = creatorId;
         node.isUserEdited = 1;
         return node;

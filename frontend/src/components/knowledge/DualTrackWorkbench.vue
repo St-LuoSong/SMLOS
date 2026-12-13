@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   BookOpen,
@@ -26,12 +26,17 @@ import {
   Trash2,
   UploadCloud,
 } from 'lucide-vue-next'
+import NewNativeDocDialog from '@/components/knowledge/NewNativeDocDialog.vue'
 import PageAiTutorPane from '@/components/knowledge/preview/PageAiTutorPane.vue'
 import type { PdfOutlineNode } from '@/components/knowledge/preview/PdfPreviewPane.vue'
 import SourcePreviewWorkbench, {
   type CompanionTab,
 } from '@/components/knowledge/preview/SourcePreviewWorkbench.vue'
 import TiptapNodeEditor from '@/components/knowledge/TiptapNodeEditor.vue'
+
+const UniverSpreadsheetEditor = defineAsyncComponent(
+  () => import('@/components/knowledge/UniverSpreadsheetEditor.vue'),
+)
 import { extractApiError } from '@/services/http'
 import {
   createKbNode,
@@ -108,6 +113,8 @@ const currentPreviewPage = ref(1)
 const targetPage = ref<number | null>(null)
 const highlightPulseSeq = ref(0)
 const creatingNote = ref(false)
+const newDocDialogVisible = ref(false)
+const newDocDefaultFormat = ref<'RICH_TEXT' | 'SPREADSHEET'>('RICH_TEXT')
 
 // PDF 内置书签大纲 & 自编文档 H1/H2/H3 双向大纲
 const pdfOutlineByFile = ref<Record<string, PdfOutlineNode[]>>({})
@@ -474,24 +481,35 @@ function handleAskAiFromPreview(payload: {
   tutorIncomingPrompt.value = { seq: Date.now(), text, mode: payload.mode }
 }
 
+function openNewNativeDocDialog(defaultFormat: 'RICH_TEXT' | 'SPREADSHEET' = 'RICH_TEXT') {
+  if (!props.canEdit) {
+    ElMessage.warning('您当前为只读权限，无法新建自编文档')
+    return
+  }
+  newDocDefaultFormat.value = defaultFormat
+  newDocDialogVisible.value = true
+}
+
+function handleNativeDocCreated(created: KbNodeItem) {
+  activeNoteId.value = created.id
+  if (created.docFormat === 'SPREADSHEET') {
+    companionOpen.value = false
+    activeTrack.value = 'note'
+  } else if (!companionOpen.value) {
+    activeTrack.value = 'note'
+  }
+  emit('refresh')
+}
+
 async function createNativeNotePrompt(defaultTitle?: string): Promise<string | null> {
   if (!props.canEdit) {
     ElMessage.warning('您当前为只读权限，无法新建自编文档')
     return null
   }
-  let title = defaultTitle?.trim() || ''
+  const title = defaultTitle?.trim() || ''
   if (!title) {
-    try {
-      const res = await ElMessageBox.prompt('请输入新建自编文档标题', '新建自编文档与笔记', {
-        confirmButtonText: '创建并编辑',
-        cancelButtonText: '取消',
-        inputPlaceholder: '例如：Java Web 实验一学习笔记',
-        inputValidator: (v) => (v && v.trim().length > 0 ? true : '标题不能为空'),
-      })
-      title = res.value.trim()
-    } catch {
-      return null
-    }
+    openNewNativeDocDialog('RICH_TEXT')
+    return null
   }
   creatingNote.value = true
   try {
@@ -522,9 +540,10 @@ async function ensureNoteReadyForInsertion(filename: string): Promise<boolean> {
     ElMessage.warning('当前账号为只读权限，无法写入笔记')
     return false
   }
-  if (!activeNoteId.value) {
-    if (nativeNotes.value.length > 0) {
-      activeNoteId.value = nativeNotes.value[0].id
+  if (!activeNoteId.value || activeNote.value?.docFormat === 'SPREADSHEET') {
+    const richNote = nativeNotes.value.find((n) => n.docFormat !== 'SPREADSHEET')
+    if (richNote) {
+      activeNoteId.value = richNote.id
     } else {
       const base = filename.replace(/\.[^.]+$/, '')
       const createdId = await createNativeNotePrompt(`《${base}》学习笔记`)
@@ -844,11 +863,16 @@ watch(
                 :style="{ paddingLeft: `${10 + Math.min(note.depth, 3) * 10}px` }"
                 @click="selectNativeNote(note)"
               >
-                <NotebookPen :size="14" class="dtw-item-icon is-native" />
+                <FileSpreadsheet
+                  v-if="note.docFormat === 'SPREADSHEET'"
+                  :size="14"
+                  class="dtw-item-icon is-sheet"
+                />
+                <NotebookPen v-else :size="14" class="dtw-item-icon is-native" />
                 <div class="dtw-item-main">
                   <div class="dtw-item-name" :title="note.title">{{ note.title }}</div>
                   <div class="dtw-item-meta">
-                    <span>可编辑文档</span>
+                    <span>{{ note.docFormat === 'SPREADSHEET' ? '纯表格' : '文本文档' }}</span>
                     <span>·</span>
                     <span>v{{ note.version }}</span>
                   </div>
@@ -1048,8 +1072,18 @@ watch(
             </div>
 
             <div class="dtw-comp-editor-host">
+              <UniverSpreadsheetEditor
+                v-if="activeNote && activeNote.docFormat === 'SPREADSHEET'"
+                :key="activeNote.id"
+                :kb-id="kbId"
+                :node-id="activeNote.id"
+                :is-dark="isDark"
+                :can-edit="canEdit"
+                :compact="true"
+                @saved="emit('refresh')"
+              />
               <TiptapNodeEditor
-                v-if="activeNote"
+                v-else-if="activeNote"
                 ref="tiptapEditorRef"
                 :key="activeNote.id"
                 :kb-id="kbId"
@@ -1258,7 +1292,12 @@ watch(
                 <PanelLeftOpen :size="14" />
                 <span>展开目录</span>
               </button>
-              <span class="dtw-native-badge">自编文档</span>
+              <span
+                class="dtw-native-badge"
+                :class="{ 'is-sheet': activeNote.docFormat === 'SPREADSHEET' }"
+              >
+                {{ activeNote.docFormat === 'SPREADSHEET' ? '纯表格文档' : '自编文本文档' }}
+              </span>
               <strong>{{ activeNote.title }}</strong>
             </div>
             <div class="dtw-ntb-right">
@@ -1275,14 +1314,29 @@ watch(
                 <Columns2 :size="13" />
                 <span>分屏对照《{{ activeFile.originalFilename }}》</span>
               </button>
-              <button type="button" class="dtw-mini-btn" @click="emit('open-export')">
+              <button
+                v-if="activeNote.docFormat !== 'SPREADSHEET'"
+                type="button"
+                class="dtw-mini-btn"
+                @click="emit('open-export')"
+              >
                 <Download :size="13" />
                 <span>导出文档</span>
               </button>
             </div>
           </div>
           <div class="dtw-comp-editor-host">
+            <UniverSpreadsheetEditor
+              v-if="activeNote.docFormat === 'SPREADSHEET'"
+              :key="activeNote.id"
+              :kb-id="kbId"
+              :node-id="activeNote.id"
+              :is-dark="isDark"
+              :can-edit="canEdit"
+              @saved="emit('refresh')"
+            />
             <TiptapNodeEditor
+              v-else
               ref="tiptapEditorRef"
               :key="activeNote.id"
               :kb-id="kbId"
@@ -1318,6 +1372,15 @@ watch(
         </div>
       </template>
     </main>
+
+    <!-- 新建原生自编文档与模板中心弹窗（TASK-021） -->
+    <NewNativeDocDialog
+      v-model:visible="newDocDialogVisible"
+      :kb-id="kbId"
+      :is-dark="isDark"
+      :default-format="newDocDefaultFormat"
+      @created="handleNativeDocCreated"
+    />
   </div>
 </template>
 
@@ -1517,7 +1580,12 @@ watch(
 
 .dtw-item-icon { flex-shrink: 0; }
 .dtw-item-icon.is-source { color: #6366f1; }
-.dtw-item-icon.is-native { color: #10b981; }
+.dtw-item-icon.is-native { color: #6366f1; }
+.dtw-item-icon.is-sheet { color: #10b981; }
+.dtw-native-badge.is-sheet {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
 
 .dtw-item-main { min-width: 0; flex: 1; }
 .dtw-item-name {

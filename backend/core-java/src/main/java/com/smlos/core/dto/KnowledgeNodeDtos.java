@@ -20,8 +20,21 @@ public final class KnowledgeNodeDtos {
             String title,
             @Size(max = 2000, message = "节点摘要不能超过 2000 个字符")
             String summary,
-            String contentMarkdown
-    ) {}
+            String contentMarkdown,
+            String docFormat,
+            Long templateId,
+            Object contentJson
+    ) {
+        public CreateNodeRequest(
+                Long parentId,
+                String nodeType,
+                String title,
+                String summary,
+                String contentMarkdown
+        ) {
+            this(parentId, nodeType, title, summary, contentMarkdown, "RICH_TEXT", null, null);
+        }
+    }
 
     public record UpdateNodeRequest(
             @Size(max = 240, message = "节点标题不能超过 240 个字符")

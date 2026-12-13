@@ -348,12 +348,17 @@ export interface Stage2TriggerPayload {
   customInstruction?: string
 }
 
+export type NativeDocFormat = 'RICH_TEXT' | 'SPREADSHEET' | 'SLIDE_DECK' | 'MINDMAP' | 'FLOWCHART'
+
 export interface CreateKbNodePayload {
   parentId?: string | number | null
   nodeType?: 'CHAPTER' | 'CONCEPT' | 'NOTE_DOC'
   title: string
   summary?: string
   contentMarkdown?: string
+  docFormat?: NativeDocFormat
+  templateId?: string | number | null
+  contentJson?: Record<string, unknown> | null
 }
 
 export interface UpdateKbNodePayload {
@@ -455,9 +460,74 @@ export async function createKbNode(
 ): Promise<KbNodeItem> {
   const { data } = await http.post<ApiEnvelope<KbNodeItem>>(
     `/api/v1/knowledge-bases/${kbId}/nodes`,
-    payload,
+    {
+      ...payload,
+      parentId:
+        payload.parentId !== undefined && payload.parentId !== null
+          ? String(payload.parentId)
+          : undefined,
+      templateId:
+        payload.templateId !== undefined && payload.templateId !== null
+          ? String(payload.templateId)
+          : undefined,
+    },
   )
   return data.data
+}
+
+export interface DocTemplateItem {
+  id: string
+  scope: 'SYSTEM' | 'USER' | 'WORKGROUP' | string
+  ownerUserId: string | null
+  docFormat: NativeDocFormat | string
+  category: string
+  name: string
+  description: string | null
+  coverIcon: string
+  previewSnippet: string
+  sortOrder: number
+  canDelete: boolean
+  updatedAt: string
+}
+
+export interface DocTemplateDetail extends DocTemplateItem {
+  contentJson: Record<string, unknown> | null
+  contentMarkdown: string | null
+}
+
+export async function fetchDocTemplates(params?: {
+  docFormat?: string
+  category?: string
+  keyword?: string
+}): Promise<DocTemplateItem[]> {
+  const { data } = await http.get<ApiEnvelope<DocTemplateItem[]>>('/api/v1/doc-templates', {
+    params,
+  })
+  return data.data
+}
+
+export async function fetchDocTemplateDetail(templateId: string): Promise<DocTemplateDetail> {
+  const { data } = await http.get<ApiEnvelope<DocTemplateDetail>>(
+    `/api/v1/doc-templates/${templateId}`,
+  )
+  return data.data
+}
+
+export async function createUserDocTemplate(payload: {
+  name: string
+  docFormat: NativeDocFormat
+  category?: string
+  description?: string
+  coverIcon?: string
+  contentJson?: Record<string, unknown> | null
+  contentMarkdown?: string | null
+}): Promise<DocTemplateDetail> {
+  const { data } = await http.post<ApiEnvelope<DocTemplateDetail>>('/api/v1/doc-templates', payload)
+  return data.data
+}
+
+export async function deleteUserDocTemplate(templateId: string): Promise<void> {
+  await http.delete(`/api/v1/doc-templates/${templateId}`)
 }
 
 export async function updateKbNode(
@@ -562,6 +632,8 @@ export interface NodeDocumentDetail {
   activeEditors: ActiveEditorItem[]
   indexedChunks: number | null
   vectorSyncStatus: string
+  docFormat?: NativeDocFormat | string
+  createdBy?: string | null
 }
 
 export interface SaveNodeDocumentPayload {

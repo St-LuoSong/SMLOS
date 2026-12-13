@@ -50,7 +50,7 @@
 ### V2 演进规划 · M5：原生多形态自建文档引擎与学习场景模板库（P0 / P1）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-021` | 模板库基础设施、文本型独立化与纯表格型（Univer）引擎 | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | Flyway V11 `kb_doc_template`、Univer Sheets Core 非响应式挂载、保存同步 Qdrant |
+| `TASK-021` | 模板库基础设施、文本型独立化与纯表格型（Univer）引擎 | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `DONE` | Flyway V11 `kb_doc_template` + 9 套系统预置模板、Univer Sheets Core 懒加载非响应式挂载、.xlsx 导入导出与 Qdrant 同步（Java 84/84、前端 0 错构建、实机 7/7 全过） |
 | `TASK-022` | 双图形引擎（思维导图 + 流程图）与卡片式轻演示文稿（SlideDeck） | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | `simple-mind-map` + `@vue-flow/core` + 卡片 PPT + `python-pptx` 导出与全模板补齐 |
 
 ### V2 演进规划 · M6：智能组卷系统模板化升级与引擎五项扩展（P1）
@@ -73,6 +73,21 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-13
+
+- **`TASK-021` 完成：文档模板库基础设施、文本型独立化与纯表格型（Univer）引擎接入（`REQ-008` / `REQ-009` / `ADR-016`）**
+  - **后端模板库与多形态创建闭环（`backend/core-java/`）**：
+    - 新增 Flyway `V11__kb_doc_template_schema.sql`、`KbDocTemplate`、`KbDocTemplateMapper`、`DocTemplateDtos`、`DocTemplateService` 与 `DocTemplateController`（`/api/v1/doc-templates/**`）：支持按格式/分类/关键词查询 `SYSTEM` 与本人 `USER` 模板、个人另存模板及私有/系统模板 `403` 防护。
+    - 新增幂等引导组件 `SystemDocTemplateSeeder`，自动初始化 9 套课程学习场景 `SYSTEM` 模板：5 套 `RICH_TEXT`（康奈尔笔记、期末复习提纲、学术论文精读、理工科实验报告、错题深度复盘单）与 4 套 `SPREADSHEET`（核心公式速查表、概念对比矩阵、含 `AVERAGE`/`MAX`/`ABS` 公式的实验数据统计表、艾宾浩斯复习打卡追踪表）。
+    - 扩展 `KbNode.newNative`、`CreateNodeRequest`、`KnowledgeNodeService.createNode` 与 `NodeDocumentResponse`（透出 `docFormat` 与 `createdBy`），支持创建空白 `RICH_TEXT`/`SPREADSHEET` 或一键按 `templateId` 实例化原生文档，复用 `KnowledgeDocumentService.saveNodeDocument` 的乐观锁、版本快照与 Qdrant 增量同步链路。
+    - 新增 `DocTemplateServiceTest`（3 项）并扩展 `KnowledgeNodeServiceTest`。
+  - **前端新建模板中心与 Univer 纯表格引擎（`frontend/`）**：
+    - 引入 Apache-2.0 的 `@univerjs/presets` 与 `@univerjs/preset-sheets-core`（1.6.3），严格遵循动态 `import()` 懒加载、非响应式普通变量托管实例、`onBeforeUnmount`/切换节点自动 `dispose()` 防泄漏以及日/夜间双主题 `toggleDarkMode` 同步，入口主 JS 体积几乎零增长（`1,180.36 kB` / gzip `391.48 kB`）。
+    - 新增 `utils/univerSpreadsheet.ts`（Univer 快照转 GFM Markdown 供 Qdrant 检索 + 复用 MIT `exceljs` 实现标准 `.xlsx` 导入导出）、`components/knowledge/UniverSpreadsheetEditor.vue`（多 Sheet/公式编辑、409 乐观锁冲突弹窗、版本历史回滚、只读门控与另存为个人模板）与 `components/knowledge/NewNativeDocDialog.vue`（「新建原生自编文档与模板中心」弹窗）。
+    - 升级 `DualTrackWorkbench.vue` 按 `docFormat` 自动分发 `TiptapNodeEditor` / 异步 `UniverSpreadsheetEditor`，左侧目录清晰区分「文本文档」与「纯表格」图标徽章。
+  - **全栈与实机端到端验证**：
+    - `mvn -f backend/core-java/pom.xml package -DskipITs`：**84 / 84 通过**（`15.09s`）；
+    - `npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）：**0 错误通过**（`33.77s`）；
+    - `verify_task021_e2e.py`（隔离 `:18090` 直连真实 MySQL 8.4 + Valkey）：**7 / 7 断言全部通过**（`19s`，覆盖 Flyway `V11`、9 套内置模板、按模板建 `SPREADSHEET` 校验公式 JSON、`v1→v2` 保存 + `409` 乐观锁冲突 + 版本快照、个人模板 CRUD 与跨用户/系统 `403` 防护）。
 
 - **`TASK-020` 完成：工作组原件变更审批流、精细 RBAC 闭环与全局左侧导航栏折叠修复（`REQ-010` / `ADR-017`，M4 收口达成）**
   - **数据库与后端审批流（`backend/core-java/`）**：

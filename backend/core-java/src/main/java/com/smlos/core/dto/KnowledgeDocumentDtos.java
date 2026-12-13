@@ -36,8 +36,39 @@ public final class KnowledgeDocumentDtos {
             int versionCount,
             List<ActiveEditorDto> activeEditors,
             Integer indexedChunks,
-            String vectorSyncStatus
-    ) {}
+            String vectorSyncStatus,
+            String docFormat,
+            String createdBy
+    ) {
+        public NodeDocumentResponse(
+                String id,
+                String kbId,
+                String parentId,
+                String nodeType,
+                String title,
+                String summary,
+                String contentMarkdown,
+                Object contentJson,
+                List<KnowledgeBaseDtos.SourceAnchorDto> sourceAnchors,
+                boolean userEdited,
+                boolean sourceFileRemoved,
+                int version,
+                String lastModifiedBy,
+                String lastModifiedByName,
+                LocalDateTime updatedAt,
+                int versionCount,
+                List<ActiveEditorDto> activeEditors,
+                Integer indexedChunks,
+                String vectorSyncStatus
+        ) {
+            this(
+                    id, kbId, parentId, nodeType, title, summary, contentMarkdown, contentJson,
+                    sourceAnchors, userEdited, sourceFileRemoved, version, lastModifiedBy,
+                    lastModifiedByName, updatedAt, versionCount, activeEditors, indexedChunks,
+                    vectorSyncStatus, "RICH_TEXT", null
+            );
+        }
+    }
 
     public record SaveNodeDocumentRequest(
             @Size(max = 240, message = "文档标题不能超过 240 个字符")
