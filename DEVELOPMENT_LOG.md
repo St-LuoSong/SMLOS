@@ -40,7 +40,54 @@
 | `TASK-016` | 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD） | `REQ-003` | `ai-python` / `core-java` / `frontend` | `DONE` | 4 套模板、Word 原生 OMML、Typst PDF、PPTX 双模式大纲与 MinIO 授权下载（实测 7/7 通过），并完成 4 项前端增强与样式模块化重构 |
 | `TASK-017` | 工作组 RBAC 协作授权、学习诊断看板与全链路集成测试 | `REQ-002`~`006` | `all` | `DONE` | **M3 最终里程碑验收达成**：Flyway V7、4 级 RBAC 权限矩阵、共享知识库/组内统考防泄露、ECharts 真实学习诊断看板（实测 7/7 全过） |
 
+### V2 演进规划 · M4：知识库双轨重构、统一互动预览与工作组原件审批流（P0，最高优先级）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-018` | 知识库双轨底座与后端 LibreOffice 单并发转预览 PDF 管线 | `REQ-007` | `core-java` / `ai-python` / `deploy` | `DONE` | 提交 `ec7f806`；V8 已在开发库副本验证，鉴权、单次转换、缓存、删除与降级通过隔离 API 验收，生产迁移门槛见 `ISSUE-006` |
+| `TASK-019` | 统一高保真互动预览窗与双区对照工作台 | `REQ-007` | `frontend` / `core-java` | `TODO` | `pdfjs-dist` + 只读表格预览、划词/框选截图/页码溯源/批注表/左右分屏 |
+| `TASK-020` | 工作组原件变更审批流（轻量 PR 机制）与精细 RBAC 闭环 | `REQ-010` | `core-java` / `frontend` | `TODO` | `kb_file_change_request`、`PENDING_ADD/DELETE` 先预览后入库、Editor 仅删己创原生文档 |
+
+### V2 演进规划 · M5：原生多形态自建文档引擎与学习场景模板库（P0 / P1）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-021` | 模板库基础设施、文本型独立化与纯表格型（Univer）引擎 | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | Flyway V9 `kb_doc_template`、Univer Sheets Core 非响应式挂载、保存同步 Qdrant |
+| `TASK-022` | 双图形引擎（思维导图 + 流程图）与卡片式轻演示文稿（SlideDeck） | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | `simple-mind-map` + `@vue-flow/core` + 卡片 PPT + `python-pptx` 导出与全模板补齐 |
+
+### V2 演进规划 · M6：智能组卷系统模板化升级与引擎五项扩展（P1）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-023` | 智能组卷核心引擎五项扩展 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `TODO` | 多知识库 `kbIds`、`PROGRAMMING` AI 批改、50 题上限、大题分区、学生/教师版 Word & PDF 导出 |
+| `TASK-024` | 样卷上传 AI 结构识别、试题模板库与联合按模出卷 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `TODO` | `exam_template`、MinIO `exam-templates/` 隔离、左右分栏确认与按模出卷 |
+
+### V2 演进规划 · M7：英语学习中心（P1，解耦独立赛道，支持并行提前推进）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-025` | ECDICT 词库导入、自建/提词单词本与三模式固定阶梯训练台 | `REQ-011` | `core-java` / `ai-python` / `frontend` | `TODO` | MIT 考试标签词集导入、知识库词形提词、卡片/默写/听写（Web Speech API）+ 固定阶梯 |
+| `TASK-026` | 英语 AI 主动助学、数据看板与二期 SM-2 动态调度平滑升级 | `REQ-011` | `core-java` / `frontend` | `TODO` | 全局缓存助记/例句、串词微故事、知识库 RAG 造句、ECharts 看板与 SM-2 切换 |
+
+### V2 演进规划 · M8：V2 全链路回归与生产升级（P0 收口）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-027` | 全角色 RBAC 越权 E2E、2C 3.5G 云端压测与生产平滑升级 | `REQ-007`~`012` | `all` | `TODO` | 多角色权限矩阵实测、LibreOffice 单并发内存监控与云端灰度升级 |
+
 ## 2. 已完成任务记录（Changelog）
+
+### 2026-12-12
+
+- **TASK-018 完成：双轨底座与 Office 原件预览通过隔离验收**（Commit: `ec7f806`）
+  - 新增 Flyway V8：`kb_node` 双轨字段、原生 `RICH_TEXT` 标记、`kb_source_file` 预览状态/代次字段；存量人工编辑节点原位迁移，未知创建者不从最后编辑人推断。
+  - Java 新增鉴权预览流：PDF/图片/文本/表格直通，DOCX/PPTX 按需返回 202 并投递独立预览队列；缓存按文件代次隔离，删除事务提交后清理原件、资产与预览缓存。
+  - Python 新增单消费者 `smlos:preview` 队列与 LibreOffice 受限转换器：60 秒超时、子进程组强杀、OOXML 包大小/外链/宏校验、SHA-256 复核、PDF 魔数校验。
+  - 生产编排复核：修正 `deploy/prod/docker-compose.prod.yml` 相对仓库根目录的构建上下文/初始化卷路径，移除 `ai-python` 重复 `build` 覆盖；普通 API/解析 worker 与带 LibreOffice 的 `preview-worker` 保持镜像隔离，预览 worker 改为显式 `preview` profile，并补充 768MB/1 CPU/128 PID/只读根文件系统限制与启动说明。
+  - 原生自建节点默认 `NATIVE/RICH_TEXT`；解析节点只读，避免原件解析回写覆盖原生内容；补充预览权限、跨库访问、重复投递和版本代次保护测试。
+  - 迁移实测：以 `mysqldump --single-transaction --no-tablespaces --set-gtid-purged=OFF` 从 MySQL 8.4.11 开发库只读复制 V7 数据到隔离实例，由 Java 启动 Flyway。V8 成功（迁移记录 67 ms，非生产锁窗口）；843 个节点（723 个未删除）、16 条快照、25 条原件均保留，16 个预期节点转为 `NATIVE/RICH_TEXT`，正文、父子关系、锚点、历史版本和更新时间等校验一致。
+  - 修复并发首访重复转换：MySQL 使用同一 UTC 时钟原子判断排队/运行租约和失败冷却，不再与 JVM 本地时间混算；条件更新按状态和代次比较，且不改变原件业务更新时间。
+  - 接口实测：`backend\ai-python\.venv\Scripts\python.exe scripts\verify-task018-preview.py` 返回 0（另以实际 API 容器复验）。PDF/PNG 直通与原件字节一致；未登录、无权限、跨库分别 401/403/404。10 个并发请求下 Word、PPT 各仅转换一次，分别生成两页并校验第二页文本，缓存复用；删除后返回 404 且缓存前缀为空。损坏文档进入 `FAILED`，冷却期返回 503 而不重投。以 `--office-disabled` 复验，未转换 Office 返回 503 且不入队，两种情形均可下载原件。
+  - 工程验证：`mvn.cmd -o -Dmaven.test.skip=true package` 为启动验收生成 Java jar，`BUILD SUCCESS`；开发 Compose 构建专用预览镜像、生产 Compose 构建 Java 和普通 Python API 镜像均成功；两套 Compose 的默认与 `preview` profile 共四次 `config --quiet` 通过。单消费者容器实测峰值约 346 MiB（限额 768 MiB），`oom` 与 `oom_kill` 均为 0。未运行单元测试或上线整套生产编排。
+- **完成 V2 架构重构与新板块需求/路线规划文档落盘（仅规划，未开启编码实施）**
+  - 在 `docs/architecture.md` 新增第 4.6 节与 `ADR-014`~`ADR-019`（状态：`已定稿（待实施）`），同步对齐 `AGENTS.md` 技术栈与 `PROJECT_CONTEXT.md` 项目阶段及核心闭环描述。
+  - 在 `docs/requirements.md` 更新 `REQ-002`~`REQ-004` 演进关联并正式纳入 `REQ-007`~`REQ-012`（知识库双轨与统一互动预览、五类原生文档、内置学习模板库、工作组原件变更审批流、英语学习中心、智能组卷模板化与五项引擎扩展）。
+  - 在 `docs/IMPLEMENTATION_PLAN.md` 新增 V2 优先级里程碑路线图（M4→M8，`TASK-018`~`TASK-027`），明确 M4（双轨预览与审批流）为最高优先级主线、`M7`（英语学习中心）为低耦合可并行独立赛道，并在本看板全部登记为 `TODO`。
 
 ### 2026-12-10
 - **云服务器生产安全部署完成（公网 HTTP 80 端口反代）**
@@ -362,3 +409,4 @@
 | `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `CLOSED` | 已定稿为 CPU 轻量基线 + LiteLLM Vision 兜底 + 可选 GPU Docker Profile（见 `ADR-005`） |
 | `ISSUE-004` | `ai-python` `/internal/v1/*` 与 `core-java` `/internal/v1/callbacks/**` 尚未落地 `X-Internal-Token` 鉴权，且 Python 暂放行前端 CORS | 高 | `core-java` / `ai-python` | `CLOSED` | 已在 `TASK-004` 中落地双向 `X-Internal-Token` 校验（单测与实机均验证未授权返回 401、合法 Token 返回 200），并移除 `ai-python` 浏览器 CORS 放行 |
 | `ISSUE-005` | LiteLLM Proxy 如何动态托管 MySQL 中 `SYSTEM/USER` 双作用域模型与个人私有 Key 尚未实测确认 | 高 | `core-java` / `deploy` | `CLOSED` | 已实测确认：无 DB 模式下 `/model/new` 不可用；改用多协议通配符路由 + `allow_client_side_credentials: true`（受内网 `master_key` 保护），Chat/Embedding 透传与 401 拦截实测通过（见 `ADR-011`） |
+| `ISSUE-006` | V8 仍需用生产数据库副本测量索引构建、回填与写入锁窗口 | 高 | `core-java` / `deploy` | `TODO` | 开发库存量副本已通过。MySQL 8.4 高于当前 Flyway 声明的验证版本；上线前由 `TASK-027` 在生产备份副本验证并准备前向补偿及恢复预案。原件只读后端与 `TASK-019` 前端入口联动发布 |
