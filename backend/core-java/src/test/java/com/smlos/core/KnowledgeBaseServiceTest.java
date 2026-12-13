@@ -23,6 +23,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;
@@ -206,7 +208,15 @@ class KnowledgeBaseServiceTest {
         when(kbNodeMapper.selectList(any())).thenReturn(List.of(nodeUneditedSingle, nodeUserEdited, nodeMultiSource));
 
         AuthenticatedUser alice = new AuthenticatedUser(101L, "alice", "USER", 1L, "j1", Instant.now().plusSeconds(3600));
-        KnowledgeBaseDtos.FileDeleteResult result = knowledgeBaseService.deleteSourceFile(alice, 301L, 500L, true);
+        KnowledgeBaseDtos.FileDeleteResult result;
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            result = knowledgeBaseService.deleteSourceFile(alice, 301L, 500L, true);
+            verify(minioStorageService, never()).removeObjectQuietly(anyString(), anyString());
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
 
         assertThat(result.deletedUneditedNodes()).isEqualTo(1);
         assertThat(result.preservedMarkedNodes()).isEqualTo(2);

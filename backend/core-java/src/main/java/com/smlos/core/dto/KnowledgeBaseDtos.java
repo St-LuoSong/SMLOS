@@ -61,8 +61,40 @@ public final class KnowledgeBaseDtos {
             String accessRole,
             boolean canEdit,
             boolean canManage,
-            boolean canDelete
+            boolean canDelete,
+            boolean canRequestFileChange,
+            String approvalGroupId
     ) {
+        public KbResponse(
+                String id,
+                String ownerUserId,
+                String name,
+                String description,
+                String category,
+                List<String> tags,
+                boolean archived,
+                int sharedGroupCount,
+                long fileCount,
+                long nodeCount,
+                long totalSizeBytes,
+                String lastModifiedBy,
+                String lastModifiedByName,
+                LocalDateTime lastModifiedAt,
+                LocalDateTime createdAt,
+                LocalDateTime updatedAt,
+                String accessRole,
+                boolean canEdit,
+                boolean canManage,
+                boolean canDelete
+        ) {
+            this(
+                    id, ownerUserId, name, description, category, tags, archived,
+                    sharedGroupCount, fileCount, nodeCount, totalSizeBytes,
+                    lastModifiedBy, lastModifiedByName, lastModifiedAt, createdAt, updatedAt,
+                    accessRole, canEdit, canManage, canDelete, false, null
+            );
+        }
+
         public KbResponse(
                 String id,
                 String ownerUserId,
@@ -101,7 +133,9 @@ public final class KnowledgeBaseDtos {
                     "OWNER",
                     true,
                     true,
-                    true
+                    true,
+                    false,
+                    null
             );
         }
     }
@@ -118,6 +152,8 @@ public final class KnowledgeBaseDtos {
             Integer pageCount,
             String stage1Status,
             String stage2Status,
+            String previewStatus,
+            String previewAttempt,
             String parseError,
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
@@ -154,6 +190,8 @@ public final class KnowledgeBaseDtos {
                     pageCount,
                     stage1Status,
                     stage2Status,
+                null,
+                null,
                     parseError,
                     createdAt,
                     updatedAt,
@@ -203,6 +241,9 @@ public final class KnowledgeBaseDtos {
             int sortOrder,
             int version,
             LocalDateTime updatedAt,
+            String assetOrigin,
+            String docFormat,
+            String createdBy,
             List<KbNodeResponse> children
     ) {}
 

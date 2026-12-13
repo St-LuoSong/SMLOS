@@ -613,9 +613,22 @@ onBeforeUnmount(() => {
               </div>
               <div v-if="m.sourceAnchors && m.sourceAnchors.length > 0" class="mc-anchors">
                 <FileText :size="12" />
-                <span v-for="(a, idx) in m.sourceAnchors" :key="idx">
+                <button
+                  v-for="(a, idx) in m.sourceAnchors"
+                  :key="idx"
+                  type="button"
+                  style="border: none; background: transparent; padding: 0; color: inherit; cursor: pointer; text-decoration: underline dotted"
+                  title="点击跳转原件预览并定位到该页"
+                  @click="
+                    a.fileId &&
+                      router.push({
+                        path: `/knowledge-bases/${m.kbId}`,
+                        query: { fileId: a.fileId, page: String(a.pageNo || 1) },
+                      })
+                  "
+                >
                   《{{ a.filename }}》{{ a.locationLabel || (a.pageNo ? `第 ${a.pageNo} 页` : '') }}
-                </span>
+                </button>
               </div>
             </div>
           </div>

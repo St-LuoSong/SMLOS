@@ -5,9 +5,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowRight,
   BookOpen,
+  Check,
   ClipboardCheck,
   Copy,
   Crown,
+  Eye,
+  FileCheck2,
   KeyRound,
   LogOut,
   Pencil,
@@ -17,29 +20,40 @@ import {
   Shield,
   Trash2,
   Trophy,
+  Undo2,
+  Upload,
   UserPlus,
   Users,
+  X,
 } from 'lucide-vue-next'
+import FileRequestPreviewDialog from '@/components/collaboration/FileRequestPreviewDialog.vue'
 import { startOrResumeAttempt } from '@/services/attempts'
 import { fetchExamPapers, type ExamPaperItem } from '@/services/exams'
 import { extractApiError } from '@/services/http'
 import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/services/knowledge'
 import {
   addWorkgroupMember,
+  approveFileChangeRequest,
   createWorkgroup,
   dissolveWorkgroup,
   fetchGroupExamScoreboard,
   fetchMyWorkgroups,
   fetchWorkgroupDetail,
+  fetchWorkgroupFileRequests,
   joinWorkgroupByCode,
   publishGroupExam,
   refreshWorkgroupInviteCode,
+  rejectFileChangeRequest,
   removeWorkgroupMember,
   revokeKbShareFromWorkgroup,
   shareKbToWorkgroup,
+  submitUploadFileRequest,
   transferWorkgroupOwnership,
   updateWorkgroup,
   updateWorkgroupMemberRole,
+  withdrawFileChangeRequest,
+  type FileChangeRequestItem,
+  type FileChangeRequestStatus,
   type GroupExamItem,
   type GroupExamScoreboardRow,
   type SharePermission,
@@ -62,7 +76,24 @@ const loadingDetail = ref(false)
 const groups = ref<WorkgroupSummary[]>([])
 const activeGroupId = ref<string | null>(null)
 const detail = ref<WorkgroupDetail | null>(null)
-const activeTab = ref<'kbs' | 'members' | 'exams'>('kbs')
+const activeTab = ref<'kbs' | 'requests' | 'members' | 'exams'>('kbs')
+
+// TASK-020 资料变更审批队列
+const fileRequests = ref<FileChangeRequestItem[]>([])
+const loadingRequests = ref(false)
+const requestStatusFilter = ref<'ALL' | FileChangeRequestStatus>('ALL')
+const reviewingRequestId = ref<string | null>(null)
+const previewDialogVisible = ref(false)
+const previewTargetRequest = ref<FileChangeRequestItem | null>(null)
+
+// 提交上传审核申请弹窗
+const uploadReqVisible = ref(false)
+const uploadReqKbId = ref('')
+const uploadReqFile = ref<File | null>(null)
+const uploadReqReason = ref('')
+const uploadReqAutoStage2 = ref(true)
+const submittingUploadReq = ref(false)
+const uploadReqInputRef = ref<HTMLInputElement | null>(null)
 
 // 创建 / 邀请码加入 / 编辑工作组
 const createVisible = ref(false)
@@ -114,6 +145,20 @@ const isOwner = computed(() => activeGroup.value?.myRole === 'OWNER')
 const isManager = computed(() =>
   activeGroup.value?.myRole === 'OWNER' || activeGroup.value?.myRole === 'ADMIN',
 )
+const canSubmitFileRequests = computed(() => {
+  const role = activeGroup.value?.myRole
+  return role === 'EDITOR' || role === 'ADMIN' || role === 'OWNER'
+})
+const editableSharedKbs = computed(() =>
+  (detail.value?.sharedKbs || []).filter((s) => s.permission === 'EDIT' || s.permission === 'MANAGE'),
+)
+const pendingRequestCount = computed(() => {
+  const fromList = fileRequests.value.filter((r) => r.status === 'PENDING').length
+  if (requestStatusFilter.value === 'ALL' || requestStatusFilter.value === 'PENDING') {
+    return Math.max(fromList, activeGroup.value?.pendingFileRequestCount || 0)
+  }
+  return activeGroup.value?.pendingFileRequestCount || 0
+})
 
 const ROLE_LABELS: Record<string, string> = {
   OWNER: '组长 (OWNER)',
@@ -124,8 +169,22 @@ const ROLE_LABELS: Record<string, string> = {
 
 const SHARE_PERM_LABELS: Record<string, string> = {
   READ: '只读浏览 & RAG',
-  EDIT: '可上传 & 协同编辑',
-  MANAGE: '管理权限',
+  EDIT: '协同编辑 & 原件审核',
+  MANAGE: '管理员直通 & 完整协作',
+}
+
+const REQ_STATUS_LABELS: Record<string, { text: string; type: 'warning' | 'success' | 'danger' | 'info' }> = {
+  PENDING: { text: '待审核', type: 'warning' },
+  APPROVED: { text: '已通过', type: 'success' },
+  REJECTED: { text: '已驳回', type: 'danger' },
+  WITHDRAWN: { text: '已撤回', type: 'info' },
+}
+
+function formatFileSize(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
 function formatTime(raw: string | null | undefined): string {
@@ -165,14 +224,181 @@ async function selectGroup(groupId: string) {
   loadingDetail.value = true
   try {
     detail.value = await fetchWorkgroupDetail(groupId)
+    await loadFileRequests(groupId)
   } catch (error: any) {
     ElMessage.error(extractApiError(error, '加载工作组详情失败'))
     if (error?.response?.status === 403 || error?.response?.status === 404) {
       detail.value = null
+      fileRequests.value = []
       await loadGroups(false)
     }
   } finally {
     loadingDetail.value = false
+  }
+}
+
+async function loadFileRequests(groupId = activeGroupId.value) {
+  if (!groupId) {
+    fileRequests.value = []
+    return
+  }
+  loadingRequests.value = true
+  try {
+    fileRequests.value = await fetchWorkgroupFileRequests(groupId, {
+      status: requestStatusFilter.value,
+    })
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '加载资料审核队列失败'))
+  } finally {
+    loadingRequests.value = false
+  }
+}
+
+function handleRequestFilterChange(next: 'ALL' | FileChangeRequestStatus) {
+  requestStatusFilter.value = next
+  void loadFileRequests()
+}
+
+function openUploadRequestDialog() {
+  if (editableSharedKbs.value.length === 0) {
+    ElMessage.warning('当前工作组暂无允许协作的共享知识库')
+    return
+  }
+  uploadReqKbId.value = editableSharedKbs.value[0].kbId
+  uploadReqFile.value = null
+  uploadReqReason.value = ''
+  uploadReqAutoStage2.value = true
+  uploadReqVisible.value = true
+}
+
+function onUploadReqFilePick(evt: Event) {
+  const input = evt.target as HTMLInputElement
+  uploadReqFile.value = input.files?.[0] || null
+  input.value = ''
+}
+
+async function handleSubmitUploadRequest() {
+  if (!activeGroup.value || !uploadReqKbId.value || !uploadReqFile.value) {
+    ElMessage.warning('请选择目标知识库与要提交审核的原件文件')
+    return
+  }
+  submittingUploadReq.value = true
+  try {
+    await submitUploadFileRequest(
+      activeGroup.value.id,
+      uploadReqKbId.value,
+      uploadReqFile.value,
+      uploadReqReason.value,
+      uploadReqAutoStage2.value,
+    )
+    uploadReqVisible.value = false
+    activeTab.value = 'requests'
+    ElMessage.success('已提交资料上传审核申请，文件暂存待审（审批通过后才会入库解析）')
+    await selectGroup(activeGroup.value.id)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '提交上传审核申请失败'))
+  } finally {
+    submittingUploadReq.value = false
+  }
+}
+
+function openPreviewRequest(req: FileChangeRequestItem) {
+  previewTargetRequest.value = req
+  previewDialogVisible.value = true
+}
+
+async function handleApproveRequest(req: FileChangeRequestItem, presetComment?: string) {
+  let comment = presetComment
+  if (comment === undefined) {
+    try {
+      const promptRes = await ElMessageBox.prompt(
+        req.requestType === 'ADD'
+          ? `确认批准「${req.originalFilename}」正式并入《${req.kbName}》并启动异步解析吗？`
+          : `确认批准从《${req.kbName}》彻底删除原件「${req.originalFilename}」并清理向量索引吗？`,
+        '审批通过',
+        {
+          confirmButtonText: '确认通过',
+          cancelButtonText: '取消',
+          inputPlaceholder: '可选：填写审批备注',
+          inputValue: '',
+        },
+      )
+      comment = promptRes.value || ''
+    } catch {
+      return
+    }
+  }
+  reviewingRequestId.value = req.id
+  try {
+    await approveFileChangeRequest(req.groupId, req.id, comment)
+    previewDialogVisible.value = false
+    ElMessage.success(
+      req.requestType === 'ADD'
+        ? '已批准入库，后台已启动原件解析与向量索引'
+        : '已批准删除，原件与对应向量已同步清理',
+    )
+    await selectGroup(req.groupId)
+    await loadGroups(true)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '审批操作失败'))
+  } finally {
+    reviewingRequestId.value = null
+  }
+}
+
+async function handleRejectRequest(req: FileChangeRequestItem, presetComment?: string) {
+  let comment = presetComment
+  if (comment === undefined) {
+    try {
+      const promptRes = await ElMessageBox.prompt(
+        `请输入驳回「${req.originalFilename}」变更申请的原因（将展示给提交人）：`,
+        '驳回申请',
+        {
+          confirmButtonText: '确认驳回',
+          cancelButtonText: '取消',
+          inputPlaceholder: '例如：资料重复 / 扫描模糊 / 与课程无关',
+          inputValue: '',
+        },
+      )
+      comment = promptRes.value || ''
+    } catch {
+      return
+    }
+  }
+  reviewingRequestId.value = req.id
+  try {
+    await rejectFileChangeRequest(req.groupId, req.id, comment)
+    previewDialogVisible.value = false
+    ElMessage.success('已驳回该申请并清理暂存文件')
+    await selectGroup(req.groupId)
+    await loadGroups(true)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '驳回操作失败'))
+  } finally {
+    reviewingRequestId.value = null
+  }
+}
+
+async function handleWithdrawRequest(req: FileChangeRequestItem) {
+  try {
+    await ElMessageBox.confirm(`确认撤回对「${req.originalFilename}」的变更申请吗？`, '撤回申请', {
+      type: 'warning',
+      confirmButtonText: '确认撤回',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  reviewingRequestId.value = req.id
+  try {
+    await withdrawFileChangeRequest(req.groupId, req.id)
+    ElMessage.success('已撤回申请')
+    await selectGroup(req.groupId)
+    await loadGroups(true)
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '撤回申请失败'))
+  } finally {
+    reviewingRequestId.value = null
   }
 }
 
@@ -663,6 +889,18 @@ onMounted(() => {
               <button
                 type="button"
                 class="wg-tab"
+                :class="{ 'is-active': activeTab === 'requests' }"
+                @click="activeTab = 'requests'"
+              >
+                <FileCheck2 :size="14" />
+                <span>资料审核队列</span>
+                <span v-if="pendingRequestCount > 0" class="wg-tab-badge">
+                  {{ pendingRequestCount }}
+                </span>
+              </button>
+              <button
+                type="button"
+                class="wg-tab"
                 :class="{ 'is-active': activeTab === 'members' }"
                 @click="activeTab = 'members'"
               >
@@ -680,6 +918,15 @@ onMounted(() => {
               </button>
             </div>
 
+            <button
+              v-if="activeTab === 'requests' && canSubmitFileRequests && editableSharedKbs.length > 0"
+              type="button"
+              class="wg-primary-btn"
+              @click="openUploadRequestDialog"
+            >
+              <Upload :size="14" />
+              <span>提交资料上传申请</span>
+            </button>
             <button
               v-if="activeTab === 'exams' && isManager"
               type="button"
@@ -748,7 +995,128 @@ onMounted(() => {
             </div>
           </div>
 
-          <!-- TAB 2: 成员与 RBAC 权限 -->
+          <!-- TAB 2: 资料审核队列（TASK-020 原件变更审批流） -->
+          <div v-else-if="activeTab === 'requests'" class="wg-tab-body">
+            <div class="wg-rbac-hint">
+              <strong>原件变更治理规则（REQ-010）：</strong>
+              上传原件全员只读；组长 / 管理员与知识库原所有者可直通上传与删除原件；协作者（EDITOR）上传或删除原件将进入本队列待审（暂存不污染向量索引），管理员可先在线预览再批复；只读成员（VIEWER）严守纯只读不可投稿。
+            </div>
+
+            <div class="wg-req-toolbar">
+              <div class="wg-req-filters">
+                <button
+                  v-for="opt in [
+                    { key: 'ALL', label: '全部' },
+                    { key: 'PENDING', label: '待审核' },
+                    { key: 'APPROVED', label: '已通过' },
+                    { key: 'REJECTED', label: '已驳回' },
+                    { key: 'WITHDRAWN', label: '已撤回' },
+                  ] as const"
+                  :key="opt.key"
+                  type="button"
+                  class="wg-filter-pill"
+                  :class="{ 'is-active': requestStatusFilter === opt.key }"
+                  @click="handleRequestFilterChange(opt.key)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+              <el-button size="small" :loading="loadingRequests" @click="loadFileRequests()">
+                <RefreshCw :size="13" style="margin-right: 4px" />
+                刷新队列
+              </el-button>
+            </div>
+
+            <div v-if="!loadingRequests && fileRequests.length === 0" class="wg-inner-empty">
+              <FileCheck2 :size="28" />
+              <p>当前筛选条件下暂无资料变更申请</p>
+              <span v-if="activeGroup.myRole === 'VIEWER'">
+                您当前为只读成员（VIEWER），仅可浏览组内共享资料与参与问答/统考。
+              </span>
+              <span v-else>
+                协作者（EDITOR）提交的原件上传或删除申请会汇总在此，管理员预览核验通过后才会正式并入知识库。
+              </span>
+            </div>
+
+            <div v-else class="wg-req-list">
+              <div v-for="req in fileRequests" :key="req.id" class="wg-req-card">
+                <div class="wg-req-main">
+                  <div class="wg-req-top">
+                    <el-tag :type="req.requestType === 'ADD' ? 'primary' : 'danger'" size="small" effect="plain">
+                      {{ req.requestType === 'ADD' ? '上传申请' : '删除申请' }}
+                    </el-tag>
+                    <el-tag :type="REQ_STATUS_LABELS[req.status]?.type || 'info'" size="small">
+                      {{ REQ_STATUS_LABELS[req.status]?.text || req.status }}
+                    </el-tag>
+                    <span class="wg-req-filename">{{ req.originalFilename }}</span>
+                    <span class="wg-req-size">
+                      {{ req.fileExt.toUpperCase() }} · {{ formatFileSize(req.fileSizeBytes) }}
+                    </span>
+                  </div>
+                  <div class="wg-req-meta">
+                    <span>目标库：《{{ req.kbName }}》</span>
+                    <span>·</span>
+                    <span>提交人：{{ req.requesterName }}</span>
+                    <span>·</span>
+                    <span>{{ formatTime(req.createdAt) }}</span>
+                    <template v-if="req.reviewerName && req.status !== 'PENDING'">
+                      <span>·</span>
+                      <span>处理人：{{ req.reviewerName }}（{{ formatTime(req.reviewedAt) }}）</span>
+                    </template>
+                  </div>
+                  <div v-if="req.reason" class="wg-req-reason">申请说明：{{ req.reason }}</div>
+                  <div v-if="req.reviewComment" class="wg-req-comment">
+                    审批意见：{{ req.reviewComment }}
+                  </div>
+                </div>
+
+                <div class="wg-req-actions table-action-row">
+                  <el-button
+                    v-if="req.canPreview"
+                    size="small"
+                    type="primary"
+                    plain
+                    @click="openPreviewRequest(req)"
+                  >
+                    <Eye :size="13" style="margin-right: 4px" />
+                    预览原件
+                  </el-button>
+                  <el-button
+                    v-if="req.canApprove"
+                    size="small"
+                    type="success"
+                    :loading="reviewingRequestId === req.id"
+                    @click="handleApproveRequest(req)"
+                  >
+                    <Check :size="13" style="margin-right: 3px" />
+                    通过
+                  </el-button>
+                  <el-button
+                    v-if="req.canApprove"
+                    size="small"
+                    type="danger"
+                    plain
+                    :loading="reviewingRequestId === req.id"
+                    @click="handleRejectRequest(req)"
+                  >
+                    <X :size="13" style="margin-right: 3px" />
+                    驳回
+                  </el-button>
+                  <el-button
+                    v-if="req.canWithdraw"
+                    size="small"
+                    :loading="reviewingRequestId === req.id"
+                    @click="handleWithdrawRequest(req)"
+                  >
+                    <Undo2 :size="13" style="margin-right: 3px" />
+                    撤回
+                  </el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: 成员与 RBAC 权限 -->
           <div v-else-if="activeTab === 'members'" class="wg-tab-body">
             <div class="wg-rbac-hint">
               <strong>权限矩阵说明：</strong>
@@ -897,6 +1265,69 @@ onMounted(() => {
         </section>
       </template>
     </main>
+
+    <!-- 提交资料上传审核申请弹窗 -->
+    <el-dialog v-model="uploadReqVisible" title="提交共享知识库原件上传申请" width="500px">
+      <el-form label-position="top">
+        <el-form-item label="目标共享知识库 *">
+          <el-select v-model="uploadReqKbId" style="width: 100%" placeholder="选择允许协作的共享知识库">
+            <el-option
+              v-for="item in editableSharedKbs"
+              :key="item.kbId"
+              :label="`${item.kbName}（${SHARE_PERM_LABELS[item.permission]}）`"
+              :value="item.kbId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="选择待审核原件（PDF / Office / MD / 图片，≤ 50MB）*">
+          <input
+            ref="uploadReqInputRef"
+            type="file"
+            style="display: none"
+            accept=".pdf,.doc,.docx,.txt,.md,.rtf,.xls,.xlsx,.csv,.ppt,.pptx,.png,.jpg,.jpeg,.webp"
+            @change="onUploadReqFilePick"
+          />
+          <div class="wg-upload-pick-row">
+            <el-button size="small" @click="uploadReqInputRef?.click()">
+              <Upload :size="13" style="margin-right: 4px" />
+              选择文件
+            </el-button>
+            <span class="wg-upload-pick-name">
+              {{ uploadReqFile ? `${uploadReqFile.name} (${formatFileSize(uploadReqFile.size)})` : '尚未选择文件' }}
+            </span>
+          </div>
+        </el-form-item>
+        <el-form-item label="申请说明（推荐填写，便于管理员审核）">
+          <el-input
+            v-model="uploadReqReason"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="说明资料来源、涵盖章节或质量核验要点..."
+          />
+        </el-form-item>
+        <el-checkbox v-model="uploadReqAutoStage2">
+          审批通过后自动规划阶段 2 知识目录深化
+        </el-checkbox>
+      </el-form>
+      <template #footer>
+        <el-button @click="uploadReqVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submittingUploadReq" @click="handleSubmitUploadRequest">
+          提交审核（暂存不入库）
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 待审原件在线预览与快速审批弹窗 -->
+    <FileRequestPreviewDialog
+      v-model:visible="previewDialogVisible"
+      :request="previewTargetRequest"
+      :is-dark="isDark"
+      :submitting="Boolean(reviewingRequestId)"
+      @approve="(req, comment) => handleApproveRequest(req, comment)"
+      @reject="(req, comment) => handleRejectRequest(req, comment)"
+    />
 
     <!-- 新建工作组弹窗 -->
     <el-dialog v-model="createVisible" title="创建学习工作组" width="460px">

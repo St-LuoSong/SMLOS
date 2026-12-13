@@ -14,8 +14,40 @@ export interface WorkgroupSummary {
   memberCount: number
   sharedKbCount: number
   groupExamCount: number
+  pendingFileRequestCount?: number
   createdAt: string
   updatedAt: string
+}
+
+export type FileChangeRequestType = 'ADD' | 'DELETE'
+export type FileChangeRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN'
+
+export interface FileChangeRequestItem {
+  id: string
+  groupId: string
+  kbId: string
+  kbName: string
+  requestType: FileChangeRequestType
+  targetFileId: string | null
+  originalFilename: string
+  fileExt: string
+  mimeType: string | null
+  fileSizeBytes: number
+  contentSha256: string | null
+  autoStage2: boolean
+  deleteUneditedNodes: boolean
+  requesterUserId: string
+  requesterName: string
+  reason: string | null
+  status: FileChangeRequestStatus
+  reviewerUserId: string | null
+  reviewerName: string | null
+  reviewComment: string | null
+  reviewedAt: string | null
+  createdAt: string
+  canApprove: boolean
+  canWithdraw: boolean
+  canPreview: boolean
 }
 
 export interface WorkgroupMemberItem {
@@ -200,6 +232,101 @@ export async function fetchGroupExamScoreboard(
 ): Promise<GroupExamScoreboardRow[]> {
   const { data } = await http.get<ApiEnvelope<GroupExamScoreboardRow[]>>(
     `/api/v1/workgroups/${groupId}/exams/${paperId}/scoreboard`,
+  )
+  return data.data
+}
+
+export async function fetchWorkgroupFileRequests(
+  groupId: string,
+  params?: { status?: string; kbId?: string },
+): Promise<FileChangeRequestItem[]> {
+  const { data } = await http.get<ApiEnvelope<FileChangeRequestItem[]>>(
+    `/api/v1/workgroups/${groupId}/file-requests`,
+    { params },
+  )
+  return data.data
+}
+
+export async function submitUploadFileRequest(
+  groupId: string,
+  kbId: string,
+  file: File,
+  reason?: string,
+  autoStage2 = true,
+): Promise<FileChangeRequestItem> {
+  const form = new FormData()
+  form.append('kbId', String(kbId))
+  form.append('file', file)
+  if (reason && reason.trim()) {
+    form.append('reason', reason.trim())
+  }
+  form.append('autoStage2', String(autoStage2))
+  const { data } = await http.post<ApiEnvelope<FileChangeRequestItem>>(
+    `/api/v1/workgroups/${groupId}/file-requests/upload`,
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  )
+  return data.data
+}
+
+export async function submitDeleteFileRequest(
+  groupId: string,
+  payload: { kbId: string; fileId: string; reason?: string; deleteUneditedNodes?: boolean },
+): Promise<FileChangeRequestItem> {
+  const { data } = await http.post<ApiEnvelope<FileChangeRequestItem>>(
+    `/api/v1/workgroups/${groupId}/file-requests/delete`,
+    {
+      kbId: String(payload.kbId),
+      fileId: String(payload.fileId),
+      reason: payload.reason?.trim() || undefined,
+      deleteUneditedNodes: Boolean(payload.deleteUneditedNodes),
+    },
+  )
+  return data.data
+}
+
+export async function fetchFileRequestPreviewBlob(
+  groupId: string,
+  requestId: string,
+): Promise<{ blob: Blob; contentType: string }> {
+  const response = await http.get(
+    `/api/v1/workgroups/${groupId}/file-requests/${requestId}/preview`,
+    { responseType: 'blob' },
+  )
+  const contentType = String(response.headers['content-type'] || response.data?.type || '')
+  return { blob: response.data as Blob, contentType }
+}
+
+export async function approveFileChangeRequest(
+  groupId: string,
+  requestId: string,
+  comment?: string,
+): Promise<FileChangeRequestItem> {
+  const { data } = await http.post<ApiEnvelope<FileChangeRequestItem>>(
+    `/api/v1/workgroups/${groupId}/file-requests/${requestId}/approve`,
+    { comment: comment?.trim() || undefined },
+  )
+  return data.data
+}
+
+export async function rejectFileChangeRequest(
+  groupId: string,
+  requestId: string,
+  comment?: string,
+): Promise<FileChangeRequestItem> {
+  const { data } = await http.post<ApiEnvelope<FileChangeRequestItem>>(
+    `/api/v1/workgroups/${groupId}/file-requests/${requestId}/reject`,
+    { comment: comment?.trim() || undefined },
+  )
+  return data.data
+}
+
+export async function withdrawFileChangeRequest(
+  groupId: string,
+  requestId: string,
+): Promise<FileChangeRequestItem> {
+  const { data } = await http.post<ApiEnvelope<FileChangeRequestItem>>(
+    `/api/v1/workgroups/${groupId}/file-requests/${requestId}/withdraw`,
   )
   return data.data
 }

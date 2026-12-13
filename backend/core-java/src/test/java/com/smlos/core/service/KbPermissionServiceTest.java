@@ -107,4 +107,49 @@ class KbPermissionServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
     }
+
+    @Test
+    void enforcesDirectFileManageAndApprovalGroupRules() {
+        Workgroup grp = new Workgroup();
+        grp.setId(50L);
+        grp.setName("考研冲刺组");
+
+        WorkgroupKbShare editShare = new WorkgroupKbShare();
+        editShare.setGroupId(50L);
+        editShare.setKbId(100L);
+        editShare.setPermission("EDIT");
+
+        // Owner always has direct file manage access
+        assertThat(service.canDirectManageSourceFiles(owner, kb)).isTrue();
+        assertThat(service.findApprovalGroupIdForEditor(owner, kb)).isNull();
+
+        // Group ADMIN on EDIT-shared KB has direct file manage access
+        AuthenticatedUser groupAdmin = new AuthenticatedUser(5L, "gadmin", "USER", 5L, "j5", Instant.now().plusSeconds(3600));
+        WorkgroupMember mAdmin = new WorkgroupMember();
+        mAdmin.setGroupId(50L);
+        mAdmin.setUserId(5L);
+        mAdmin.setRole("ADMIN");
+        when(workgroupMemberMapper.selectList(any())).thenReturn(List.of(mAdmin));
+        when(workgroupMapper.selectByIds(any())).thenReturn(List.of(grp));
+        when(workgroupKbShareMapper.selectList(any())).thenReturn(List.of(editShare));
+        assertThat(service.canDirectManageSourceFiles(groupAdmin, kb)).isTrue();
+
+        // Group EDITOR on EDIT-shared KB cannot direct manage files, gets approvalGroupId = 50L
+        WorkgroupMember mEditor = new WorkgroupMember();
+        mEditor.setGroupId(50L);
+        mEditor.setUserId(2L);
+        mEditor.setRole("EDITOR");
+        when(workgroupMemberMapper.selectList(any())).thenReturn(List.of(mEditor));
+        assertThat(service.canDirectManageSourceFiles(editor, kb)).isFalse();
+        assertThat(service.findApprovalGroupIdForEditor(editor, kb)).isEqualTo(50L);
+
+        // Group VIEWER gets neither direct manage nor approval group
+        WorkgroupMember mViewer = new WorkgroupMember();
+        mViewer.setGroupId(50L);
+        mViewer.setUserId(3L);
+        mViewer.setRole("VIEWER");
+        when(workgroupMemberMapper.selectList(any())).thenReturn(List.of(mViewer));
+        assertThat(service.canDirectManageSourceFiles(viewer, kb)).isFalse();
+        assertThat(service.findApprovalGroupIdForEditor(viewer, kb)).isNull();
+    }
 }

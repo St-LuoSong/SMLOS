@@ -10,6 +10,7 @@ import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
 import io.minio.Result;
+import io.minio.errors.ErrorResponseException;
 import io.minio.messages.Item;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,6 +66,21 @@ public class MinioStorageService {
             log.error("MinIO upload failed for bucket={} key={}", bucket, objectKey, ex);
             throw new BusinessException(HttpStatus.BAD_GATEWAY, 50201, "原始文件写入对象存储失败，请确认 MinIO 服务正常");
         }
+    }
+
+    /** Only a missing cached object warrants reconversion. Never enqueue on a storage outage. */
+    public InputStream openCachedPreview(String bucket, String key) {
+        try {
+            return minioClient.getObject(GetObjectArgs.builder().bucket(bucket).object(key).build());
+        } catch (ErrorResponseException ex) {
+            if ("NoSuchKey".equals(ex.errorResponse().code())) {
+                return null;
+            }
+            log.warn("Preview storage rejected read for {}", key, ex);
+        } catch (Exception ex) {
+            log.warn("Preview storage unavailable for {}", key, ex);
+        }
+        throw BusinessException.internalError("预览存储暂不可用，请稍后重试");
     }
 
     public InputStream downloadStream(String bucket, String objectKey) {

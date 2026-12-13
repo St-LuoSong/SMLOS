@@ -346,3 +346,73 @@ async def enhance_pdf_pages_with_vision(
         "segments": ordered_segments,
         "token_usage": usage_totals,
     }
+
+
+async def explain_crop_with_vision(
+    *,
+    image_base64: str,
+    mime_type: str,
+    filename: str,
+    page_no: int,
+    location_label: str | None,
+    prompt: str | None,
+    vision_provider: ProviderRuntime,
+) -> dict[str, Any]:
+    """
+    针对原件互动预览窗的局部框选截图（公式、流程图、表格或扫描图），调用 LiteLLM Vision 输出结构化推导与解读。
+    """
+    settings = get_settings()
+    safe_mime = mime_type if mime_type in {"image/png", "image/jpeg", "image/webp"} else "image/png"
+    user_question = (prompt or "").strip()
+    loc_text = (location_label or f"第 {page_no} 页").strip()
+    instruction = (
+        f"你是高校课程与理工科学习助教。用户从课程资料《{filename}》（{loc_text}）中框选了一张局部截图。\n"
+        "请完成以下两件事，使用清晰简洁的中文 Markdown 输出：\n"
+        "1. **原图精准还原**：若含公式请严格使用 `$ ... $`（行内）或 `$$\\n...\\n$$`（块级 KaTeX 兼容 LaTeX）还原；若含图表/流程图请提炼核心结构；\n"
+        "2. **原理推导与要点讲解**：解释其物理/数学含义、关键步骤或易错点。\n"
+    )
+    if user_question:
+        instruction += f"\n用户补充提问：{user_question}\n请优先针对用户的提问给出明确解答。"
+
+    payload: dict[str, Any] = {
+        "model": vision_provider.litellm_model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": instruction},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{safe_mime};base64,{image_base64}"},
+                    },
+                ],
+            }
+        ],
+        "temperature": 0.2,
+        "max_tokens": 2048,
+    }
+    if vision_provider.api_base:
+        payload["api_base"] = vision_provider.api_base
+    if vision_provider.api_key:
+        payload["api_key"] = vision_provider.api_key
+
+    url = f"{settings.litellm_base_url.rstrip('/')}/v1/chat/completions"
+    headers = {"Authorization": f"Bearer {settings.litellm_master_key}"}
+    async with httpx.AsyncClient(timeout=70.0) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+
+    content = str(data.get("choices", [{}])[0].get("message", {}).get("content", ""))
+    usage_raw = data.get("usage") or {}
+    prompt_tokens = int(usage_raw.get("prompt_tokens") or 0)
+    completion_tokens = int(usage_raw.get("completion_tokens") or 0)
+    total_tokens = int(usage_raw.get("total_tokens") or (prompt_tokens + completion_tokens))
+    return {
+        "explanation_markdown": _clean_vision_markdown(content),
+        "token_usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+        },
+    }

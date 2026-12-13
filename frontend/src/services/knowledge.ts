@@ -22,6 +22,8 @@ export interface KnowledgeBaseItem {
   canEdit?: boolean
   canManage?: boolean
   canDelete?: boolean
+  canRequestFileChange?: boolean
+  approvalGroupId?: string | null
 }
 
 export interface UpsertKnowledgeBasePayload {
@@ -43,6 +45,8 @@ export interface KbSourceFileItem {
   pageCount: number | null
   stage1Status: string
   stage2Status: string
+  previewStatus?: 'IDLE' | 'QUEUED' | 'RUNNING' | 'READY' | 'FAILED' | string | null
+  previewAttempt?: string | null
   parseError: string | null
   createdAt: string
   updatedAt: string
@@ -134,6 +138,9 @@ export interface KbNodeItem {
   sortOrder: number
   version: number
   updatedAt: string
+  assetOrigin?: 'SOURCE' | 'NATIVE' | string | null
+  docFormat?: 'RICH_TEXT' | 'SPREADSHEET' | 'SLIDE_DECK' | 'MINDMAP' | 'FLOWCHART' | string | null
+  createdBy?: string | null
   children: KbNodeItem[]
 }
 
@@ -244,6 +251,22 @@ export async function uploadKbSourceFiles(
     },
   )
   return data.data
+}
+
+export async function fetchKbSourceFileBlob(
+  kbId: string,
+  fileId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await http.get<Blob>(
+    `/api/v1/knowledge-bases/${kbId}/files/${fileId}/download`,
+    {
+      responseType: 'blob',
+      timeout: 120000,
+      signal,
+    },
+  )
+  return response.data
 }
 
 export async function downloadKbSourceFile(
@@ -858,4 +881,203 @@ export async function downloadExportedTaskFile(
   link.click()
   link.remove()
   window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500)
+}
+
+/* ============================================================================
+ * TASK-019: 原件高保真互动预览、独立批注（私有/组内共享）与框选 AI Vision 解析
+ * ============================================================================ */
+
+export type SourceAnnotationColor = 'amber' | 'sky' | 'emerald' | 'rose' | 'violet'
+export type SourceAnnotationType = 'HIGHLIGHT' | 'NOTE' | 'AREA'
+export type SourceAnnotationVisibility = 'PRIVATE' | 'WORKGROUP'
+
+export interface NormalizedRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface SourceAnnotationAnchor {
+  rects?: NormalizedRect[]
+  pageWidth?: number
+  pageHeight?: number
+  sheetName?: string
+}
+
+export interface SourceAnnotationItem {
+  id: string
+  kbId: string
+  fileId: string
+  userId: string
+  authorName: string
+  pageNo: number
+  locationLabel: string | null
+  annotationType: SourceAnnotationType
+  color: SourceAnnotationColor
+  quoteText: string | null
+  noteContent: string | null
+  anchor: SourceAnnotationAnchor | null
+  visibility: SourceAnnotationVisibility
+  canEdit: boolean
+  canDelete: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CreateSourceAnnotationPayload {
+  pageNo: number
+  locationLabel?: string
+  annotationType?: SourceAnnotationType
+  color?: SourceAnnotationColor
+  quoteText?: string
+  noteContent?: string
+  anchor?: SourceAnnotationAnchor | null
+  visibility?: SourceAnnotationVisibility
+}
+
+export interface UpdateSourceAnnotationPayload {
+  color?: SourceAnnotationColor
+  noteContent?: string
+  visibility?: SourceAnnotationVisibility
+}
+
+export interface VisionCropExplainPayload {
+  pageNo: number
+  locationLabel?: string
+  imageDataUrl: string
+  prompt?: string
+  providerId?: string | number | null
+}
+
+export interface VisionCropExplainResult {
+  explanationMarkdown: string
+  modelName: string
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+}
+
+export type SourcePreviewFetchResult =
+  | {
+      status: 'READY'
+      blob: Blob
+      contentType: string
+    }
+  | {
+      status: 'CONVERTING'
+      retryAfterSec: number
+    }
+  | {
+      status: 'UNAVAILABLE'
+      message: string
+      statusCode: number
+    }
+
+export async function fetchSourcePreviewBlob(
+  kbId: string,
+  fileId: string,
+  signal?: AbortSignal,
+): Promise<SourcePreviewFetchResult> {
+  try {
+    const resp = await http.get<Blob>(`/api/v1/knowledge-bases/${kbId}/files/${fileId}/preview`, {
+      responseType: 'blob',
+      timeout: 120000,
+      signal,
+      validateStatus: (code) => code === 200 || code === 202,
+    })
+    if (resp.status === 202) {
+      const retryHeader = Number(resp.headers['retry-after'] || 3)
+      return {
+        status: 'CONVERTING',
+        retryAfterSec: Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 3,
+      }
+    }
+    return {
+      status: 'READY',
+      blob: resp.data,
+      contentType: String(resp.headers['content-type'] || resp.data.type || 'application/octet-stream'),
+    }
+  } catch (err: any) {
+    if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError') {
+      throw err
+    }
+    const statusCode = Number(err?.response?.status || 0)
+    let message = '原件预览暂不可用，请下载原件查看'
+    const data = err?.response?.data
+    if (data instanceof Blob) {
+      try {
+        const text = await data.text()
+        const parsed = JSON.parse(text)
+        if (parsed?.message) message = String(parsed.message)
+      } catch {
+        // ignore non-json blob
+      }
+    } else if (data?.message) {
+      message = String(data.message)
+    }
+    return {
+      status: 'UNAVAILABLE',
+      message,
+      statusCode,
+    }
+  }
+}
+
+export async function listSourceAnnotations(
+  kbId: string,
+  fileId: string,
+  params?: { pageNo?: number; scope?: 'all' | 'mine' | 'shared' },
+): Promise<SourceAnnotationItem[]> {
+  const { data } = await http.get<ApiEnvelope<SourceAnnotationItem[]>>(
+    `/api/v1/knowledge-bases/${kbId}/files/${fileId}/annotations`,
+    { params },
+  )
+  return data.data
+}
+
+export async function createSourceAnnotation(
+  kbId: string,
+  fileId: string,
+  payload: CreateSourceAnnotationPayload,
+): Promise<SourceAnnotationItem> {
+  const { data } = await http.post<ApiEnvelope<SourceAnnotationItem>>(
+    `/api/v1/knowledge-bases/${kbId}/files/${fileId}/annotations`,
+    payload,
+  )
+  return data.data
+}
+
+export async function updateSourceAnnotation(
+  kbId: string,
+  fileId: string,
+  annotationId: string,
+  payload: UpdateSourceAnnotationPayload,
+): Promise<SourceAnnotationItem> {
+  const { data } = await http.patch<ApiEnvelope<SourceAnnotationItem>>(
+    `/api/v1/knowledge-bases/${kbId}/files/${fileId}/annotations/${annotationId}`,
+    payload,
+  )
+  return data.data
+}
+
+export async function deleteSourceAnnotation(
+  kbId: string,
+  fileId: string,
+  annotationId: string,
+): Promise<void> {
+  await http.delete(`/api/v1/knowledge-bases/${kbId}/files/${fileId}/annotations/${annotationId}`)
+}
+
+export async function explainPreviewCropVision(
+  kbId: string,
+  fileId: string,
+  payload: VisionCropExplainPayload,
+): Promise<VisionCropExplainResult> {
+  const { data } = await http.post<ApiEnvelope<VisionCropExplainResult>>(
+    `/api/v1/knowledge-bases/${kbId}/files/${fileId}/preview-vision-explain`,
+    payload,
+    { timeout: 90000 },
+  )
+  return data.data
 }

@@ -121,9 +121,11 @@ const props = withDefaults(
     nodeId: string
     isDark: boolean
     canEdit?: boolean
+    compact?: boolean
   }>(),
   {
     canEdit: true,
+    compact: false,
   },
 )
 
@@ -133,7 +135,12 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'saved', doc: NodeDocumentDetail): void
   (e: 'created-copy', newNodeId: string): void
+  (e: 'jump-source', payload: { fileId: string; pageNo: number }): void
+  (e: 'headings-change', headings: Array<{ index: number; level: number; text: string }>): void
+  (e: 'active-heading-change', index: number): void
 }>()
+
+const readingPaperTone = ref<'default' | 'white' | 'warm' | 'sage'>('default')
 
 const loadingDoc = ref(true)
 const saving = ref(false)
@@ -232,6 +239,7 @@ const editor = useEditor({
   content: '<p></p>',
   onUpdate: ({ editor: ed }) => {
     currentMarkdown.value = tiptapJsonToMarkdown(ed.getJSON())
+    emitExtractedHeadings(ed)
     if (!suppressDirty) {
       dirty.value = true
       saveStatusText.value = '有未保存修改...'
@@ -242,8 +250,68 @@ const editor = useEditor({
     const attrs = ed.getAttributes('textStyle')
     selectedFontFamily.value = attrs.fontFamily || ''
     selectedFontSize.value = attrs.fontSize || ''
+    syncActiveHeadingFromSelection(ed)
   },
 })
+
+function emitExtractedHeadings(ed: any) {
+  if (!ed) return
+  const list: Array<{ index: number; level: number; text: string }> = []
+  let idx = 0
+  ed.state.doc.descendants((node: any) => {
+    if (node.type?.name === 'heading') {
+      const level = Number(node.attrs?.level || 1)
+      if (level >= 1 && level <= 3) {
+        const text = String(node.textContent || '').trim()
+        if (text) {
+          list.push({ index: idx, level, text })
+        }
+        idx++
+      }
+    }
+  })
+  emit('headings-change', list)
+}
+
+function syncActiveHeadingFromSelection(ed: any) {
+  if (!ed) return
+  const cursorPos = ed.state.selection?.from ?? 0
+  let currentIdx = -1
+  let idx = 0
+  ed.state.doc.descendants((node: any, pos: number) => {
+    if (node.type?.name === 'heading') {
+      const level = Number(node.attrs?.level || 1)
+      if (level >= 1 && level <= 3) {
+        if (pos <= cursorPos) currentIdx = idx
+        idx++
+      }
+    }
+  })
+  if (currentIdx >= 0) {
+    emit('active-heading-change', currentIdx)
+  }
+}
+
+function scrollToHeading(headingIndex: number) {
+  const host = editorShellRef.value?.querySelector('.ProseMirror')
+  if (!host) return
+  const headings = host.querySelectorAll('h1, h2, h3')
+  const el = headings[headingIndex] as HTMLElement | undefined
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    emit('active-heading-change', headingIndex)
+  }
+}
+
+async function appendMarkdownBlock(markdown: string) {
+  if (!editor.value || !effectiveCanEdit.value || !markdown.trim()) return
+  const html = `${markdownToTiptapHtml(markdown.trim())}<p></p>`
+  editor.value.chain().focus('end').insertContent(html).run()
+  dirty.value = true
+  saveStatusText.value = '已插入内容，等待自动保存...'
+  await nextTick()
+  await performSave({ isAuto: true, closeAfter: false })
+}
 
 const isInTable = computed(() => Boolean(editor.value?.isActive('table')))
 
@@ -281,6 +349,7 @@ function applyServerDocument(detail: NodeDocumentDetail) {
       editor.value.commands.setContent(html)
     }
     currentMarkdown.value = tiptapJsonToMarkdown(editor.value.getJSON())
+    emitExtractedHeadings(editor.value)
   }
   dirty.value = false
   saveStatusText.value = `v${currentVersion.value} · 已与服务端同步`
@@ -792,14 +861,105 @@ onBeforeUnmount(() => {
   void releaseNodeEditingHeartbeat(props.kbId, props.nodeId).catch(() => {})
   editor.value?.destroy()
 })
+
+function escapeHtmlText(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+function handleWorkspaceAnchorClick(evt: MouseEvent) {
+  const target = evt.target as HTMLElement | null
+  if (!target) return
+  const link = target.closest('a[href*="smlos-source:"]') as HTMLAnchorElement | null
+  if (link) {
+    evt.preventDefault()
+    const href = link.getAttribute('href') || ''
+    const m = /smlos-source:([^:?#]+):(\d+)/.exec(href)
+    if (m) {
+      emit('jump-source', { fileId: m[1], pageNo: Number(m[2]) || 1 })
+    }
+    return
+  }
+  // 兼容点击含 [来源回跳:fileId:pageNo] 文本的段落/引用
+  const block = target.closest('p, blockquote') as HTMLElement | null
+  const text = block?.textContent || ''
+  const marker = /\[回跳原件#([^:\]]+):(\d+)\]/.exec(text)
+  if (marker) {
+    emit('jump-source', { fileId: marker[1], pageNo: Number(marker[2]) || 1 })
+  }
+}
+
+async function appendSourceExcerpt(payload: {
+  quoteText: string
+  fileId: string
+  filename: string
+  pageNo: number
+  locationLabel: string
+}) {
+  if (!editor.value || !effectiveCanEdit.value) return
+  const loc = payload.locationLabel || `第 ${payload.pageNo} 页`
+  const quotedLines = payload.quoteText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => `<p>${escapeHtmlText(line)}</p>`)
+    .join('')
+  const html =
+    `<blockquote>${quotedLines}<p><em>📖 来源：《${escapeHtmlText(payload.filename)}》· ${escapeHtmlText(loc)} [回跳原件#${escapeHtmlText(payload.fileId)}:${payload.pageNo}]</em></p></blockquote><p></p>`
+  editor.value.chain().focus('end').insertContent(html).run()
+  dirty.value = true
+  saveStatusText.value = '已摘录原件内容，等待自动保存...'
+  await nextTick()
+  await performSave({ isAuto: true, closeAfter: false })
+}
+
+async function appendSourceCrop(payload: {
+  imageUrl: string
+  fileId: string
+  filename: string
+  pageNo: number
+  locationLabel: string
+  extraMarkdown?: string
+}) {
+  if (!editor.value || !effectiveCanEdit.value) return
+  const loc = payload.locationLabel || `第 ${payload.pageNo} 页`
+  const parts: string[] = [
+    `<p><img src="${escapeHtmlText(payload.imageUrl)}" alt="${escapeHtmlText(payload.filename)} ${escapeHtmlText(loc)} 框选截图" /></p>`,
+    `<p><em>🖼 来源截图：《${escapeHtmlText(payload.filename)}》· ${escapeHtmlText(loc)} [回跳原件#${escapeHtmlText(payload.fileId)}:${payload.pageNo}]</em></p>`,
+  ]
+  if (payload.extraMarkdown && payload.extraMarkdown.trim()) {
+    parts.push(markdownToTiptapHtml(payload.extraMarkdown.trim()))
+  }
+  parts.push('<p></p>')
+  editor.value.chain().focus('end').insertContent(parts.join('')).run()
+  dirty.value = true
+  saveStatusText.value = '已插入框选截图，等待自动保存...'
+  await nextTick()
+  await hydrateAuthorizedImagesInElement(editorShellRef.value)
+  await performSave({ isAuto: true, closeAfter: false })
+}
+
+defineExpose({
+  appendSourceExcerpt,
+  appendSourceCrop,
+  appendMarkdownBlock,
+  scrollToHeading,
+})
 </script>
 
 <template>
-  <div ref="editorShellRef" class="tne-shell" :class="{ 'is-dark': isDark }">
+  <div
+    ref="editorShellRef"
+    class="tne-shell"
+    :class="['tne-paper-' + readingPaperTone, { 'is-dark': isDark, 'is-compact': compact }]"
+  >
     <!-- 顶部编辑状态头 -->
     <header class="tne-header">
       <div class="tne-head-left">
-        <button type="button" class="tne-back-btn" @click="handleRequestClose">
+        <button v-if="!compact" type="button" class="tne-back-btn" @click="handleRequestClose">
           <ArrowLeft :size="14" />
           <span>返回节点视图</span>
         </button>
@@ -1156,6 +1316,7 @@ onBeforeUnmount(() => {
       @paste="handleEditorPaste"
       @drop="handleEditorDrop"
       @dragover.prevent
+      @click="handleWorkspaceAnchorClick"
     >
       <div class="tne-canvas-col">
         <div class="tne-meta-inputs">
@@ -1187,6 +1348,37 @@ onBeforeUnmount(() => {
     <footer class="tne-footer">
       <div class="tne-foot-left">
         <span>约 {{ wordCount }} 字</span>
+        <span>·</span>
+        <span class="tne-paper-dots" title="护眼纸张底色">
+          <button
+            type="button"
+            class="tne-pdot is-def"
+            :class="{ 'is-on': readingPaperTone === 'default' }"
+            title="跟随主题"
+            @click="readingPaperTone = 'default'"
+          />
+          <button
+            type="button"
+            class="tne-pdot is-w"
+            :class="{ 'is-on': readingPaperTone === 'white' }"
+            title="洁白纸张"
+            @click="readingPaperTone = 'white'"
+          />
+          <button
+            type="button"
+            class="tne-pdot is-warm"
+            :class="{ 'is-on': readingPaperTone === 'warm' }"
+            title="暖纸护眼"
+            @click="readingPaperTone = 'warm'"
+          />
+          <button
+            type="button"
+            class="tne-pdot is-sage"
+            :class="{ 'is-on': readingPaperTone === 'sage' }"
+            title="豆沙绿护眼"
+            @click="readingPaperTone = 'sage'"
+          />
+        </span>
         <span>·</span>
         <span>Tiptap JSON + Markdown 双轨同步</span>
       </div>
@@ -2165,4 +2357,39 @@ onBeforeUnmount(() => {
     transform: rotate(360deg);
   }
 }
+.tne-paper-white .tne-canvas-col {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.tne-paper-warm .tne-canvas-col {
+  background: #f6f4ee;
+  color: #2b2620;
+}
+
+.tne-paper-sage .tne-canvas-col {
+  background: #e6f2e8;
+  color: #1c2d21;
+}
+
+.tne-paper-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tne-pdot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(148, 163, 184, 0.55);
+  padding: 0;
+  cursor: pointer;
+}
+
+.tne-pdot.is-def { background: linear-gradient(135deg, #ffffff 50%, #1e293b 50%); }
+.tne-pdot.is-w { background: #ffffff; }
+.tne-pdot.is-warm { background: #f6f4ee; }
+.tne-pdot.is-sage { background: #dff0e2; }
+.tne-pdot.is-on { box-shadow: 0 0 0 2px #6366f1; }
 </style>

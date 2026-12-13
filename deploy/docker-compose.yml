@@ -110,6 +110,42 @@ services:
       retries: 8
       start_period: 25s
 
+  preview-worker:
+    profiles: ["preview"]
+    build:
+      context: ../backend/ai-python
+      dockerfile: ../../deploy/prod/Dockerfile.preview-worker
+    container_name: smlos-preview-worker
+    mem_limit: 768m
+    cpus: "1.0"
+    pids_limit: 128
+    restart: unless-stopped
+    init: true
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 90s
+    command: ["taskiq", "worker", "app.worker.preview:preview_broker", "--workers", "1", "--max-async-tasks", "1", "--shutdown-timeout", "75"]
+    environment:
+      SMLOS_OFFICE_PREVIEW_ENABLED: ${SMLOS_OFFICE_PREVIEW_ENABLED:-false}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-smlosadmin}
+      MINIO_SECURE: "false"
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-smlos_minio_dev_2026}
+      VALKEY_URL: redis://:${VALKEY_PASSWORD:-smlos_valkey_dev_2026}@valkey:6379/0
+      SMLOS_INTERNAL_TOKEN: ${SMLOS_INTERNAL_TOKEN:-smlos-dev-internal-token-change-me}
+      CORE_JAVA_CALLBACK_BASE_URL: http://host.docker.internal:8080
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      valkey:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
   nginx:
     image: nginx:1.27-alpine
     container_name: smlos-nginx

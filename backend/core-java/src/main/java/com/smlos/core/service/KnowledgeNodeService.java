@@ -48,6 +48,10 @@ public class KnowledgeNodeService {
     @Autowired(required = false)
     private KbPermissionService kbPermissionService;
 
+    void setKbPermissionService(KbPermissionService kbPermissionService) {
+        this.kbPermissionService = kbPermissionService;
+    }
+
     public KnowledgeNodeService(
             KnowledgeBaseMapper knowledgeBaseMapper,
             KbNodeMapper kbNodeMapper,
@@ -83,7 +87,7 @@ public class KnowledgeNodeService {
                 .max(Integer::compareTo)
                 .orElse(0) + 1;
 
-        KbNode node = new KbNode();
+        KbNode node = KbNode.newRichText(currentUser.userId());
         node.setKbId(kbId);
         node.setParentId(parentId);
         node.setNodeType(normalizeNodeType(request.nodeType(), parentId == 0L ? "CHAPTER" : "CONCEPT"));
@@ -91,7 +95,6 @@ public class KnowledgeNodeService {
         node.setSummary(trimToNull(request.summary()));
         String md = trimToNull(request.contentMarkdown());
         node.setContentMarkdown(md != null ? md : node.getSummary());
-        node.setIsUserEdited(1);
         node.setSourceFileRemoved(0);
         node.setSortOrder(nextOrder);
         node.setVersion(1);
@@ -166,6 +169,7 @@ public class KnowledgeNodeService {
         List<KbNode> allNodes = kbNodeMapper.selectList(
                 new LambdaQueryWrapper<KbNode>()
                         .eq(KbNode::getKbId, kbId)
+                        .eq(KbNode::getAssetOrigin, "NATIVE")
                         .orderByAsc(KbNode::getSortOrder)
                         .orderByAsc(KbNode::getId)
         );
@@ -312,6 +316,15 @@ public class KnowledgeNodeService {
         }
 
         AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
+        boolean canDeleteAnyNode = kbPermissionService == null
+                || kbPermissionService.canDirectManageSourceFiles(currentUser, kb);
+        if (!canDeleteAnyNode) {
+            for (KbNode abs : absorbed) {
+                if (!currentUser.userId().equals(abs.getCreatedBy())) {
+                    throw BusinessException.forbidden(40327, "工作组编辑者仅可合并删除本人创建的自建文档，涉及他人文档需管理员权限");
+                }
+            }
+        }
         for (KbNode abs : absorbed) {
             kbNodeMapper.deleteById(abs.getId());
             if (pyClient != null) {
@@ -357,7 +370,7 @@ public class KnowledgeNodeService {
         List<KnowledgeBaseDtos.KbNodeResponse> createdResponses = new ArrayList<>();
         for (int i = 0; i < parts.size(); i++) {
             KnowledgeNodeDtos.SplitSectionInput sec = parts.get(i);
-            KbNode child = new KbNode();
+            KbNode child = KbNode.newRichText(currentUser.userId());
             child.setKbId(kbId);
             child.setParentId(targetParentId);
             child.setNodeType(asSiblings ? source.getNodeType() : "CONCEPT");
@@ -370,7 +383,6 @@ public class KnowledgeNodeService {
             child.setSummary(summary);
             child.setContentMarkdown(content != null ? content : summary);
             child.setSourceAnchorsJson(source.getSourceAnchorsJson());
-            child.setIsUserEdited(1);
             child.setSourceFileRemoved(source.getSourceFileRemoved() != null ? source.getSourceFileRemoved() : 0);
             child.setSortOrder(baseOrder + i + 1);
             child.setVersion(1);
@@ -401,10 +413,31 @@ public class KnowledgeNodeService {
         List<KbNode> allNodes = kbNodeMapper.selectList(
                 new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kbId)
         );
+        Map<Long, KbNode> nodeById = new HashMap<>();
         Map<Long, List<KbNode>> childrenMap = new HashMap<>();
         for (KbNode n : allNodes) {
+            nodeById.put(n.getId(), n);
             long pid = n.getParentId() != null ? n.getParentId() : 0L;
             childrenMap.computeIfAbsent(pid, k -> new ArrayList<>()).add(n);
+        }
+
+        // TASK-020 / REQ-010: 工作组 Editor 仅可直接删除本人创建的原生自建文档（级联时校验整个子树）
+        boolean canDeleteAnyNode = kbPermissionService == null
+                || kbPermissionService.canDirectManageSourceFiles(currentUser, kb);
+        if (!canDeleteAnyNode) {
+            if (!currentUser.userId().equals(target.getCreatedBy())) {
+                throw BusinessException.forbidden(40327, "工作组编辑者仅可直接删除本人创建的自建文档，删除他人创建的文档需管理员权限");
+            }
+            if (cascadeChildren) {
+                List<Long> subtreeIds = new ArrayList<>();
+                collectSubtreeIds(nodeId, childrenMap, subtreeIds, new HashSet<>());
+                for (Long sid : subtreeIds) {
+                    KbNode sub = nodeById.get(sid);
+                    if (sub != null && !currentUser.userId().equals(sub.getCreatedBy())) {
+                        throw BusinessException.forbidden(40327, "子树中包含他人创建的自建文档，工作组编辑者无权级联删除");
+                    }
+                }
+            }
         }
 
         int deletedCount = 0;
@@ -546,7 +579,7 @@ public class KnowledgeNodeService {
             if (suggestChildren && !suggestedChildren.isEmpty()) {
                 int order = listSiblings(kbId, node.getId()).size();
                 for (KnowledgeNodeDtos.SuggestedChildDto sc : suggestedChildren) {
-                    KbNode child = new KbNode();
+                    KbNode child = KbNode.newRichText(currentUser.userId());
                     child.setKbId(kbId);
                     child.setParentId(node.getId());
                     child.setNodeType("CONCEPT");
@@ -556,7 +589,6 @@ public class KnowledgeNodeService {
                             ? sc.contentMarkdown()
                             : sc.summary());
                     child.setSourceAnchorsJson(node.getSourceAnchorsJson());
-                    child.setIsUserEdited(1);
                     child.setSourceFileRemoved(node.getSourceFileRemoved() != null ? node.getSourceFileRemoved() : 0);
                     child.setSortOrder(++order);
                     child.setVersion(1);
@@ -674,6 +706,7 @@ public class KnowledgeNodeService {
         return kbNodeMapper.selectList(
                 new LambdaQueryWrapper<KbNode>()
                         .eq(KbNode::getKbId, kbId)
+                        .eq(KbNode::getAssetOrigin, "NATIVE")
                         .eq(KbNode::getParentId, parentId)
                         .orderByAsc(KbNode::getSortOrder)
                         .orderByAsc(KbNode::getId)
@@ -704,6 +737,9 @@ public class KnowledgeNodeService {
         if (node == null) {
             throw BusinessException.notFound(40422, "知识节点不存在");
         }
+        if (!node.isNativeDocument()) {
+            throw BusinessException.forbidden(40370, "原件解析节点只读，请在自建文档中编辑");
+        }
         return node;
     }
 
@@ -731,6 +767,9 @@ public class KnowledgeNodeService {
                 node.getSortOrder() != null ? node.getSortOrder() : 0,
                 node.getVersion() != null ? node.getVersion() : 1,
                 node.getUpdatedAt(),
+                node.getAssetOrigin(),
+                node.getDocFormat(),
+                node.getCreatedBy() == null ? null : node.getCreatedBy().toString(),
                 children
         );
     }

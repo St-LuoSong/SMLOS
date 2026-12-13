@@ -1,0 +1,22 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    TZ=Asia/Shanghai
+
+RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::Retries=2 update \
+    && apt-get install -y --no-install-recommends fonts-wqy-zenhei tzdata libreoffice-writer libreoffice-impress \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY pyproject.toml /app/pyproject.toml
+COPY app /app/app
+
+RUN pip install --no-cache-dir .
+
+USER 65534:65534
+
+CMD ["taskiq", "worker", "app.worker.preview:preview_broker", "--workers", "1", "--max-async-tasks", "1", "--shutdown-timeout", "75"]

@@ -113,6 +113,9 @@ const navGroups = computed<NavGroup[]>(() => [
 ])
 
 const collapsed = computed(() => appStore.sidebarCollapsed)
+const sidebarWidth = computed(() =>
+  collapsed.value ? 'var(--sidebar-collapsed-width, 68px)' : 'var(--sidebar-width, 232px)',
+)
 
 function isActive(path: string): boolean {
   if (path === '/') return route.path === '/'
@@ -121,7 +124,16 @@ function isActive(path: string): boolean {
 </script>
 
 <template>
-  <aside class="sidebar" :class="{ 'is-collapsed': collapsed }">
+  <aside
+    class="sidebar"
+    :class="{ 'is-collapsed': collapsed }"
+    :style="{
+      width: sidebarWidth,
+      minWidth: sidebarWidth,
+      maxWidth: sidebarWidth,
+      flexBasis: sidebarWidth,
+    }"
+  >
     <div class="brand-bar">
       <div class="brand-identity" @click="router.push('/')">
         <span class="brand-icon">
@@ -172,6 +184,10 @@ function isActive(path: string): boolean {
             >
               {{ item.badge }}
             </span>
+            <span
+              v-if="collapsed && item.badgeType === 'count' && item.badge"
+              class="nav-collapsed-dot"
+            />
           </button>
         </el-tooltip>
       </div>
@@ -181,36 +197,47 @@ function isActive(path: string): boolean {
 
 <style scoped>
 .sidebar {
-  width: var(--sidebar-width);
-  flex-shrink: 0;
+  width: var(--sidebar-width, 232px);
+  min-width: var(--sidebar-width, 232px);
+  max-width: var(--sidebar-width, 232px);
+  flex: 0 0 var(--sidebar-width, 232px);
   height: 100vh;
   background-color: var(--color-sidebar);
   border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    width 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+    min-width 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+    max-width 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+    flex-basis 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .sidebar.is-collapsed {
-  width: var(--sidebar-collapsed-width);
+  width: var(--sidebar-collapsed-width, 68px);
+  min-width: var(--sidebar-collapsed-width, 68px);
+  max-width: var(--sidebar-collapsed-width, 68px);
+  flex: 0 0 var(--sidebar-collapsed-width, 68px);
 }
 
 .brand-bar {
-  height: var(--topbar-height);
+  min-height: var(--topbar-height);
   padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   border-bottom: 1px solid var(--color-border);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  flex-shrink: 0;
+  transition: padding 0.25s cubic-bezier(0.4, 0, 0.2, 1), gap 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .sidebar.is-collapsed .brand-bar {
-  padding: 0 8px;
+  flex-direction: column;
   justify-content: center;
-  gap: 2px;
+  padding: 10px 6px 8px;
+  gap: 6px;
 }
 
 .brand-identity {
@@ -220,11 +247,12 @@ function isActive(path: string): boolean {
   cursor: pointer;
   min-width: 0;
   overflow: hidden;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: gap 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .sidebar.is-collapsed .brand-identity {
   gap: 0;
+  justify-content: center;
 }
 
 .brand-icon {
@@ -249,17 +277,18 @@ function isActive(path: string): boolean {
   text-overflow: ellipsis;
   max-width: 150px;
   opacity: 1;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: max-width 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
 }
 
 .sidebar.is-collapsed .brand-name {
+  width: 0;
   max-width: 0;
   opacity: 0;
   pointer-events: none;
 }
 
 .collapse-btn {
-  width: 26px;
+  width: 28px;
   height: 26px;
   flex-shrink: 0;
   border: 1px solid transparent;
@@ -270,7 +299,14 @@ function isActive(path: string): boolean {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.sidebar.is-collapsed .collapse-btn {
+  width: 34px;
+  height: 24px;
+  border-color: var(--color-border);
+  background: var(--color-surface-soft);
 }
 
 .collapse-btn:hover {
@@ -339,6 +375,8 @@ function isActive(path: string): boolean {
 }
 
 .sidebar.is-collapsed .nav-item {
+  width: 44px;
+  margin: 0 auto 4px;
   padding: 0;
   justify-content: center;
   gap: 0;
@@ -382,7 +420,8 @@ function isActive(path: string): boolean {
 }
 
 .sidebar.is-collapsed .nav-label {
-  flex: 0;
+  flex: 0 0 0;
+  width: 0;
   max-width: 0;
   opacity: 0;
   pointer-events: none;
@@ -403,15 +442,6 @@ function isActive(path: string): boolean {
   transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.sidebar.is-collapsed .nav-badge {
-  max-width: 0;
-  padding-left: 0;
-  padding-right: 0;
-  border-width: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
 .nav-badge.is-count {
   background: linear-gradient(135deg, rgba(79, 110, 247, 0.16), rgba(124, 77, 255, 0.16));
   border-color: rgba(79, 110, 247, 0.28);
@@ -424,5 +454,28 @@ function isActive(path: string): boolean {
   background: rgba(79, 110, 247, 0.12);
   border-color: rgba(79, 110, 247, 0.24);
   color: var(--color-primary);
+}
+
+.sidebar.is-collapsed .nav-badge,
+.sidebar.is-collapsed .nav-badge.is-count {
+  width: 0;
+  min-width: 0;
+  max-width: 0;
+  padding: 0;
+  margin: 0;
+  border-width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nav-collapsed-dot {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #4f6ef7, #7c4dff);
+  box-shadow: 0 0 0 2px var(--color-sidebar);
 }
 </style>

@@ -54,9 +54,9 @@ SMLOS/
 > [!NOTE]
 > 核心技术栈与关键开源组件已结合 `docs/GITHUB_REUSE_RESEARCH.md`（`TASK-003`）完成联网协议核实与最终固化，精确补丁版本号将在 `TASK-004` 锁文件中落地。
 
-- **前端（`frontend/`）**：Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + Axios + ECharts（`vue-echarts`）+ Tiptap + MathLive + KaTeX + Markdown-it + Shiki
+- **前端（`frontend/`）**：Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + Axios + ECharts（`vue-echarts`）+ Tiptap + MathLive + KaTeX + Markdown-it + Shiki（V2 M4–M5 计划引入懒加载：`pdfjs-dist` / `@univerjs/preset-sheets-core` / `simple-mind-map` / `@vue-flow/core`）
 - **Java 主业务后端（`backend/core-java/`）**：JDK 21 + Spring Boot 3.x + Spring Security + MyBatis-Plus + Flyway + jjwt + minio-java + MySQL 8.x
-- **Python 智能处理服务（`backend/ai-python/`）**：Python 3.12 + FastAPI + Redis/Valkey 异步任务队列（`Taskiq`：`taskiq-redis` + `taskiq-fastapi`）+ 分级文档解析（`pypdfium2` / `pdfplumber` / `python-docx` / `python-pptx` / `openpyxl` / `Docling`；可选 GPU Profile 按需启用 `MinerU` / `PaddleOCR`）+ `LlamaIndex`（精简核心）+ `FastEmbed` + `SymPy`（M2）+ `Pandoc`/`Typst` CLI（M3 导出）
+- **Python 智能处理服务（`backend/ai-python/`）**：Python 3.12 + FastAPI + Redis/Valkey 异步任务队列（`Taskiq`：`taskiq-redis`）+ 轻量分级文档解析（`pypdfium2` / `pdfplumber` / `python-docx` / `python-pptx` / `openpyxl`，已按 `ADR-013` 移除重型本地 AI 包，复杂公式走按需 LiteLLM Vision；V2 M4 按需接入 `LibreOffice` 单并发预览转换）+ 混合 RAG（`FastEmbed` + Qdrant）+ `SymPy`（M2）+ `Pandoc`/`Typst` CLI（M3 导出）
 - **统一 AI 网关**：LiteLLM Proxy（MIT 核心，唯一模型网关，Java 与 Python 统一调用，不额外叠加 Spring AI）
 - **存储与基础设施（`deploy/`）**：MySQL 8.x、Qdrant（Dense + Sparse 混合向量检索）、Valkey 8 / Redis 7.2（缓存 + 任务队列 Broker）、MinIO（S3 兼容原件与导出文件对象存储）、Docker Compose、Nginx
 
@@ -103,3 +103,4 @@ SMLOS/
 3. **Java 与 Python 边界清晰（Single Writer）**：用户、RBAC 权限、知识库元数据、目录树、试题与历史快照、答题记录、会话元数据、API Key 加密与配额由 Java 主后端负责，且 **MySQL 业务表仅允许 Java 写入**；Python 保持无状态工具后台定位（仅交互 MinIO/Qdrant/LiteLLM），负责文档分级解析、OCR、分块向量化、RAG 召回、AI 出题与主观题评分推理及导出渲染，通过 `/internal/v1/*` 瘦契约返回或回调 Java 落库，不跨端直连改写业务库。
 4. **严格后端鉴权与防泄露**：文件下载、导出下载、向量检索过滤、历史会话、考前试卷读取全部在后端校验权限；**未交卷前绝不下发答案、解析与评分细则**。
 5. **实事求是汇报**：每次交付需明确列出变更文件、实际执行的构建/检查/运行命令与真实输出，未验证内容不得宣称已通过。
+6. **原件预览状态机与资产边界（`ADR-020`）**：M4 原件预览转换使用独立 Taskiq 单消费者，预览状态仅由 Java 按任务代次更新，禁止复用解析状态或以最后编辑人推断节点创建者。

@@ -154,8 +154,45 @@ class KnowledgeNodeServiceTest {
         assertThat(cap.getAllValues()).allSatisfy(n -> assertThat(n.getParentId()).isEqualTo(20L));
     }
 
+    @Test
+    void sourceNodeRejectsMutationEvenForOwner() {
+        when(knowledgeBaseMapper.selectById(301L)).thenReturn(kb);
+        when(kbNodeMapper.selectOne(any())).thenReturn(new KbNode());
+
+        assertThatThrownBy(() -> nodeService.deleteNode(alice, 301L, 10L, true))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("只读");
+    }
+
+    @Test
+    void workgroupEditorCanOnlyDeleteSelfCreatedNativeNodes() {
+        KbPermissionService perm = org.mockito.Mockito.mock(KbPermissionService.class);
+        nodeService.setKbPermissionService(perm);
+        AuthenticatedUser editor = new AuthenticatedUser(202L, "editor", "USER", 2L, "j2", Instant.now().plusSeconds(3600));
+
+        KbNode otherNode = makeNode(30L, 0L, "他人创建的笔记", 1);
+        otherNode.setCreatedBy(101L);
+        KbNode ownNode = makeNode(31L, 0L, "自己创建的笔记", 1);
+        ownNode.setCreatedBy(202L);
+
+        when(perm.requireEditAccess(editor, 301L)).thenReturn(kb);
+        when(perm.canDirectManageSourceFiles(editor, kb)).thenReturn(false);
+
+        // Deleting someone else's native doc -> 403
+        when(kbNodeMapper.selectOne(any())).thenReturn(otherNode);
+        when(kbNodeMapper.selectList(any())).thenReturn(List.of(otherNode, ownNode));
+        assertThatThrownBy(() -> nodeService.deleteNode(editor, 301L, 30L, true))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("仅可直接删除本人创建");
+
+        // Deleting own native doc -> succeeds
+        when(kbNodeMapper.selectOne(any())).thenReturn(ownNode);
+        KnowledgeNodeDtos.DeleteNodeResult res = nodeService.deleteNode(editor, 301L, 31L, true);
+        assertThat(res.deletedCount()).isEqualTo(1);
+        verify(kbNodeMapper).deleteById(31L);
+    }
+
     private KbNode makeNode(Long id, Long parentId, String title, int version) {
-        KbNode n = new KbNode();
+        KbNode n = KbNode.newRichText(101L);
         n.setId(id);
         n.setKbId(301L);
         n.setParentId(parentId);
@@ -163,7 +200,6 @@ class KnowledgeNodeServiceTest {
         n.setTitle(title);
         n.setVersion(version);
         n.setSortOrder(1);
-        n.setIsUserEdited(0);
         n.setSourceFileRemoved(0);
         return n;
     }

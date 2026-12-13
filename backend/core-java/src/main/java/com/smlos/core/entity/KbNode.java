@@ -16,6 +16,9 @@ public class KbNode {
     private Long kbId;
     private Long parentId;
     private String nodeType;
+    private String assetOrigin;
+    private String docFormat;
+    private Long createdBy;
     private String title;
     private String summary;
     private String contentMarkdown;
@@ -31,6 +34,26 @@ public class KbNode {
     private Integer deleted;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    public static KbNode newRichText(Long creatorId) {
+        KbNode node = new KbNode();
+        node.assetOrigin = "NATIVE";
+        node.docFormat = "RICH_TEXT";
+        node.createdBy = creatorId;
+        node.isUserEdited = 1;
+        return node;
+    }
+
+    public String getAssetOrigin() { return assetOrigin; }
+    public void setAssetOrigin(String assetOrigin) { this.assetOrigin = assetOrigin; }
+    public String getDocFormat() { return docFormat; }
+    public void setDocFormat(String docFormat) { this.docFormat = docFormat; }
+    public Long getCreatedBy() { return createdBy; }
+    public void setCreatedBy(Long createdBy) { this.createdBy = createdBy; }
+
+    public boolean isNativeDocument() {
+        return "NATIVE".equals(assetOrigin);
+    }
 
     public Long getId() {
         return id;

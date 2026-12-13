@@ -40,7 +40,98 @@
 | `TASK-016` | 多节点知识整合与样式化导出（DOCX / PDF / PPTX / MD） | `REQ-003` | `ai-python` / `core-java` / `frontend` | `DONE` | 4 套模板、Word 原生 OMML、Typst PDF、PPTX 双模式大纲与 MinIO 授权下载（实测 7/7 通过），并完成 4 项前端增强与样式模块化重构 |
 | `TASK-017` | 工作组 RBAC 协作授权、学习诊断看板与全链路集成测试 | `REQ-002`~`006` | `all` | `DONE` | **M3 最终里程碑验收达成**：Flyway V7、4 级 RBAC 权限矩阵、共享知识库/组内统考防泄露、ECharts 真实学习诊断看板（实测 7/7 全过） |
 
+### V2 演进规划 · M4：知识库双轨重构、统一互动预览与工作组原件审批流（P0，最高优先级）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-018` | 知识库双轨底座与后端 LibreOffice 单并发转预览 PDF 管线 | `REQ-007` | `core-java` / `ai-python` / `deploy` | `DONE` | 提交 `ec7f806`；V8 已在开发库副本验证，鉴权、单次转换、缓存、删除与降级通过隔离 API 验收，生产迁移门槛见 `ISSUE-006` |
+| `TASK-019` | 统一高保真互动预览窗与双区对照工作台 | `REQ-007` | `frontend` / `core-java` / `ai-python` | `DONE` | 提交 `6255416`/`57d4101`；V9 批注表 + Vision 框选解析 + 无框双页预览/DOCX 降级 + 60/40 伴学台 + 双 Tab 去切片重构（Java 73/73、Python 37/37、前端 0 错构建） |
+| `TASK-020` | 工作组原件变更审批流（轻量 PR 机制）与精细 RBAC 闭环 | `REQ-010` | `core-java` / `frontend` | `DONE` | Flyway V10 `kb_file_change_request`、`PENDING_ADD/DELETE` 先预览后入库、Editor 仅删己创原生文档，并同步修复全局侧边栏折叠宽度与布局错位（Java 80/80、Python 37/37、前端 0 错构建） |
+
+### V2 演进规划 · M5：原生多形态自建文档引擎与学习场景模板库（P0 / P1）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-021` | 模板库基础设施、文本型独立化与纯表格型（Univer）引擎 | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | Flyway V11 `kb_doc_template`、Univer Sheets Core 非响应式挂载、保存同步 Qdrant |
+| `TASK-022` | 双图形引擎（思维导图 + 流程图）与卡片式轻演示文稿（SlideDeck） | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | `simple-mind-map` + `@vue-flow/core` + 卡片 PPT + `python-pptx` 导出与全模板补齐 |
+
+### V2 演进规划 · M6：智能组卷系统模板化升级与引擎五项扩展（P1）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-023` | 智能组卷核心引擎五项扩展 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `TODO` | 多知识库 `kbIds`、`PROGRAMMING` AI 批改、50 题上限、大题分区、学生/教师版 Word & PDF 导出 |
+| `TASK-024` | 样卷上传 AI 结构识别、试题模板库与联合按模出卷 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `TODO` | `exam_template`、MinIO `exam-templates/` 隔离、左右分栏确认与按模出卷 |
+
+### V2 演进规划 · M7：英语学习中心（P1，解耦独立赛道，支持并行提前推进）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-025` | ECDICT 词库导入、自建/提词单词本与三模式固定阶梯训练台 | `REQ-011` | `core-java` / `ai-python` / `frontend` | `TODO` | MIT 考试标签词集导入、知识库词形提词、卡片/默写/听写（Web Speech API）+ 固定阶梯 |
+| `TASK-026` | 英语 AI 主动助学、数据看板与二期 SM-2 动态调度平滑升级 | `REQ-011` | `core-java` / `frontend` | `TODO` | 全局缓存助记/例句、串词微故事、知识库 RAG 造句、ECharts 看板与 SM-2 切换 |
+
+### V2 演进规划 · M8：V2 全链路回归与生产升级（P0 收口）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-027` | 全角色 RBAC 越权 E2E、2C 3.5G 云端压测与生产平滑升级 | `REQ-007`~`012` | `all` | `TODO` | 多角色权限矩阵实测、LibreOffice 单并发内存监控与云端灰度升级 |
+
 ## 2. 已完成任务记录（Changelog）
+
+### 2026-12-13
+
+- **`TASK-020` 完成：工作组原件变更审批流、精细 RBAC 闭环与全局左侧导航栏折叠修复（`REQ-010` / `ADR-017`，M4 收口达成）**
+  - **数据库与后端审批流（`backend/core-java/`）**：
+    - 新增 Flyway `V10__workgroup_file_change_request.sql`、`KbFileChangeRequest` 实体、`KbFileChangeRequestMapper`（含 `WHERE id = ? AND status = 'PENDING' AND deleted = 0` 原子防并发双审更新）、`WorkgroupFileRequestDtos`、`WorkgroupFileRequestService` 与 `WorkgroupFileRequestController`（`/api/v1/workgroups/{groupId}/file-requests/**`）。
+    - **原件暂存审批闭环**：`Editor` 提交 `PENDING_ADD` 上传申请后原件仅落 MinIO `kb-staging/{kbId}/...`，**不写入 `kb_source_file`、不触发解析与 Qdrant 向量索引**；`PENDING_DELETE` 保持原件服务直至批复；支持受鉴权在线预览接口（仅提交者 / 组 Owner & Admin / KB 原所有者 / 系统管理员可读，其余返回 `403`）；批准 `ADD` 自动转正入库、派发阶段 1 解析并清理暂存对象，驳回/撤回自动清理暂存对象；`WorkgroupSummaryDto` 新增 `pendingFileRequestCount` 待审计数。
+    - **精细 RBAC 拦截加固**：`KbPermissionService` 新增 `canDirectManageSourceFiles` / `requireDirectFileManageAccess` / `findApprovalGroupIdForEditor` / `canApproveRequestsForKb`；`KnowledgeBaseService.uploadSourceFiles` 与 `deleteSourceFile` 严格阻断工作组 `Editor` 直传/直删（返回 `403/40325`），`KbResponse` 透出 `canRequestFileChange` 与 `approvalGroupId`；`KnowledgeNodeService.deleteNode` 与 `mergeNodes` 严格限制工作组 `Editor` 仅可直接删除本人创建（`created_by == currentUserId`）的原生自建文档（含级联子树校验，越权返回 `403/40327`）。
+    - 新增 `WorkgroupFileRequestServiceTest`（5 项）、扩展 `KbPermissionServiceTest` 与 `KnowledgeNodeServiceTest`。
+  - **前端工作组审批队列与双轨权限门控（`frontend/`）**：
+    - 新增 `components/collaboration/FileRequestPreviewDialog.vue`（复用 `PdfPreviewPane` / `DocxHtmlPreviewPane` / `SpreadsheetPreviewPane` / 图片与 Markdown 预览，内置审批意见与一键通过/驳回）。
+    - `WorkgroupView.vue` + `workgroup.css` 新增「资料审核队列」Tab（带待审角标、状态筛选、提交上传申请弹窗、预览/通过/驳回/撤回操作与全角色按钮门控）。
+    - `KnowledgeDetailView.vue` 与 `DualTrackWorkbench.vue` 按 `canManage` / `canRequestFileChange` 动态切换直传直删与「申请上传 / 申请删除」审批流，隐藏 `Viewer` 全部写与投稿入口；自编文档列表新增删除入口并按 `canManage || (canEdit && note.createdBy === myUserId)` 精准门控。
+  - **修复全局左侧导航栏折叠不完全 Bug（`AppSidebar.vue`）**：
+    - 为 `<aside class="sidebar">` 显式锁定并同步过渡 `width` / `min-width` / `max-width` / `flex-basis`（展开 `232px` ↔ 折叠 `68px`），彻底解决折叠后仅隐去文字而宽度未真正收缩的问题；重构折叠态 `.brand-bar` 为居中纵向排布避免 Logo 与折叠按钮互相挤压截断；重置 `.sidebar.is-collapsed .nav-badge.is-count` 的 `min-width: 0` 消除图标偏心，并补充折叠态活跃任务角标圆点。
+  - **知识库详情双轨细节修复与 M4 全链路实机验收达成（合并回 `main`）**：
+    - 修复 `DualTrackWorkbench.vue` / `SourcePreviewWorkbench.vue` 左侧目录折叠后 `展开目录` 绝对定位遮挡原件文件名的问题：改用 `#topbar-leading` 与 `.dtw-ntb-left` 文档流内联插槽排布，零遮挡覆盖全视图态。
+    - 升级 `PdfPreviewPane.vue` 缩略图轨：移除原 `Math.min(totalPages, 80)` 硬截断权宜限制，重构为全量 `totalPages` 占位 + `IntersectionObserver(rootMargin: '360px 0px')` 视口按需懒加载串行渲染队列与 `currentPage` 双向滚动跟随，300+ 页 PDF 完整显示全部页码缩略图且低内存流畅滚动。
+    - **M4 实机集成验收（`verify_m4_e2e.py`，10/10 断言全过，18s）**：隔离拉起打包后的 `core-java`（`:18089`）直连本地 MySQL 8.4（自动完成 Flyway `V8`~`V10` 迁移）、Valkey 8 与 MinIO，完整验证原件预览流 `200`/`nosniff` 与外部 `403`、四角色能力位、私有/共享批注隔离、`Editor` 直传/直删原件 `403` 及仅删本人创建原生文档、`Viewer` 投稿 `403`、`PENDING_ADD/DELETE` 暂存隔离、管理员预览审批、`409` 防双审与审批后正式入库/删除；前端 `npm --prefix frontend run build`（`22.02s`）、Java `mvn package -DskipITs`（**80/80**，`19.87s`）、Python `pytest`（**37/37**，`6.25s`）全绿通过，M4 成果合并回 `main`。
+  - **全栈三端验证**：`mvn -f backend/core-java/pom.xml test -DskipITs` **80 / 80 通过**（`20.68s`）；`npm --prefix frontend run build` **0 错误通过**（`40.06s`）；`pytest backend/ai-python/tests -q` **37 / 37 通过**（`6.25s`）。
+
+- **知识库详情页信息架构重构与 PDF 白屏/无框双页伴学工作台升级（`TASK-019` 深度精修）**
+  - **根治 PDF 白屏与 3 个横向白框 Bug（`PdfPreviewPane.vue`）**：修正 `loadPdfBlob` 中 `loading = false` 晚于 `nextTick() + setupPageObserver() + renderPage()` 导致的 `<canvas>` 未挂载静默跳过与默认 300×150 横向空白框根因；改为先解析首页真实宽高比预占位、挂载 DOM 后再绑定 `IntersectionObserver(root: scrollAreaRef, rootMargin: '420px 0px')` 与 `ResizeObserver` 自适应重算，并用 `transform: [dpr, 0, 0, dpr, 0, 0]` 高清渲染 + 取消竞态 `RenderTask`。
+  - **透明无框视口 + 双页并排 + DOCX 自动降级（`PdfPreviewPane.vue`、`SourcePreviewWorkbench.vue`、`DocxHtmlPreviewPane.vue`）**：移除预览视口外层卡片框与不透明底色，落地顶部悬浮玻璃胶囊工具栏、左侧细缩略图轨、左右悬浮翻页圆钮与底部居中分页条；支持「适合页宽 / 单页居中 / 双页并排视图」彻底消灭右侧 40% 留白；自动解析 PDF 内置书签（`doc.getOutline()`）；引入纯 BSD-2-Clause 按需懒加载的 `mammoth`，当 `.docx` 未开启后端 LibreOffice 转换（503）时自动无缝降级为完整排版 HTML 预览。
+  - **60% / 40% 自适应伴学工作台与 AI 本页助教（`DualTrackWorkbench.vue`、`PageAiTutorPane.vue`、`TiptapNodeEditor.vue`）**：未打开右侧面板时预览区 100% 全宽；点击「分屏对照笔记」「AI 本页助教」「批注」平滑滑出右侧 40% 玻璃态伴学面板（支持随时一键收起）；新增真实流式 `PageAiTutorPane.vue`（绑定当前知识库与原件页码上下文，支持一键将回答插入右侧笔记）；扩展 `TiptapNodeEditor.vue` 实时提取 `H1/H2/H3` 标题联动左侧双向大纲树并支持护眼纸张底色。
+  - **知识库详情页 2-Tab 重构与前台彻底去切片化（`KnowledgeDetailView.vue`、`knowledge-detail.css`）**：顶部收敛为「文档目录与知识树」与「资料与索引管理」2 个 Tab，移除原 818 行前台解析切片/原文连续流/结构化知识树展示；左侧严格区分「原始上传资料 (只读)」（含 PDF 内置书签）与「自编文档与笔记 (可编辑)」（含 H1/H2/H3 双向大纲）；「资料与索引管理」集中承载批量上传/多选批量删除/多文档整合导出/阶段 2 确认深化/Vision 还原与「已向量化 · 可用于 AI 问答」状态展示。
+  - **构建验证**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）**0 错误通过**（`22.37s`）。
+- **`TASK-019` 完成：统一高保真互动预览窗、独立批注表与双区对照工作台（`REQ-007` / `ADR-014` / `ADR-015`）**
+  - **`backend/core-java/`**：
+    - 新增 Flyway `V9__kb_source_annotation.sql` 落地 `kb_source_annotation` 独立原件批注表（含页码、位置标签、高亮/区域坐标 `anchor_json`、颜色与 `PRIVATE`/`WORKGROUP` 共享开关）。
+    - 新增 `KbSourceAnnotation`、`KbSourceAnnotationMapper`、`SourceAnnotationDtos`、`SourceAnnotationService` 与 `SourceAnnotationController`（`/api/v1/knowledge-bases/{kbId}/files/{fileId}/annotations` 及 `/preview-vision-explain`）：全接口接入 `KbPermissionService` 统一鉴权；批注仅作者可改与切换共享状态，作者或 `MANAGE`/`OWNER` 可删；框选截图 Vision 解析校验图像格式与 4MB 上限，复用 `AiProviderService` 解析 `VISION` Provider 软限额并记录 `PREVIEW_VISION_EXPLAIN` 调用日志。
+    - 新增 `SourceAnnotationServiceTest`（5 项鉴权、共享边界与 Vision 审计单测）。
+  - **`backend/ai-python/`**：
+    - 在 `app/services/vision_enhance.py` 新增无状态 `explain_crop_with_vision`，在 `app/main.py` 暴露受 `X-Internal-Token` 保护的 `POST /internal/v1/vision/explain-crop`；新增 `tests/test_vision_crop.py`（2 项单测）。
+  - **`frontend/`**：
+    - 引入按需懒加载依赖 `pdfjs-dist`（Apache-2.0）与 `exceljs`（MIT），入口主 JS 体积几乎零增长（`1,174.95 kB` / gzip `389.32 kB`），`pdf.worker.min.mjs`、`pdf-*.js` 与 `exceljs.min-*.js` 均独立拆包。
+    - 新增 `components/knowledge/preview/PdfPreviewPane.vue`（缩放、缩略图、页码直达、全文搜索、4 种护眼底色、持久化高亮叠加层、划词悬浮菜单、区域框选高清截图、跳页脉冲高亮）、`SpreadsheetPreviewPane.vue`（多 Sheet、合并单元格、冻结首行与筛选）与 `SourcePreviewWorkbench.vue`（202 轮询转换中、503 降级下载、图片缩放/框选、MD/TXT 原生渲染与源码切换、私有/组内共享批注抽屉与 AI Vision 推导弹窗）。
+    - 新增 `components/knowledge/DualTrackWorkbench.vue` 并重构 `KnowledgeDetailView.vue` 为「原始资料库（只读）」+「我的笔记与创作（可编辑原生文档）」双区默认工作台，彻底移除上传原件编辑入口；扩展 `TiptapNodeEditor.vue` 支持左右分屏对照实时摘录/插图与点击回跳原件页码。
+    - 改造 `AssistantView.vue`（点击 `[1]` 及引用卡片定位原件对应页）、`MistakeBookView.vue`、`ExamReportView.vue` 与 `KnowledgeTreeWorkbench.vue`，全站打通原件页码溯源跳转。
+  - **工程验证结果**：
+    - Java `mvn.cmd -f backend/core-java/pom.xml -o test -DskipITs`（JDK 21）：**73/73 通过**（`22.32s`）；
+    - Python `pytest -v`：**37/37 通过**（`6.67s`）；
+    - 前端 `npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）：**0 错误通过**（`20.59s`）；
+    - 说明：本次未在本地起真实 Docker/MySQL/浏览器做人工可视化走查，联调与深浅主题实机回归待环境拉起后进一步抽检。
+
+### 2026-12-12
+
+- **TASK-018 完成：双轨底座与 Office 原件预览通过隔离验收**（Commit: `ec7f806`）
+  - 新增 Flyway V8：`kb_node` 双轨字段、原生 `RICH_TEXT` 标记、`kb_source_file` 预览状态/代次字段；存量人工编辑节点原位迁移，未知创建者不从最后编辑人推断。
+  - Java 新增鉴权预览流：PDF/图片/文本/表格直通，DOCX/PPTX 按需返回 202 并投递独立预览队列；缓存按文件代次隔离，删除事务提交后清理原件、资产与预览缓存。
+  - Python 新增单消费者 `smlos:preview` 队列与 LibreOffice 受限转换器：60 秒超时、子进程组强杀、OOXML 包大小/外链/宏校验、SHA-256 复核、PDF 魔数校验。
+  - 生产编排复核：修正 `deploy/prod/docker-compose.prod.yml` 相对仓库根目录的构建上下文/初始化卷路径，移除 `ai-python` 重复 `build` 覆盖；普通 API/解析 worker 与带 LibreOffice 的 `preview-worker` 保持镜像隔离，预览 worker 改为显式 `preview` profile，并补充 768MB/1 CPU/128 PID/只读根文件系统限制与启动说明。
+  - 原生自建节点默认 `NATIVE/RICH_TEXT`；解析节点只读，避免原件解析回写覆盖原生内容；补充预览权限、跨库访问、重复投递和版本代次保护测试。
+  - 迁移实测：以 `mysqldump --single-transaction --no-tablespaces --set-gtid-purged=OFF` 从 MySQL 8.4.11 开发库只读复制 V7 数据到隔离实例，由 Java 启动 Flyway。V8 成功（迁移记录 67 ms，非生产锁窗口）；843 个节点（723 个未删除）、16 条快照、25 条原件均保留，16 个预期节点转为 `NATIVE/RICH_TEXT`，正文、父子关系、锚点、历史版本和更新时间等校验一致。
+  - 修复并发首访重复转换：MySQL 使用同一 UTC 时钟原子判断排队/运行租约和失败冷却，不再与 JVM 本地时间混算；条件更新按状态和代次比较，且不改变原件业务更新时间。
+  - 接口实测：`backend\ai-python\.venv\Scripts\python.exe scripts\verify-task018-preview.py` 返回 0（另以实际 API 容器复验）。PDF/PNG 直通与原件字节一致；未登录、无权限、跨库分别 401/403/404。10 个并发请求下 Word、PPT 各仅转换一次，分别生成两页并校验第二页文本，缓存复用；删除后返回 404 且缓存前缀为空。损坏文档进入 `FAILED`，冷却期返回 503 而不重投。以 `--office-disabled` 复验，未转换 Office 返回 503 且不入队，两种情形均可下载原件。
+  - 工程验证：`mvn.cmd -o -Dmaven.test.skip=true package` 为启动验收生成 Java jar，`BUILD SUCCESS`；开发 Compose 构建专用预览镜像、生产 Compose 构建 Java 和普通 Python API 镜像均成功；两套 Compose 的默认与 `preview` profile 共四次 `config --quiet` 通过。单消费者容器实测峰值约 346 MiB（限额 768 MiB），`oom` 与 `oom_kill` 均为 0。未运行单元测试或上线整套生产编排。
+- **完成 V2 架构重构与新板块需求/路线规划文档落盘（仅规划，未开启编码实施）**
+  - 在 `docs/architecture.md` 新增第 4.6 节与 `ADR-014`~`ADR-019`（状态：`已定稿（待实施）`），同步对齐 `AGENTS.md` 技术栈与 `PROJECT_CONTEXT.md` 项目阶段及核心闭环描述。
+  - 在 `docs/requirements.md` 更新 `REQ-002`~`REQ-004` 演进关联并正式纳入 `REQ-007`~`REQ-012`（知识库双轨与统一互动预览、五类原生文档、内置学习模板库、工作组原件变更审批流、英语学习中心、智能组卷模板化与五项引擎扩展）。
+  - 在 `docs/IMPLEMENTATION_PLAN.md` 新增 V2 优先级里程碑路线图（M4→M8，`TASK-018`~`TASK-027`），明确 M4（双轨预览与审批流）为最高优先级主线、`M7`（英语学习中心）为低耦合可并行独立赛道，并在本看板全部登记为 `TODO`。
 
 ### 2026-12-10
 - **云服务器生产安全部署完成（公网 HTTP 80 端口反代）**
@@ -362,3 +453,4 @@
 | `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `CLOSED` | 已定稿为 CPU 轻量基线 + LiteLLM Vision 兜底 + 可选 GPU Docker Profile（见 `ADR-005`） |
 | `ISSUE-004` | `ai-python` `/internal/v1/*` 与 `core-java` `/internal/v1/callbacks/**` 尚未落地 `X-Internal-Token` 鉴权，且 Python 暂放行前端 CORS | 高 | `core-java` / `ai-python` | `CLOSED` | 已在 `TASK-004` 中落地双向 `X-Internal-Token` 校验（单测与实机均验证未授权返回 401、合法 Token 返回 200），并移除 `ai-python` 浏览器 CORS 放行 |
 | `ISSUE-005` | LiteLLM Proxy 如何动态托管 MySQL 中 `SYSTEM/USER` 双作用域模型与个人私有 Key 尚未实测确认 | 高 | `core-java` / `deploy` | `CLOSED` | 已实测确认：无 DB 模式下 `/model/new` 不可用；改用多协议通配符路由 + `allow_client_side_credentials: true`（受内网 `master_key` 保护），Chat/Embedding 透传与 401 拦截实测通过（见 `ADR-011`） |
+| `ISSUE-006` | V8 仍需用生产数据库副本测量索引构建、回填与写入锁窗口 | 高 | `core-java` / `deploy` | `TODO` | 开发库存量副本已通过。MySQL 8.4 高于当前 Flyway 声明的验证版本；上线前由 `TASK-027` 在生产备份副本验证并准备前向补偿及恢复预案。原件只读后端与 `TASK-019` 前端入口联动发布 |
