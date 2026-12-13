@@ -18,7 +18,7 @@ from app.services.exam_grade import grade_exam_items
 from app.services.parser import ProviderRuntime
 from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
 from app.services.stage2_deepen import reorganize_single_node
-from app.services.vision_enhance import estimate_vision_enhance
+from app.services.vision_enhance import estimate_vision_enhance, explain_crop_with_vision
 from app.services.vector_store import (
     delete_vectors_by_file,
     delete_vectors_by_kb,
@@ -708,3 +708,31 @@ async def dispatch_vision_enhance_task(payload: VisionEnhanceDispatchRequest) ->
         "task_uuid": payload.task_uuid,
         "status": "QUEUED",
     }
+
+
+class VisionCropExplainRequest(BaseModel):
+    image_base64: str = Field(min_length=16, max_length=6_000_000)
+    mime_type: str = "image/png"
+    filename: str = ""
+    page_no: int = Field(default=1, ge=1)
+    location_label: str | None = None
+    prompt: str | None = None
+    vision_provider: ProviderRuntimePayload
+
+
+@app.post("/internal/v1/vision/explain-crop", dependencies=[Depends(verify_internal_token)])
+async def internal_explain_preview_crop(payload: VisionCropExplainRequest) -> dict[str, Any]:
+    runtime = ProviderRuntime(
+        litellm_model=payload.vision_provider.litellm_model,
+        api_base=payload.vision_provider.api_base,
+        api_key=payload.vision_provider.api_key,
+    )
+    return await explain_crop_with_vision(
+        image_base64=payload.image_base64,
+        mime_type=payload.mime_type,
+        filename=payload.filename,
+        page_no=payload.page_no,
+        location_label=payload.location_label,
+        prompt=payload.prompt,
+        vision_provider=runtime,
+    )
