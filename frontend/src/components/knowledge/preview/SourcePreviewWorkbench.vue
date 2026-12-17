@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   AlertTriangle,
@@ -16,6 +16,7 @@ import {
   Maximize2,
   MessageSquareText,
   Minimize2,
+  MoreHorizontal,
   NotebookPen,
   RefreshCw,
   RotateCw,
@@ -25,9 +26,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import DocxHtmlPreviewPane from './DocxHtmlPreviewPane.vue'
 import PdfPreviewPane, { type PdfLayoutMode, type PdfOutlineNode } from './PdfPreviewPane.vue'
 import SpreadsheetPreviewPane from './SpreadsheetPreviewPane.vue'
+
+const PptxPreviewPane = defineAsyncComponent(() => import('./PptxPreviewPane.vue'))
 import { extractApiError } from '@/services/http'
 import {
   downloadKbSourceFile,
@@ -109,11 +113,16 @@ const emit = defineEmits<{
 
 const shellRef = ref<HTMLElement | null>(null)
 const pdfPaneRef = ref<InstanceType<typeof PdfPreviewPane> | null>(null)
+const pptxPaneRef = ref<any>(null)
+const docxPaneRef = ref<InstanceType<typeof DocxHtmlPreviewPane> | null>(null)
 
 // 预览状态
-const previewState = ref<'IDLE' | 'LOADING' | 'CONVERTING' | 'READY' | 'DOCX_HTML' | 'UNAVAILABLE'>('IDLE')
+const previewState = ref<
+  'IDLE' | 'LOADING' | 'CONVERTING' | 'READY' | 'DOCX_HTML' | 'PPTX_NATIVE' | 'UNAVAILABLE'
+>('IDLE')
 const previewBlob = ref<Blob | null>(null)
 const docxFallbackBlob = ref<Blob | null>(null)
+const pptxFallbackBlob = ref<Blob | null>(null)
 const previewError = ref('')
 const retryCountdown = ref(0)
 const currentPageNo = ref(1)
@@ -148,9 +157,10 @@ let pollTimer: number | null = null
 let loadSerial = 0
 
 const fileExtLower = computed(() => (props.file.fileExt || '').toLowerCase())
-const previewKind = computed<'pdf' | 'sheet' | 'image' | 'text' | 'unsupported'>(() => {
+const previewKind = computed<'pdf' | 'pptx' | 'sheet' | 'image' | 'text' | 'unsupported'>(() => {
   const ext = fileExtLower.value
-  if (['pdf', 'docx', 'pptx'].includes(ext)) return 'pdf'
+  if (ext === 'pptx') return 'pptx'
+  if (['pdf', 'docx'].includes(ext)) return 'pdf'
   if (['xlsx', 'csv'].includes(ext)) return 'sheet'
   if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) return 'image'
   if (['md', 'txt'].includes(ext)) return 'text'
@@ -164,6 +174,7 @@ const renderedVisionHtml = computed(() =>
 
 const layoutLabelText = computed(() => {
   if (previewState.value === 'DOCX_HTML') return 'Word 原貌排版'
+  if (previewState.value === 'PPTX_NATIVE' || previewKind.value === 'pptx') return '16:9 幻灯片放映'
   if (previewKind.value !== 'pdf') return fileExtLower.value.toUpperCase()
   if (pdfLayoutMode.value === 'spread') return '双页视图'
   if (pdfLayoutMode.value === 'fit-width') return '适合页宽'
@@ -199,11 +210,26 @@ async function tryLoadDocxMammothFallback(mySerial: number) {
   }
 }
 
+async function tryLoadPptxNativeFallback(mySerial: number) {
+  try {
+    const rawBlob = await fetchKbSourceFileBlob(props.kbId, props.file.id, activeAbortController?.signal)
+    if (mySerial !== loadSerial) return
+    pptxFallbackBlob.value = rawBlob
+    previewState.value = 'PPTX_NATIVE'
+  } catch (err: any) {
+    if (err?.code === 'ERR_CANCELED' || err?.name === 'AbortError') return
+    if (mySerial !== loadSerial) return
+    previewState.value = 'UNAVAILABLE'
+    previewError.value = extractApiError(err, 'PPTX 演示文稿预览加载失败，请下载原件查看')
+  }
+}
+
 async function loadPreview(serial?: number) {
   const mySerial = serial ?? ++loadSerial
   cleanupPreviewResources()
   previewBlob.value = null
   docxFallbackBlob.value = null
+  pptxFallbackBlob.value = null
   textContent.value = ''
   previewError.value = ''
   imageScale.value = 1
@@ -234,9 +260,13 @@ async function loadPreview(serial?: number) {
     }
 
     if (res.status === 'UNAVAILABLE') {
-      // 双保险：当后端未开启 LibreOffice 转换返回 503 时，.docx 自动切换 mammoth 前端原貌渲染
+      // 双保险：当后端未开启 LibreOffice 转换返回 503 时，.docx / .pptx 自动切换前端专属原貌渲染
       if (fileExtLower.value === 'docx') {
         await tryLoadDocxMammothFallback(mySerial)
+        return
+      }
+      if (fileExtLower.value === 'pptx') {
+        await tryLoadPptxNativeFallback(mySerial)
         return
       }
       previewState.value = 'UNAVAILABLE'
@@ -258,6 +288,10 @@ async function loadPreview(serial?: number) {
     if (mySerial !== loadSerial) return
     if (fileExtLower.value === 'docx') {
       await tryLoadDocxMammothFallback(mySerial)
+      return
+    }
+    if (fileExtLower.value === 'pptx') {
+      await tryLoadPptxNativeFallback(mySerial)
       return
     }
     previewState.value = 'UNAVAILABLE'
@@ -299,9 +333,23 @@ function handlePageChange(pageNo: number, total: number) {
   emit('page-change', pageNo, total)
 }
 
+function handleTopbarMoreCommand(cmd: string) {
+  if (cmd === 'fullscreen') {
+    void toggleFullscreen()
+  } else if (cmd === 'download') {
+    void handleDownloadOriginal()
+  } else if (cmd === 'reload') {
+    void loadPreview()
+  }
+}
+
 function jumpToPage(pageNo: number) {
   if (pdfPaneRef.value) {
     void pdfPaneRef.value.jumpToPage(pageNo, true)
+  } else if (pptxPaneRef.value?.jumpToPage) {
+    void pptxPaneRef.value.jumpToPage(pageNo)
+  } else if (docxPaneRef.value?.jumpToPage) {
+    docxPaneRef.value.jumpToPage(pageNo)
   }
 }
 
@@ -515,12 +563,13 @@ defineExpose({
     class="spw-borderless-shell"
     :class="{ 'is-dark': isDark, 'is-fullscreen': isFullscreen }"
   >
-    <!-- 顶部极简透明信息栏（无底框，对齐参考图） -->
+    <!-- 顶部极简透明信息栏：仅外露核心高频动作，其余小组件收纳至更多菜单 -->
     <header class="spw-topbar">
       <div class="spw-title-wrap">
         <slot name="topbar-leading" />
-        <span class="spw-readonly-pill">只读原件</span>
+        <DocTypeIcon :ext="fileExtLower" :size="18" />
         <h3 class="spw-filename" :title="file.originalFilename">{{ file.originalFilename }}</h3>
+        <span class="spw-readonly-pill">只读</span>
         <span class="spw-meta-chip">{{ totalPagesCount }} 页</span>
         <span class="spw-meta-chip">{{ layoutLabelText }}</span>
       </div>
@@ -535,7 +584,7 @@ defineExpose({
           @click="emit('toggle-companion', 'notes')"
         >
           <Columns2 :size="14" />
-          <span>分屏对照笔记</span>
+          <span>分屏笔记</span>
         </button>
 
         <button
@@ -546,7 +595,7 @@ defineExpose({
           @click="emit('toggle-companion', 'ai')"
         >
           <Sparkles :size="14" />
-          <span>AI 本页助教</span>
+          <span>AI 助教</span>
         </button>
 
         <button
@@ -560,26 +609,34 @@ defineExpose({
           <span>批注 ({{ annotations.length }})</span>
         </button>
 
-        <button
-          type="button"
-          class="spw-btn"
-          title="沉浸式全屏阅读"
-          @click="toggleFullscreen"
-        >
-          <Minimize2 v-if="isFullscreen" :size="14" />
-          <Maximize2 v-else :size="14" />
-          <span>{{ isFullscreen ? '退出沉浸' : '沉浸阅读' }}</span>
-        </button>
-
-        <button
-          type="button"
-          class="spw-btn"
-          title="下载原始文件到本地"
-          @click="handleDownloadOriginal"
-        >
-          <Download :size="14" />
-          <span>下载原件</span>
-        </button>
+        <el-dropdown trigger="click" placement="bottom-end" @command="handleTopbarMoreCommand">
+          <button type="button" class="spw-btn is-icon-only" title="更多预览操作（沉浸全屏 / 下载原件 / 重新加载）">
+            <MoreHorizontal :size="15" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="fullscreen">
+                <span class="spw-dd-item">
+                  <Minimize2 v-if="isFullscreen" :size="14" />
+                  <Maximize2 v-else :size="14" />
+                  <span>{{ isFullscreen ? '退出沉浸全屏' : '沉浸全屏阅读' }}</span>
+                </span>
+              </el-dropdown-item>
+              <el-dropdown-item command="download">
+                <span class="spw-dd-item">
+                  <Download :size="14" />
+                  <span>下载原始文件</span>
+                </span>
+              </el-dropdown-item>
+              <el-dropdown-item command="reload" divided>
+                <span class="spw-dd-item">
+                  <RefreshCw :size="14" />
+                  <span>重新加载预览</span>
+                </span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </header>
 
@@ -627,9 +684,11 @@ defineExpose({
       <!-- DOCX 前端 mammoth 自动降级完整排版预览 -->
       <DocxHtmlPreviewPane
         v-else-if="previewState === 'DOCX_HTML' && docxFallbackBlob"
+        ref="docxPaneRef"
         :blob="docxFallbackBlob"
         :filename="file.originalFilename"
         :is-dark="isDark"
+        @outline-loaded="(outline) => emit('outline-loaded', file.id, outline)"
         @ask-ai="emit('ask-ai', { ...$event, fileId: file.id, filename: file.originalFilename })"
         @add-highlight="
           emit('add-highlight', { ...$event, fileId: file.id, filename: file.originalFilename })
@@ -649,7 +708,40 @@ defineExpose({
         "
       />
 
-      <!-- PDF / DOCX / PPTX 统一无框 pdf.js 预览 -->
+      <!-- PPTX 专属 16:9 幻灯片放映式预览（同时支持前端原生 .pptx 降级渲染 & 后端 LibreOffice PDF 高保真渲染） -->
+      <PptxPreviewPane
+        v-else-if="
+          (previewState === 'PPTX_NATIVE' && pptxFallbackBlob) ||
+          (previewKind === 'pptx' && previewBlob)
+        "
+        ref="pptxPaneRef"
+        :blob="previewState === 'PPTX_NATIVE' ? pptxFallbackBlob : previewBlob"
+        :render-source="previewState === 'PPTX_NATIVE' ? 'pptx' : 'pdf'"
+        :filename="file.originalFilename"
+        :target-page="targetPage"
+        :is-dark="isDark"
+        @page-change="handlePageChange"
+        @outline-loaded="(outline) => emit('outline-loaded', file.id, outline)"
+        @ask-ai="emit('ask-ai', { ...$event, fileId: file.id, filename: file.originalFilename })"
+        @add-highlight="
+          emit('add-highlight', { ...$event, fileId: file.id, filename: file.originalFilename })
+        "
+        @excerpt-to-note="
+          emit('excerpt-to-note', { ...$event, fileId: file.id, filename: file.originalFilename })
+        "
+        @create-annotation="
+          emit('create-annotation', {
+            pageNo: $event.pageNo,
+            locationLabel: $event.locationLabel,
+            annotationType: 'HIGHLIGHT',
+            color: 'amber',
+            quoteText: $event.text,
+            rects: [],
+          })
+        "
+      />
+
+      <!-- PDF / DOCX(PDF流) 统一无框 pdf.js 书籍阅读器预览 -->
       <PdfPreviewPane
         v-else-if="previewKind === 'pdf' && previewBlob"
         ref="pdfPaneRef"
@@ -1034,6 +1126,18 @@ defineExpose({
   background: linear-gradient(135deg, #4f46e5, #7c3aed);
   border-color: transparent;
   color: #ffffff;
+}
+
+.spw-btn.is-icon-only {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+}
+
+.spw-dd-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .spw-borderless-shell.is-dark .spw-btn {

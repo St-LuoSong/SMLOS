@@ -1,17 +1,24 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
-  FileText,
   Highlighter,
   Languages,
+  ListTree,
   Loader2,
   MessageSquareText,
   NotebookPen,
   Star,
   Volume2,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { sanitizeRichHtml } from '@/utils/markdown'
+
+interface DocxHeadingItem {
+  id: string
+  level: number
+  text: string
+}
 
 type PaperTone = 'white' | 'warm' | 'sage' | 'dark'
 
@@ -22,33 +29,74 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  (e: 'outline-loaded', outline: Array<{ title: string; pageNo: number; children: [] }>): void
   (e: 'ask-ai', payload: { text: string; pageNo: number; locationLabel: string; mode?: 'explain' | 'translate' }): void
   (e: 'add-highlight', payload: { text: string; pageNo: number; locationLabel: string }): void
   (e: 'excerpt-to-note', payload: { text: string; pageNo: number; locationLabel: string }): void
   (e: 'create-annotation', payload: { text: string; pageNo: number; locationLabel: string }): void
 }>()
 
+const paperRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const errorText = ref('')
 const renderedHtml = ref('')
+const headings = ref<DocxHeadingItem[]>([])
+const showToc = ref(false)
 const paperTone = ref<PaperTone>(props.isDark ? 'dark' : 'white')
 
 async function convertDocx(blob: Blob) {
   loading.value = true
   errorText.value = ''
   renderedHtml.value = ''
+  headings.value = []
   try {
     const mammothMod: any = await import('mammoth')
     const mammoth = mammothMod.default || mammothMod
     const arrayBuffer = await blob.arrayBuffer()
     const result = await mammoth.convertToHtml({ arrayBuffer })
     renderedHtml.value = sanitizeRichHtml(result?.value || '<p>文档正文为空</p>')
+    await nextTick()
+    const extracted: DocxHeadingItem[] = []
+    const els = paperRef.value?.querySelectorAll('h1, h2, h3') || []
+    els.forEach((el, idx) => {
+      const text = (el.textContent || '').trim()
+      if (!text) return
+      const id = `docx-h-${idx + 1}`
+      el.setAttribute('id', id)
+      const level = Number(el.tagName.slice(1)) || 1
+      extracted.push({ id, level, text })
+    })
+    headings.value = extracted
+    emit(
+      'outline-loaded',
+      extracted.slice(0, 60).map((h, i) => ({
+        title: h.text,
+        pageNo: i + 1,
+        children: [],
+      })),
+    )
   } catch (err: any) {
     errorText.value = err?.message || 'DOCX 文档排版渲染失败，请下载原件查看'
   } finally {
     loading.value = false
   }
 }
+
+function scrollToHeading(id: string) {
+  const target = paperRef.value?.querySelector(`#${id}`)
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+}
+
+function jumpToHeadingIndex(oneBasedIndex: number) {
+  const h = headings.value[oneBasedIndex - 1]
+  if (h) scrollToHeading(h.id)
+}
+
+defineExpose({
+  jumpToPage: jumpToHeadingIndex,
+})
 
 function getSelectedText(): string {
   const txt = window.getSelection()?.toString().replace(/\s+/g, ' ').trim() || ''
@@ -107,9 +155,19 @@ watch(
     <div class="docx-float-bar">
       <div class="docx-bar-left">
         <span class="docx-mode-badge">
-          <FileText :size="13" />
-          <span>Word 原貌预览</span>
+          <DocTypeIcon ext="docx" :size="15" />
+          <span>Word 原貌阅读</span>
         </span>
+        <button
+          v-if="headings.length > 0"
+          type="button"
+          class="docx-pill-btn"
+          :class="{ 'is-accent': showToc }"
+          @click="showToc = !showToc"
+        >
+          <ListTree :size="13" />
+          <span>目录 ({{ headings.length }})</span>
+        </button>
         <div class="docx-tone-dots" title="阅读底色">
           <button
             type="button"
@@ -170,18 +228,33 @@ watch(
       </div>
     </div>
 
-    <div class="docx-scroll-viewport">
-      <div v-if="loading" class="docx-state">
-        <Loader2 :size="22" class="docx-spin" />
-        <span>正在解析 Word 文档排版原貌...</span>
+    <div class="docx-body-row">
+      <aside v-if="showToc && headings.length > 0" class="docx-toc-rail smlos-thin-scroll">
+        <button
+          v-for="h in headings"
+          :key="h.id"
+          type="button"
+          class="docx-toc-item"
+          :class="'is-l' + h.level"
+          @click="scrollToHeading(h.id)"
+        >
+          {{ h.text }}
+        </button>
+      </aside>
+      <div class="docx-scroll-viewport">
+        <div v-if="loading" class="docx-state">
+          <Loader2 :size="22" class="docx-spin" />
+          <span>正在解析 Word 文档排版原貌...</span>
+        </div>
+        <div v-else-if="errorText" class="docx-state is-error">{{ errorText }}</div>
+        <article
+          v-else
+          ref="paperRef"
+          class="docx-paper-sheet"
+          :class="'paper-' + paperTone"
+          v-html="renderedHtml"
+        />
       </div>
-      <div v-else-if="errorText" class="docx-state is-error">{{ errorText }}</div>
-      <article
-        v-else
-        class="docx-paper-sheet"
-        :class="'paper-' + paperTone"
-        v-html="renderedHtml"
-      />
     </div>
   </div>
 </template>
@@ -294,8 +367,57 @@ watch(
   color: #c7d2fe;
 }
 
+.docx-body-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.docx-toc-rail {
+  width: 210px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.docx-pane-shell.is-dark .docx-toc-rail {
+  background: rgba(17, 24, 39, 0.8);
+  border-color: rgba(148, 163, 184, 0.18);
+}
+
+.docx-toc-item {
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.docx-toc-item:hover {
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+}
+
+.docx-toc-item.is-l2 { padding-left: 18px; opacity: 0.88; }
+.docx-toc-item.is-l3 { padding-left: 28px; opacity: 0.76; font-size: 11.5px; }
+
 .docx-scroll-viewport {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   padding: 6px 14px 36px;

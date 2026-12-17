@@ -4,16 +4,13 @@ import { ElMessage } from 'element-plus'
 import {
   CheckCircle2,
   Download,
-  FileCode2,
-  FileSpreadsheet,
-  FileText,
   Loader2,
   Plus,
-  Presentation,
   Sparkles,
   Trash2,
   Wand2,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { extractApiError } from '@/services/http'
 import {
   createKbExportTask,
@@ -527,10 +524,10 @@ onBeforeUnmount(() => {
               @click="format = item.key"
             >
               <div class="exp-fmt-top">
-                <FileText v-if="item.key === 'DOCX'" :size="15" />
-                <FileSpreadsheet v-else-if="item.key === 'PDF'" :size="15" />
-                <Presentation v-else-if="item.key === 'PPTX'" :size="15" />
-                <FileCode2 v-else :size="15" />
+                <DocTypeIcon
+                  :ext="item.key === 'MARKDOWN' ? 'md' : item.key.toLowerCase()"
+                  :size="17"
+                />
                 <span>{{ item.label }}</span>
                 <em class="exp-badge">{{ item.badge }}</em>
               </div>

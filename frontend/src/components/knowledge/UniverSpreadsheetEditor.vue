@@ -6,7 +6,6 @@ import {
   BookmarkPlus,
   CheckCircle2,
   Download,
-  FileSpreadsheet,
   History,
   Loader2,
   RefreshCw,
@@ -14,6 +13,7 @@ import {
   Save,
   Upload,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { extractApiError } from '@/services/http'
 import {
   createUserDocTemplate,
@@ -414,7 +414,7 @@ onBeforeUnmount(() => {
     <header class="use-toolbar">
       <div class="use-tb-left">
         <span class="use-fmt-pill">
-          <FileSpreadsheet :size="13" />
+          <DocTypeIcon doc-format="SPREADSHEET" :size="15" />
           <span>纯表格</span>
         </span>
         <input

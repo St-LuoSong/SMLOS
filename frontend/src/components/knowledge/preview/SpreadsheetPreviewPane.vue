@@ -2,12 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
-  FileSpreadsheet,
   MessageSquareText,
   NotebookPen,
   Search,
   Star,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 
 interface SheetCell {
   text: string
@@ -299,8 +299,8 @@ watch(
     <div class="sheet-toolbar">
       <div class="sheet-toolbar-left">
         <span class="sheet-badge">
-          <FileSpreadsheet :size="14" />
-          <span>只读表格预览</span>
+          <DocTypeIcon :ext="fileExt || 'xlsx'" :size="15" />
+          <span>电子表格预览</span>
         </span>
         <div class="sheet-search">
           <Search :size="13" />

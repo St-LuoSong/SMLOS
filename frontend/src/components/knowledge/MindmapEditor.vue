@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Download,
   FileText,
-  GitBranch,
   History,
   Loader2,
   Maximize2,
@@ -22,6 +21,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { extractApiError } from '@/services/http'
 import {
   createUserDocTemplate,
@@ -567,7 +567,7 @@ onBeforeUnmount(() => {
     <header class="mm-toolbar">
       <div class="mm-tb-left">
         <span class="mm-badge">
-          <GitBranch :size="13" />
+          <DocTypeIcon doc-format="MINDMAP" :size="15" />
           <span>思维导图</span>
         </span>
         <span class="mm-ver">v{{ docVersion }}</span>

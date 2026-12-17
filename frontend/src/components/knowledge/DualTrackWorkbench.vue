@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   BookOpen,
@@ -7,27 +7,26 @@ import {
   ChevronRight,
   Columns2,
   Download,
-  FileCode2,
-  FileSpreadsheet,
-  FileText,
+  Eye,
   GitBranch,
   Globe2,
   Highlighter,
-  Image as ImageIcon,
   Lock,
   MessageSquarePlus,
+  MoreHorizontal,
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
+  Pencil,
   Plus,
-  Presentation,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
   UploadCloud,
-  Workflow,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import NewNativeDocDialog from '@/components/knowledge/NewNativeDocDialog.vue'
 import PageAiTutorPane from '@/components/knowledge/preview/PageAiTutorPane.vue'
 import type { PdfOutlineNode } from '@/components/knowledge/preview/PdfPreviewPane.vue'
@@ -55,7 +54,9 @@ import {
   createSourceAnnotation,
   deleteKbNode,
   deleteSourceAnnotation,
+  downloadKbSourceFile,
   listSourceAnnotations,
+  updateKbNode,
   updateSourceAnnotation,
   uploadKbImage,
   type KbNodeItem,
@@ -102,6 +103,8 @@ const emit = defineEmits<{
   (e: 'refresh'): void
   (e: 'open-upload'): void
   (e: 'open-export'): void
+  (e: 'open-mindmap', file: KbSourceFileItem): void
+  (e: 'reparse-file', file: KbSourceFileItem): void
   (e: 'open-vision', file: KbSourceFileItem): void
   (e: 'delete-file', file: KbSourceFileItem): void
   (e: 'request-delete-file', file: KbSourceFileItem): void
@@ -241,14 +244,97 @@ const filteredAnnotations = computed(() => {
   return annotations.value.filter((a) => a.visibility === 'WORKGROUP')
 })
 
-function extIcon(ext: string) {
-  const lower = (ext || '').toLowerCase()
-  if (['ppt', 'pptx'].includes(lower)) return Presentation
-  if (['xls', 'xlsx', 'csv'].includes(lower)) return FileSpreadsheet
-  if (['png', 'jpg', 'jpeg', 'webp'].includes(lower)) return ImageIcon
-  if (['md', 'txt'].includes(lower)) return FileCode2
-  return FileText
+// 目录侧边栏右键上下文菜单状态
+type ContextMenuState =
+  | { kind: 'source'; x: number; y: number; file: KbSourceFileItem }
+  | { kind: 'note'; x: number; y: number; note: FlatNativeNote }
+
+const contextMenu = ref<ContextMenuState | null>(null)
+
+function closeContextMenu() {
+  contextMenu.value = null
 }
+
+function openSourceContextMenu(evt: MouseEvent, file: KbSourceFileItem) {
+  const menuW = 216
+  const menuH = 290
+  const x = Math.max(8, Math.min(evt.clientX, window.innerWidth - menuW - 10))
+  const y = Math.max(8, Math.min(evt.clientY, window.innerHeight - menuH - 10))
+  contextMenu.value = { kind: 'source', x, y, file }
+}
+
+function openNoteContextMenu(evt: MouseEvent, note: FlatNativeNote) {
+  const menuW = 216
+  const menuH = 230
+  const x = Math.max(8, Math.min(evt.clientX, window.innerWidth - menuW - 10))
+  const y = Math.max(8, Math.min(evt.clientY, window.innerHeight - menuH - 10))
+  contextMenu.value = { kind: 'note', x, y, note }
+}
+
+async function handleCtxDownloadSource(file: KbSourceFileItem) {
+  closeContextMenu()
+  try {
+    await downloadKbSourceFile(props.kbId, file.id, file.originalFilename)
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '下载原始文件失败'))
+  }
+}
+
+function handleCtxAskAiAboutSource(file: KbSourceFileItem) {
+  closeContextMenu()
+  selectSourceFile(file, 1)
+  companionOpen.value = true
+  companionTab.value = 'ai'
+  tutorIncomingPrompt.value = {
+    seq: Date.now(),
+    text: `请结合课程资料《${file.originalFilename}》为我梳理全篇核心框架、重点概念与高频考点。`,
+    mode: 'explain',
+  }
+}
+
+async function handleCtxRenameNote(note: FlatNativeNote) {
+  closeContextMenu()
+  if (!props.canEdit) {
+    ElMessage.warning('您当前为只读权限，无法重命名文档')
+    return
+  }
+  try {
+    const res = await ElMessageBox.prompt('请输入新的自编文档名称', '重命名文档', {
+      confirmButtonText: '保存名称',
+      cancelButtonText: '取消',
+      inputValue: note.title,
+      inputPattern: /\S+/,
+      inputErrorMessage: '文档名称不能为空',
+    })
+    const nextTitle = (res.value || '').trim()
+    if (!nextTitle || nextTitle === note.title) return
+    await updateKbNode(props.kbId, note.id, {
+      title: nextTitle,
+      expectedVersion: note.version,
+    })
+    ElMessage.success(`已重命名为「${nextTitle}」`)
+    emit('refresh')
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    ElMessage.error(extractApiError(err, '重命名文档失败'))
+  }
+}
+
+function handleGlobalWindowKeydown(evt: KeyboardEvent) {
+  if (evt.key === 'Escape' && contextMenu.value) {
+    closeContextMenu()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('click', closeContextMenu)
+  window.addEventListener('keydown', handleGlobalWindowKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('click', closeContextMenu)
+  window.removeEventListener('keydown', handleGlobalWindowKeydown)
+})
 
 function previewStatusLabel(file: KbSourceFileItem): string {
   const ext = (file.fileExt || '').toLowerCase()
@@ -256,11 +342,14 @@ function previewStatusLabel(file: KbSourceFileItem): string {
     return '直通预览'
   }
   if (ext === 'docx') {
-    return file.previewStatus === 'READY' ? 'PDF 预览' : '原貌预览'
+    return file.previewStatus === 'READY' ? 'PDF 预览' : '原貌阅读'
+  }
+  if (ext === 'pptx') {
+    return file.previewStatus === 'READY' ? '高清放映' : '原貌放映'
   }
   if (file.previewStatus === 'READY') return '预览就绪'
   if (file.previewStatus === 'RUNNING' || file.previewStatus === 'QUEUED') return '转换中'
-  return '按需转换'
+  return '原貌预览'
 }
 
 function selectSourceFile(file: KbSourceFileItem, pageNo?: number) {
@@ -798,20 +887,23 @@ watch(
                   'is-active': activeFileId === f.id && (activeTrack === 'source' || companionOpen),
                 }"
                 @click="selectSourceFile(f)"
+                @contextmenu.prevent.stop="openSourceContextMenu($event, f)"
               >
                 <button
                   v-if="(pdfOutlineByFile[f.id]?.length || 0) > 0"
                   type="button"
                   class="dtw-tree-caret"
-                  title="展开/折叠 PDF 内置书签"
+                  title="展开/折叠文档目录"
                   @click.stop="expandedPdfOutlineIds[f.id] = !expandedPdfOutlineIds[f.id]"
                 >
                   <ChevronDown v-if="expandedPdfOutlineIds[f.id]" :size="12" />
                   <ChevronRight v-else :size="12" />
                 </button>
-                <component :is="extIcon(f.fileExt)" :size="15" class="dtw-item-icon is-source" />
+                <DocTypeIcon :ext="f.fileExt" :filename="f.originalFilename" :size="18" />
                 <div class="dtw-item-main">
-                  <div class="dtw-item-name" :title="f.originalFilename">{{ f.originalFilename }}</div>
+                  <div class="dtw-item-name" :title="`${f.originalFilename}（右键查看更多操作）`">
+                    {{ f.originalFilename }}
+                  </div>
                   <div class="dtw-item-meta">
                     <span>{{ (f.fileExt || '').toUpperCase() }}</span>
                     <span>·</span>
@@ -821,31 +913,12 @@ watch(
                 </div>
                 <div class="dtw-row-acts" @click.stop>
                   <button
-                    v-if="canEdit && (f.fileExt || '').toLowerCase() === 'pdf' && (f.complexPageCount || 0) > 0"
                     type="button"
-                    class="dtw-row-icon is-vision"
-                    title="复杂公式/扫描页 Vision 精细解析"
-                    @click="emit('open-vision', f)"
+                    class="dtw-row-icon dtw-more-trigger"
+                    title="更多操作（或直接右键点击条目）"
+                    @click.stop="openSourceContextMenu($event, f)"
                   >
-                    <Sparkles :size="13" />
-                  </button>
-                  <button
-                    v-if="canManage"
-                    type="button"
-                    class="dtw-row-icon is-danger"
-                    title="删除原件"
-                    @click="emit('delete-file', f)"
-                  >
-                    <Trash2 :size="13" />
-                  </button>
-                  <button
-                    v-else-if="canRequestFileChange"
-                    type="button"
-                    class="dtw-row-icon is-danger"
-                    title="申请删除原件（需管理员审核）"
-                    @click="emit('request-delete-file', f)"
-                  >
-                    <Trash2 :size="13" />
+                    <MoreHorizontal :size="14" />
                   </button>
                 </div>
               </div>
@@ -917,44 +990,27 @@ watch(
                 }"
                 :style="{ paddingLeft: `${10 + Math.min(note.depth, 3) * 10}px` }"
                 @click="selectNativeNote(note)"
+                @contextmenu.prevent.stop="openNoteContextMenu($event, note)"
               >
-                <FileSpreadsheet
-                  v-if="note.docFormat === 'SPREADSHEET'"
-                  :size="14"
-                  class="dtw-item-icon is-sheet"
-                />
-                <GitBranch
-                  v-else-if="note.docFormat === 'MINDMAP'"
-                  :size="14"
-                  class="dtw-item-icon is-mindmap"
-                />
-                <Workflow
-                  v-else-if="note.docFormat === 'FLOWCHART'"
-                  :size="14"
-                  class="dtw-item-icon is-flowchart"
-                />
-                <Presentation
-                  v-else-if="note.docFormat === 'SLIDE_DECK'"
-                  :size="14"
-                  class="dtw-item-icon is-slides"
-                />
-                <NotebookPen v-else :size="14" class="dtw-item-icon is-native" />
+                <DocTypeIcon :doc-format="note.docFormat || 'RICH_TEXT'" :size="18" />
                 <div class="dtw-item-main">
-                  <div class="dtw-item-name" :title="note.title">{{ note.title }}</div>
+                  <div class="dtw-item-name" :title="`${note.title}（右键查看更多操作）`">
+                    {{ note.title }}
+                  </div>
                   <div class="dtw-item-meta">
                     <span>{{ formatShortLabel(note.docFormat) }}</span>
                     <span>·</span>
                     <span>v{{ note.version }}</span>
                   </div>
                 </div>
-                <div v-if="canDeleteNativeNote(note)" class="dtw-row-acts" @click.stop>
+                <div class="dtw-row-acts" @click.stop>
                   <button
                     type="button"
-                    class="dtw-row-icon is-danger"
-                    title="删除自编文档"
-                    @click="handleDeleteNativeNote(note)"
+                    class="dtw-row-icon dtw-more-trigger"
+                    title="更多操作（或直接右键点击条目）"
+                    @click.stop="openNoteContextMenu($event, note)"
                   >
-                    <Trash2 :size="13" />
+                    <MoreHorizontal :size="14" />
                   </button>
                 </div>
               </div>
@@ -1500,7 +1556,7 @@ watch(
       </template>
     </main>
 
-    <!-- 新建原生自编文档与模板中心弹窗（TASK-021） -->
+    <!-- 新建原生自编文档与模板中心弹窗（TASK-021/022） -->
     <NewNativeDocDialog
       v-model:visible="newDocDialogVisible"
       :kb-id="kbId"
@@ -1508,6 +1564,150 @@ watch(
       :default-format="newDocDefaultFormat"
       @created="handleNativeDocCreated"
     />
+
+    <!-- 目录侧边栏右键上下文菜单小窗 -->
+    <Teleport to="body">
+      <div
+        v-if="contextMenu"
+        class="dtw-ctx-menu"
+        :class="{ 'is-dark': isDark }"
+        :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+        @click.stop
+        @contextmenu.prevent
+      >
+        <template v-if="contextMenu.kind === 'source'">
+          <div class="dtw-ctx-header">
+            <DocTypeIcon :ext="contextMenu.file.fileExt" :size="15" />
+            <span>{{ contextMenu.file.originalFilename }}</span>
+          </div>
+          <button
+            type="button"
+            class="dtw-ctx-item"
+            @click="selectSourceFile(contextMenu.file); closeContextMenu()"
+          >
+            <Eye :size="14" />
+            <span>打开原件预览</span>
+          </button>
+          <button
+            type="button"
+            class="dtw-ctx-item"
+            @click="handleCtxAskAiAboutSource(contextMenu.file)"
+          >
+            <Sparkles :size="14" />
+            <span>基于本文向 AI 提问</span>
+          </button>
+          <button
+            type="button"
+            class="dtw-ctx-item"
+            @click="emit('open-mindmap', contextMenu.file); closeContextMenu()"
+          >
+            <GitBranch :size="14" />
+            <span>生成文档思维导图</span>
+          </button>
+          <button
+            type="button"
+            class="dtw-ctx-item"
+            @click="handleCtxDownloadSource(contextMenu.file)"
+          >
+            <Download :size="14" />
+            <span>下载原始文件</span>
+          </button>
+          <template v-if="canEdit">
+            <div class="dtw-ctx-divider" />
+            <button
+              type="button"
+              class="dtw-ctx-item"
+              @click="emit('reparse-file', contextMenu.file); closeContextMenu()"
+            >
+              <RefreshCw :size="14" />
+              <span>重新解析与向量索引</span>
+            </button>
+            <button
+              v-if="(contextMenu.file.fileExt || '').toLowerCase() === 'pdf'"
+              type="button"
+              class="dtw-ctx-item"
+              @click="emit('open-vision', contextMenu.file); closeContextMenu()"
+            >
+              <Sparkles :size="14" />
+              <span>Vision 复杂公式精细还原</span>
+            </button>
+          </template>
+          <template v-if="canManage || canRequestFileChange">
+            <div class="dtw-ctx-divider" />
+            <button
+              v-if="canManage"
+              type="button"
+              class="dtw-ctx-item is-danger"
+              @click="emit('delete-file', contextMenu.file); closeContextMenu()"
+            >
+              <Trash2 :size="14" />
+              <span>删除原始资料</span>
+            </button>
+            <button
+              v-else-if="canRequestFileChange"
+              type="button"
+              class="dtw-ctx-item is-danger"
+              @click="emit('request-delete-file', contextMenu.file); closeContextMenu()"
+            >
+              <Trash2 :size="14" />
+              <span>申请删除原件（待审核）</span>
+            </button>
+          </template>
+        </template>
+
+        <template v-else>
+          <div class="dtw-ctx-header">
+            <DocTypeIcon :doc-format="contextMenu.note.docFormat || 'RICH_TEXT'" :size="15" />
+            <span>{{ contextMenu.note.title }}</span>
+          </div>
+          <button
+            type="button"
+            class="dtw-ctx-item"
+            @click="activeNoteId = contextMenu.note.id; companionOpen = false; activeTrack = 'note'; closeContextMenu()"
+          >
+            <Eye :size="14" />
+            <span>全宽打开编辑</span>
+          </button>
+          <button
+            v-if="activeFile"
+            type="button"
+            class="dtw-ctx-item"
+            @click="activeNoteId = contextMenu.note.id; activeTrack = 'source'; companionOpen = true; companionTab = 'notes'; closeContextMenu()"
+          >
+            <Columns2 :size="14" />
+            <span>右侧分屏对照打开</span>
+          </button>
+          <button
+            v-if="canEdit"
+            type="button"
+            class="dtw-ctx-item"
+            @click="handleCtxRenameNote(contextMenu.note)"
+          >
+            <Pencil :size="14" />
+            <span>重命名文档</span>
+          </button>
+          <button
+            type="button"
+            class="dtw-ctx-item"
+            @click="emit('open-export'); closeContextMenu()"
+          >
+            <Download :size="14" />
+            <span>导出整合文档</span>
+          </button>
+          <template v-if="canDeleteNativeNote(contextMenu.note)">
+            <div class="dtw-ctx-divider" />
+            <button
+              type="button"
+              class="dtw-ctx-item is-danger"
+              @click="handleDeleteNativeNote(contextMenu.note); closeContextMenu()"
+            >
+              <Trash2 :size="14" />
+              <span>删除自编文档</span>
+            </button>
+          </template>
+        </template>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -2255,8 +2455,120 @@ watch(
 .dtw-primary-btn { border: none; background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #ffffff; }
 .dtw-ghost-btn { border: 1px solid rgba(148, 163, 184, 0.35); background: transparent; color: inherit; }
 
+.dtw-more-trigger {
+  opacity: 0;
+  transition: opacity 0.14s ease, background 0.14s ease;
+}
+
+.dtw-file-row:hover .dtw-more-trigger,
+.dtw-file-row.is-active .dtw-more-trigger {
+  opacity: 0.72;
+}
+
+.dtw-more-trigger:hover {
+  opacity: 1 !important;
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+
 @media (max-width: 1120px) {
   .dtw-main-area.is-companion-open { flex-direction: column; }
   .dtw-companion-card { max-width: none; min-width: 0; min-height: 420px; }
+}
+</style>
+
+<style>
+/* Teleport 到 body 的目录右键上下文菜单小窗 */
+.dtw-ctx-menu {
+  position: fixed;
+  z-index: 4000;
+  min-width: 204px;
+  max-width: 260px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #0f172a;
+}
+
+.dtw-ctx-menu.is-dark {
+  background: rgba(17, 24, 39, 0.96);
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: 0 16px 40px rgba(2, 6, 23, 0.55);
+  color: #f1f5f9;
+}
+
+.dtw-ctx-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.dtw-ctx-menu.is-dark .dtw-ctx-header {
+  color: #94a3b8;
+}
+
+.dtw-ctx-header span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dtw-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.dtw-ctx-item:hover {
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+}
+
+.dtw-ctx-menu.is-dark .dtw-ctx-item:hover {
+  background: rgba(99, 102, 241, 0.22);
+  color: #c7d2fe;
+}
+
+.dtw-ctx-item.is-danger {
+  color: #ef4444;
+}
+
+.dtw-ctx-item.is-danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+}
+
+.dtw-ctx-menu.is-dark .dtw-ctx-item.is-danger:hover {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.dtw-ctx-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: rgba(148, 163, 184, 0.22);
 }
 </style>

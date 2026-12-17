@@ -9,20 +9,16 @@ import {
   BookOpen,
   Clock,
   Download,
-  FileCode2,
-  FileSpreadsheet,
-  FileText,
   GitBranch,
-  Image as ImageIcon,
   MoreHorizontal,
   Plus,
-  Presentation,
   RefreshCw,
   Sparkles,
   Star,
   Trash2,
   UploadCloud,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import DualTrackWorkbench from '@/components/knowledge/DualTrackWorkbench.vue'
 import ImmersiveReaderOverlay from '@/components/knowledge/ImmersiveReaderOverlay.vue'
 import KnowledgeExportDialog from '@/components/knowledge/KnowledgeExportDialog.vue'
@@ -301,18 +297,12 @@ function stage2Label(status: string): string {
   }
 }
 
-function getExtMeta(ext: string): { icon: unknown; tone: string; label: string } {
-  const lower = (ext || 'doc').toLowerCase()
-  if (lower === 'pdf') return { icon: FileText, tone: 'pdf', label: 'PDF' }
-  if (['doc', 'docx', 'rtf'].includes(lower)) return { icon: FileText, tone: 'docx', label: 'DOCX' }
-  if (['md', 'markdown', 'txt'].includes(lower))
-    return { icon: FileCode2, tone: 'md', label: lower.toUpperCase() }
-  if (['ppt', 'pptx'].includes(lower)) return { icon: Presentation, tone: 'ppt', label: 'PPT' }
-  if (['xls', 'xlsx', 'csv'].includes(lower))
-    return { icon: FileSpreadsheet, tone: 'xls', label: 'XLS' }
-  if (['png', 'jpg', 'jpeg', 'webp'].includes(lower))
-    return { icon: ImageIcon, tone: 'img', label: 'IMG' }
-  return { icon: FileText, tone: 'default', label: lower.toUpperCase() }
+function openMindmapForFile(file: KbSourceFileItem) {
+  const matched = aggregatedDocs.value.find((d) => d.fileId === file.id)
+  if (matched) {
+    activeDocKey.value = matched.docKey
+  }
+  mindmapVisible.value = true
 }
 
 /* ============================================================================
@@ -985,6 +975,8 @@ onBeforeUnmount(() => {
         @refresh="loadData"
         @open-upload="activeTab = 'files'"
         @open-export="openKbExportDialog()"
+        @open-mindmap="(f) => openMindmapForFile(f)"
+        @reparse-file="(f) => handleTriggerReparse(f)"
         @open-vision="(f) => openVisionEnhanceForFile(f.id, f.originalFilename)"
         @delete-file="(f) => openDeleteDialog(f)"
         @request-delete-file="(f) => handleRequestDeleteFile(f)"
@@ -1080,9 +1072,7 @@ onBeforeUnmount(() => {
             <el-table-column label="文件名" min-width="240">
               <template #default="{ row }">
                 <div class="file-name-cell">
-                  <span class="file-ext-icon" :class="`tone-${getExtMeta(row.fileExt).tone}`">
-                    <component :is="getExtMeta(row.fileExt).icon" :size="15" />
-                  </span>
+                  <DocTypeIcon :ext="row.fileExt" :filename="row.originalFilename" :size="22" />
                   <div class="file-name-meta">
                     <span class="file-title">{{ row.originalFilename }}</span>
                     <span class="file-sha">SHA256: {{ row.contentSha256.slice(0, 12) }}…</span>

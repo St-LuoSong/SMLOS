@@ -17,13 +17,13 @@ import {
   Loader2,
   Play,
   Plus,
-  Presentation,
   RefreshCw,
   RotateCcw,
   Save,
   Trash2,
   X,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { extractApiError } from '@/services/http'
 import {
   createKbExportTask,
@@ -482,7 +482,7 @@ onBeforeUnmount(() => {
     <header class="sd-toolbar">
       <div class="sd-tb-left">
         <span class="sd-badge">
-          <Presentation :size="13" />
+          <DocTypeIcon doc-format="SLIDE_DECK" :size="15" />
           <span>卡片演示文稿</span>
         </span>
         <span class="sd-ver">v{{ docVersion }}</span>
