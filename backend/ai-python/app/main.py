@@ -20,6 +20,7 @@ from app.services.parser import ProviderRuntime
 from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
 from app.services.stage2_deepen import reorganize_single_node
 from app.services.vision_enhance import estimate_vision_enhance, explain_crop_with_vision
+from app.services.vocab_extract import extract_vocab_candidates_from_passages
 from app.services.vector_store import (
     delete_vectors_by_file,
     delete_vectors_by_kb,
@@ -776,3 +777,31 @@ async def internal_recognize_exam_template(payload: ExamTemplateRecognizeRequest
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class VocabExtractPassage(BaseModel):
+    filename: str = "知识库文档"
+    page_no: int | None = None
+    text: str = ""
+
+
+class VocabExtractFileMeta(BaseModel):
+    file_id: str
+    filename: str = "课程资料"
+
+
+class VocabExtractRequest(BaseModel):
+    kb_id: str | None = None
+    passages: list[VocabExtractPassage] = Field(default_factory=list)
+    file_metas: list[VocabExtractFileMeta] = Field(default_factory=list)
+    max_candidates: int = Field(default=500, ge=20, le=1200)
+
+
+@app.post("/internal/v1/vocab/extract-from-texts", dependencies=[Depends(verify_internal_token)])
+async def internal_extract_vocab_from_texts(payload: VocabExtractRequest) -> dict[str, Any]:
+    return extract_vocab_candidates_from_passages(
+        passages=[p.model_dump() for p in payload.passages],
+        kb_id=payload.kb_id,
+        file_metas=[f.model_dump() for f in payload.file_metas],
+        max_candidates=payload.max_candidates,
+    )
