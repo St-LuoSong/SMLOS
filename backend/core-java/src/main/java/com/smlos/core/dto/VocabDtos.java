@@ -33,7 +33,8 @@ public final class VocabDtos {
             @Min(5) @Max(100) Integer dailyNewLimit,
             @Min(10) @Max(300) Integer dailyReviewLimit,
             String voiceAccent,
-            @DecimalMin("0.60") @DecimalMax("1.40") Double speechRate
+            @DecimalMin("0.60") @DecimalMax("1.40") Double speechRate,
+            String schedulerAlgo
     ) {}
 
     public record VocabBookDto(
@@ -184,7 +185,8 @@ public final class VocabDtos {
             String sourceFilename,
             Integer sourcePageNo,
             String sourceSnippet,
-            List<MeaningOptionDto> meaningOptions
+            List<MeaningOptionDto> meaningOptions,
+            java.util.Map<String, String> previewIntervals
     ) {}
 
     public record StudyQueueResponse(
@@ -221,5 +223,109 @@ public final class VocabDtos {
             boolean requeueInSession,
             int lapses,
             int correctStreak
+    ) {}
+
+    // ---------- TASK-026：学习数据看板与 AI 主动助学 DTO ----------
+
+    public record HeatmapDayDto(
+            String date,
+            int weekday,
+            String weekdayLabel,
+            int count,
+            int level
+    ) {}
+
+    public record RetentionPointDto(
+            int stage,
+            String label,
+            int sampleCount,
+            Double actualRate,
+            double displayRate,
+            double theoreticalRate
+    ) {}
+
+    public record MasteryDistributionDto(
+            int newCount,
+            int learningCount,
+            int reviewCount,
+            int masteredCount
+    ) {}
+
+    public record VocabAnalyticsResponse(
+            int streakDays,
+            int todayReviewedCount,
+            int todayNewLearnedCount,
+            int dailyNewLimit,
+            int dueReviewCount,
+            int totalMasteredCount,
+            String schedulerAlgo,
+            MasteryDistributionDto activeBookDistribution,
+            MasteryDistributionDto globalDistribution,
+            List<HeatmapDayDto> heatmapDays,
+            List<RetentionPointDto> retentionCurve
+    ) {}
+
+    public record WordAiAssistRequest(
+            String contentType, // MNEMONIC | EXAMPLES
+            String providerId,
+            Boolean forceRefresh
+    ) {}
+
+    public record WordAiAssistResponse(
+            String wordId,
+            String word,
+            String contentType,
+            boolean cached,
+            String modelName,
+            Object payload
+    ) {}
+
+    public record MicroStoryRequest(
+            List<String> wordIds,
+            String providerId
+    ) {}
+
+    public record StoryTargetWordDto(
+            String wordId,
+            String word,
+            String phonetic,
+            String translation
+    ) {}
+
+    public record MicroStoryResponse(
+            String titleEn,
+            String titleZh,
+            String storyEn,
+            String storyZh,
+            String modelName,
+            List<StoryTargetWordDto> targetWords
+    ) {}
+
+    public record KbSentenceRequest(
+            @NotBlank(message = "缺少单词 ID") String wordId,
+            @NotBlank(message = "请选择关联课程知识库") String kbId,
+            String providerId
+    ) {}
+
+    public record KbSentenceItemDto(
+            String en,
+            String zh,
+            String contextNote
+    ) {}
+
+    public record KbSentenceSourceDto(
+            String filename,
+            Integer pageNo,
+            String snippet
+    ) {}
+
+    public record KbSentenceResponse(
+            String wordId,
+            String word,
+            String kbId,
+            String kbName,
+            String modelName,
+            List<KbSentenceItemDto> sentences,
+            List<KbSentenceSourceDto> sources
     ) {}
 }

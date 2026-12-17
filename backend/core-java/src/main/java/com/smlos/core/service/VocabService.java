@@ -2,11 +2,14 @@ package com.smlos.core.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smlos.core.common.BusinessException;
 import com.smlos.core.dto.VocabDtos;
+import com.smlos.core.entity.AiProviderConfig;
 import com.smlos.core.entity.KbNode;
 import com.smlos.core.entity.KbSourceFile;
 import com.smlos.core.entity.KnowledgeBase;
+import com.smlos.core.entity.VocabAiContent;
 import com.smlos.core.entity.VocabBook;
 import com.smlos.core.entity.VocabBookWord;
 import com.smlos.core.entity.VocabReviewLog;
@@ -15,6 +18,7 @@ import com.smlos.core.entity.VocabUserProgress;
 import com.smlos.core.entity.VocabWord;
 import com.smlos.core.mapper.KbNodeMapper;
 import com.smlos.core.mapper.KbSourceFileMapper;
+import com.smlos.core.mapper.VocabAiContentMapper;
 import com.smlos.core.mapper.VocabBookMapper;
 import com.smlos.core.mapper.VocabBookWordMapper;
 import com.smlos.core.mapper.VocabReviewLogMapper;
@@ -23,9 +27,11 @@ import com.smlos.core.mapper.VocabUserProgressMapper;
 import com.smlos.core.mapper.VocabWordMapper;
 import com.smlos.core.security.AuthenticatedUser;
 import com.smlos.core.service.vocab.FixedEbbinghausLadderStrategy;
+import com.smlos.core.service.vocab.Sm2DynamicStrategy;
 import com.smlos.core.service.vocab.VocabScheduleStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,6 +69,8 @@ public class VocabService {
     public static final Set<String> VALID_MODES = Set.of("CARD", "DICTATION", "LISTENING");
     public static final Set<String> VALID_OUTCOMES = Set.of("KNOW", "FUZZY", "FORGOT");
     public static final Set<String> VALID_ACCENTS = Set.of("en-US", "en-GB");
+    public static final Set<String> VALID_ALGOS = Set.of(FixedEbbinghausLadderStrategy.ALGO_CODE, Sm2DynamicStrategy.ALGO_CODE);
+    private static final String[] WEEKDAY_LABELS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
     private static final Pattern EN_TOKEN_PATTERN = Pattern.compile("\\b[A-Za-z]{3,28}\\b");
 
     private final VocabWordMapper wordMapper;
@@ -77,6 +85,23 @@ public class VocabService {
     private final AiPythonClient aiPythonClient;
     private final JdbcTemplate jdbcTemplate;
     private final Map<String, VocabScheduleStrategy> scheduleStrategies;
+
+    @Autowired(required = false)
+    private VocabAiContentMapper aiContentMapper;
+    @Autowired(required = false)
+    private AiProviderService aiProviderService;
+    @Autowired(required = false)
+    private ObjectMapper objectMapper;
+
+    public void setAiDeps(
+            VocabAiContentMapper aiContentMapper,
+            AiProviderService aiProviderService,
+            ObjectMapper objectMapper
+    ) {
+        this.aiContentMapper = aiContentMapper;
+        this.aiProviderService = aiProviderService;
+        this.objectMapper = objectMapper;
+    }
 
     // 懒加载缓存：ECDICT exchange 屈折词形 -> 规范原形 word_lower
     private volatile Map<String, String> exchangeInflectionIndex;
@@ -165,6 +190,13 @@ public class VocabService {
         }
         if (req.speechRate() != null) {
             pref.setSpeechRate(BigDecimal.valueOf(req.speechRate()).setScale(2, RoundingMode.HALF_UP));
+        }
+        if (req.schedulerAlgo() != null && !req.schedulerAlgo().isBlank()) {
+            String algo = req.schedulerAlgo().trim().toUpperCase(Locale.ROOT);
+            if (!VALID_ALGOS.contains(algo)) {
+                throw BusinessException.badRequest(40091, "调度算法仅支持 FIXED_LADDER（固定阶梯）或 SM2（动态算法）");
+            }
+            pref.setSchedulerAlgo(algo);
         }
 
         if (isNew) {
@@ -670,7 +702,7 @@ public class VocabService {
         // 1. 查询本词库所有到期复习词（next_review_at <= NOW()）
         String dueSql = """
                 SELECT vw.id, vw.word, vw.phonetic, vw.pos, vw.translation, vw.definition, vw.tags,
-                       vup.status, vup.stage, vup.ease_factor, vup.repetitions, vup.lapses,
+                       vup.status, vup.stage, vup.ease_factor, vup.interval_minutes, vup.repetitions, vup.lapses,
                        vbw.source_filename, vbw.source_page_no, vbw.source_snippet
                 FROM vocab_book_word vbw
                 INNER JOIN vocab_word vw ON vw.id = vbw.word_id
@@ -686,7 +718,8 @@ public class VocabService {
                 rs.getLong("id"), rs.getString("word"), rs.getString("phonetic"), rs.getString("pos"),
                 rs.getString("translation"), rs.getString("definition"), splitTags(rs.getString("tags")),
                 "DUE_REVIEW", rs.getString("status"), rs.getInt("stage"),
-                rs.getBigDecimal("ease_factor").doubleValue(), rs.getInt("repetitions"), rs.getInt("lapses"),
+                rs.getBigDecimal("ease_factor").doubleValue(), rs.getInt("interval_minutes"),
+                rs.getInt("repetitions"), rs.getInt("lapses"),
                 rs.getString("source_filename"),
                 rs.getObject("source_page_no") != null ? rs.getInt("source_page_no") : null,
                 rs.getString("source_snippet")
@@ -710,7 +743,7 @@ public class VocabService {
             newItems = jdbcTemplate.query(newSql, (rs, rn) -> new QueueRawItem(
                     rs.getLong("id"), rs.getString("word"), rs.getString("phonetic"), rs.getString("pos"),
                     rs.getString("translation"), rs.getString("definition"), splitTags(rs.getString("tags")),
-                    "NEW_WORD", "NEW", 0, 2.50, 0, 0,
+                    "NEW_WORD", "NEW", 0, 2.50, 0, 0, 0,
                     rs.getString("source_filename"),
                     rs.getObject("source_page_no") != null ? rs.getInt("source_page_no") : null,
                     rs.getString("source_snippet")
@@ -721,11 +754,18 @@ public class VocabService {
         combined.addAll(dueItems);
         combined.addAll(newItems);
 
-        // 3. 为听写模式（及卡片速测）构造本地 4 选 1 释义选项池
+        String activeAlgo = pref.getSchedulerAlgo() != null && scheduleStrategies.containsKey(pref.getSchedulerAlgo())
+                ? pref.getSchedulerAlgo()
+                : FixedEbbinghausLadderStrategy.ALGO_CODE;
+        VocabScheduleStrategy activeStrategy = scheduleStrategies.getOrDefault(activeAlgo, new FixedEbbinghausLadderStrategy());
+        LocalDateTime now = LocalDateTime.now();
+
+        // 3. 为听写模式（及卡片速测）构造本地 4 选 1 释义选项池，并按真实调度策略计算三态预计复习间隔
         List<VocabDtos.MeaningOptionDto> distractorPool = loadDistractorPool(resolvedBookId, 60);
         List<VocabDtos.StudyQueueItemDto> outItems = new ArrayList<>(combined.size());
         for (QueueRawItem item : combined) {
             List<VocabDtos.MeaningOptionDto> options = buildMeaningOptions(item, distractorPool);
+            Map<String, String> previewIntervals = computePreviewIntervals(item, activeStrategy, now);
             outItems.add(new VocabDtos.StudyQueueItemDto(
                     String.valueOf(item.wordId),
                     item.word,
@@ -743,14 +783,15 @@ public class VocabService {
                     item.sourceFilename,
                     item.sourcePageNo,
                     item.sourceSnippet,
-                    options
+                    options,
+                    previewIntervals
             ));
         }
 
         return new VocabDtos.StudyQueueResponse(
                 bookDto,
                 mode,
-                pref.getSchedulerAlgo() != null ? pref.getSchedulerAlgo() : FixedEbbinghausLadderStrategy.ALGO_CODE,
+                activeAlgo,
                 todayReviewed,
                 todayNewLearned,
                 dailyNewLimit,
@@ -853,6 +894,479 @@ public class VocabService {
                 res.nextLapses(),
                 res.nextCorrectStreak()
         );
+    }
+
+    // ---------- TASK-026：英语学习数据看板、全局缓存 AI 助学、串词微故事与知识库 RAG 造句 ----------
+
+    public VocabDtos.VocabAnalyticsResponse getAnalytics(AuthenticatedUser currentUser, Long bookId) {
+        List<VocabDtos.VocabBookDto> books = listBooksWithProgress(currentUser);
+        VocabUserPreference pref = ensurePreference(currentUser.userId(), books);
+        Long targetBookId = bookId != null ? bookId : pref.getActiveBookId();
+        VocabDtos.VocabBookDto activeBook = null;
+        if (targetBookId != null) {
+            String tid = String.valueOf(targetBookId);
+            activeBook = books.stream().filter(b -> b.id().equals(tid)).findFirst().orElse(null);
+        }
+        if (activeBook == null && !books.isEmpty()) {
+            activeBook = books.get(0);
+            targetBookId = Long.parseLong(activeBook.id());
+        }
+
+        VocabDtos.OverviewStatsDto ovStats = computeOverviewStats(currentUser.userId(), targetBookId);
+        int dailyNewLimit = pref.getDailyNewLimit() != null ? pref.getDailyNewLimit() : 20;
+        String algo = pref.getSchedulerAlgo() != null ? pref.getSchedulerAlgo() : FixedEbbinghausLadderStrategy.ALGO_CODE;
+
+        // 1. 近 30 天每日真实打卡统计与连续打卡天数
+        LocalDate today = LocalDate.now();
+        LocalDate start30 = today.minusDays(29);
+        Map<LocalDate, Integer> dailyCounts = new HashMap<>();
+        jdbcTemplate.query(
+                "SELECT DATE(reviewed_at) AS d, COUNT(DISTINCT word_id) AS cnt "
+                        + "FROM vocab_review_log WHERE user_id = ? AND reviewed_at >= ? GROUP BY DATE(reviewed_at)",
+                rs -> {
+                    java.sql.Date dt = rs.getDate("d");
+                    if (dt != null) {
+                        dailyCounts.put(dt.toLocalDate(), rs.getInt("cnt"));
+                    }
+                },
+                currentUser.userId(), start30.atStartOfDay()
+        );
+
+        List<VocabDtos.HeatmapDayDto> heatmap = new ArrayList<>(30);
+        for (int i = 0; i < 30; i++) {
+            LocalDate d = start30.plusDays(i);
+            int cnt = dailyCounts.getOrDefault(d, 0);
+            int dow = d.getDayOfWeek().getValue(); // 1=Mon..7=Sun
+            int level = cnt == 0 ? 0 : (cnt < 5 ? 1 : (cnt < 15 ? 2 : (cnt < 30 ? 3 : 4)));
+            heatmap.add(new VocabDtos.HeatmapDayDto(
+                    d.toString(), dow, WEEKDAY_LABELS[dow - 1], cnt, level
+            ));
+        }
+
+        // 连续打卡天数（今天有记录从今天倒推，否则从昨天倒推）
+        int streak = 0;
+        LocalDate cursor = dailyCounts.getOrDefault(today, 0) > 0 ? today : today.minusDays(1);
+        while (dailyCounts.getOrDefault(cursor, 0) > 0) {
+            streak++;
+            cursor = cursor.minusDays(1);
+        }
+
+        // 2. 艾宾浩斯遗忘曲线保持率（按 stage 0..7 真实回忆成功率 + 理论基线）
+        Map<Integer, int[]> stageStats = new HashMap<>();
+        jdbcTemplate.query(
+                "SELECT prev_stage, COUNT(*) AS total_cnt, "
+                        + "SUM(CASE WHEN outcome <> 'FORGOT' THEN 1 ELSE 0 END) AS recalled_cnt "
+                        + "FROM vocab_review_log WHERE user_id = ? GROUP BY prev_stage",
+                rs -> {
+                    stageStats.put(rs.getInt("prev_stage"), new int[]{rs.getInt("total_cnt"), rs.getInt("recalled_cnt")});
+                },
+                currentUser.userId()
+        );
+
+        int[] curveStages = {0, 1, 2, 3, 4, 6, 7};
+        String[] curveLabels = {"5m", "30m", "12h", "1d", "2d", "7d", "15d"};
+        double[] theoretical = {96.0, 86.0, 74.0, 65.0, 58.0, 49.0, 44.0};
+        List<VocabDtos.RetentionPointDto> retentionCurve = new ArrayList<>(curveStages.length);
+        for (int i = 0; i < curveStages.length; i++) {
+            int st = curveStages[i];
+            int[] pair = stageStats.get(st);
+            int sample = pair != null ? pair[0] : 0;
+            Double actual = sample > 0 ? Math.round((pair[1] * 1000.0) / sample) / 10.0 : null;
+            double display = actual != null ? actual : theoretical[i];
+            retentionCurve.add(new VocabDtos.RetentionPointDto(
+                    st, curveLabels[i], sample, actual, display, theoretical[i]
+            ));
+        }
+
+        VocabDtos.MasteryDistributionDto activeDist = activeBook != null
+                ? new VocabDtos.MasteryDistributionDto(
+                        activeBook.newCount(), activeBook.learningCount(), activeBook.reviewCount(), activeBook.masteredCount())
+                : new VocabDtos.MasteryDistributionDto(0, 0, 0, 0);
+
+        int globalNew = Math.max(0, ovStats.totalDictWords() - ovStats.totalMasteredCount() - ovStats.totalLearningCount() - ovStats.totalReviewCount());
+        VocabDtos.MasteryDistributionDto globalDist = new VocabDtos.MasteryDistributionDto(
+                globalNew, ovStats.totalLearningCount(), ovStats.totalReviewCount(), ovStats.totalMasteredCount()
+        );
+
+        return new VocabDtos.VocabAnalyticsResponse(
+                streak,
+                ovStats.todayReviewedCount(),
+                ovStats.todayNewLearnedCount(),
+                dailyNewLimit,
+                ovStats.dueReviewCount(),
+                ovStats.totalMasteredCount(),
+                algo,
+                activeDist,
+                globalDist,
+                heatmap,
+                retentionCurve
+        );
+    }
+
+    /**
+     * 按单词全局缓存 AI 助记（词根词缀/辨析/联想）与通用双语例句：同一单词全站仅调用一次 LLM。
+     */
+    @Transactional
+    public VocabDtos.WordAiAssistResponse getOrGenerateWordAiAssist(
+            AuthenticatedUser currentUser,
+            Long wordId,
+            VocabDtos.WordAiAssistRequest req
+    ) {
+        VocabWord word = wordMapper.selectById(wordId);
+        if (word == null) {
+            throw BusinessException.notFound(40491, "单词不存在");
+        }
+        String contentType = (req != null && req.contentType() != null && !req.contentType().isBlank())
+                ? req.contentType().trim().toUpperCase(Locale.ROOT)
+                : "MNEMONIC";
+        if (!"MNEMONIC".equals(contentType) && !"EXAMPLES".equals(contentType)) {
+            throw BusinessException.badRequest(40097, "AI 助学类型仅支持 MNEMONIC 或 EXAMPLES");
+        }
+        boolean forceRefresh = req != null && Boolean.TRUE.equals(req.forceRefresh());
+
+        // 1. 优先命中全局词条缓存（零 LLM 消耗）
+        if (!forceRefresh && aiContentMapper != null) {
+            VocabAiContent cached = aiContentMapper.selectOne(
+                    new LambdaQueryWrapper<VocabAiContent>()
+                            .eq(VocabAiContent::getWordId, wordId)
+                            .eq(VocabAiContent::getContentType, contentType)
+                            .last("LIMIT 1")
+            );
+            if (cached != null && cached.getPayloadJson() != null && !cached.getPayloadJson().isBlank()) {
+                return new VocabDtos.WordAiAssistResponse(
+                        String.valueOf(wordId),
+                        word.getWord(),
+                        contentType,
+                        true,
+                        cached.getModelName(),
+                        parseJsonObjectSafe(cached.getPayloadJson())
+                );
+            }
+        }
+
+        // 2. 缓存未命中：解析用户/系统 CHAT 模型并调用 ai-python
+        Long providerId = req != null ? parseOptionalId(req.providerId()) : null;
+        AiProviderService.ResolvedProviderRuntime chatRt = requireChatProviderForVocab(currentUser, providerId, "VOCAB_AI_ASSIST");
+        Map<String, Object> pyPayload = new LinkedHashMap<>();
+        pyPayload.put("word", word.getWord());
+        pyPayload.put("phonetic", word.getPhonetic() != null ? word.getPhonetic() : "");
+        pyPayload.put("translation", word.getTranslation() != null ? word.getTranslation() : "");
+        pyPayload.put("definition", word.getDefinition() != null ? word.getDefinition() : "");
+        pyPayload.put("content_type", contentType);
+        pyPayload.put("chat_provider", buildChatProviderMap(chatRt));
+
+        long started = System.nanoTime();
+        JsonNode pyResp;
+        try {
+            pyResp = aiPythonClient.postInternalJson("/internal/v1/vocab/ai-word-assist", pyPayload, Duration.ofSeconds(90));
+            recordVocabAiLog(currentUser.userId(), chatRt, "VOCAB_AI_ASSIST", pyResp, started, null);
+        } catch (Exception ex) {
+            recordVocabAiLog(currentUser.userId(), chatRt, "VOCAB_AI_ASSIST", null, started, ex.getMessage());
+            throw ex;
+        }
+
+        JsonNode payloadNode = pyResp.path("payload");
+        String payloadJson = writeJsonSafe(payloadNode);
+        String modelName = pyResp.path("modelName").asText(chatRt.litellmModel());
+
+        // 3. 写入全局缓存表（幂等 upsert）
+        if (aiContentMapper != null) {
+            VocabAiContent existing = aiContentMapper.selectOne(
+                    new LambdaQueryWrapper<VocabAiContent>()
+                            .eq(VocabAiContent::getWordId, wordId)
+                            .eq(VocabAiContent::getContentType, contentType)
+                            .last("LIMIT 1")
+            );
+            if (existing == null) {
+                VocabAiContent row = new VocabAiContent();
+                row.setWordId(wordId);
+                row.setContentType(contentType);
+                row.setPayloadJson(payloadJson);
+                row.setModelName(modelName);
+                try {
+                    aiContentMapper.insert(row);
+                } catch (Exception dupEx) {
+                    log.debug("Concurrent vocab_ai_content insert ignored for wordId={}: {}", wordId, dupEx.getMessage());
+                }
+            } else {
+                existing.setPayloadJson(payloadJson);
+                existing.setModelName(modelName);
+                aiContentMapper.updateById(existing);
+            }
+        }
+
+        return new VocabDtos.WordAiAssistResponse(
+                String.valueOf(wordId),
+                word.getWord(),
+                contentType,
+                false,
+                modelName,
+                parseJsonObjectSafe(payloadJson)
+        );
+    }
+
+    /**
+     * AI 串词微故事：将本组刚学或易错的 3~18 个单词串联成约 150 词趣味英文短文（附译文与词典释义用于前端悬停查词）。
+     */
+    public VocabDtos.MicroStoryResponse generateMicroStory(
+            AuthenticatedUser currentUser,
+            VocabDtos.MicroStoryRequest req
+    ) {
+        List<Long> targetWordIds = new ArrayList<>();
+        if (req != null && req.wordIds() != null) {
+            for (String raw : req.wordIds()) {
+                Long id = parseOptionalId(raw);
+                if (id != null && !targetWordIds.contains(id) && targetWordIds.size() < 18) {
+                    targetWordIds.add(id);
+                }
+            }
+        }
+        // 未传词列表时，自动取用户最近学习的 12 个单词
+        if (targetWordIds.isEmpty()) {
+            targetWordIds = jdbcTemplate.queryForList(
+                    "SELECT word_id FROM vocab_user_progress WHERE user_id = ? ORDER BY updated_at DESC LIMIT 12",
+                    Long.class, currentUser.userId()
+            );
+        }
+        if (targetWordIds.isEmpty()) {
+            throw BusinessException.badRequest(40098, "请先在训练台学习几个单词，再生成串词微故事");
+        }
+
+        List<VocabWord> words = wordMapper.selectBatchIds(targetWordIds);
+        if (words.isEmpty()) {
+            throw BusinessException.badRequest(40098, "未找到有效目标单词");
+        }
+
+        Long providerId = req != null ? parseOptionalId(req.providerId()) : null;
+        AiProviderService.ResolvedProviderRuntime chatRt = requireChatProviderForVocab(currentUser, providerId, "VOCAB_AI_STORY");
+
+        List<Map<String, String>> pyWords = words.stream()
+                .map(w -> Map.of(
+                        "word", w.getWord(),
+                        "translation", w.getTranslation() != null ? w.getTranslation() : ""
+                ))
+                .toList();
+        Map<String, Object> pyPayload = new LinkedHashMap<>();
+        pyPayload.put("words", pyWords);
+        pyPayload.put("chat_provider", buildChatProviderMap(chatRt));
+
+        long started = System.nanoTime();
+        JsonNode pyResp;
+        try {
+            pyResp = aiPythonClient.postInternalJson("/internal/v1/vocab/ai-story", pyPayload, Duration.ofSeconds(110));
+            recordVocabAiLog(currentUser.userId(), chatRt, "VOCAB_AI_STORY", pyResp, started, null);
+        } catch (Exception ex) {
+            recordVocabAiLog(currentUser.userId(), chatRt, "VOCAB_AI_STORY", null, started, ex.getMessage());
+            throw ex;
+        }
+
+        List<VocabDtos.StoryTargetWordDto> targetDtos = words.stream()
+                .map(w -> new VocabDtos.StoryTargetWordDto(
+                        String.valueOf(w.getId()), w.getWord(), w.getPhonetic(), w.getTranslation()
+                ))
+                .toList();
+
+        return new VocabDtos.MicroStoryResponse(
+                pyResp.path("titleEn").asText("Vocabulary Micro-Story"),
+                pyResp.path("titleZh").asText("情景串词微故事"),
+                pyResp.path("storyEn").asText(""),
+                pyResp.path("storyZh").asText(""),
+                pyResp.path("modelName").asText(chatRt.litellmModel()),
+                targetDtos
+        );
+    }
+
+    /**
+     * 结合课程知识库 RAG 造句（严守 ADR-018：先校验知识库读权限，不写入全局 vocab_ai_content 缓存）。
+     */
+    public VocabDtos.KbSentenceResponse generateKbSentences(
+            AuthenticatedUser currentUser,
+            VocabDtos.KbSentenceRequest req
+    ) {
+        Long wordId = parseRequiredId(req.wordId(), "无效的单词 ID");
+        Long kbId = parseRequiredId(req.kbId(), "无效的知识库 ID");
+        VocabWord word = wordMapper.selectById(wordId);
+        if (word == null) {
+            throw BusinessException.notFound(40491, "单词不存在");
+        }
+        // 严格鉴权：无权访问他人私有知识库直接返回 403
+        KnowledgeBase kb = knowledgeBaseService.requireReadableKb(currentUser, kbId);
+
+        Long providerId = parseOptionalId(req.providerId());
+        AiProviderService.ResolvedProviderRuntime chatRt = requireChatProviderForVocab(currentUser, providerId, "VOCAB_AI_KB_SENTENCE");
+        AiProviderService.ResolvedProviderRuntime embRt = tryResolveEmbeddingProviderForVocab(currentUser);
+
+        List<KbNode> nodes = kbNodeMapper.selectList(
+                new LambdaQueryWrapper<KbNode>()
+                        .eq(KbNode::getKbId, kbId)
+                        .orderByAsc(KbNode::getSortOrder)
+                        .last("LIMIT 6")
+        );
+        List<String> snippets = new ArrayList<>();
+        for (KbNode n : nodes) {
+            String body = (n.getContentMarkdown() != null && !n.getContentMarkdown().isBlank())
+                    ? n.getContentMarkdown()
+                    : (n.getSummary() != null ? n.getSummary() : "");
+            if (!body.isBlank()) {
+                String combined = (n.getTitle() != null ? n.getTitle() + "：" : "") + body;
+                snippets.add(combined.length() > 600 ? combined.substring(0, 600) : combined);
+            }
+        }
+
+        Map<String, Object> pyPayload = new LinkedHashMap<>();
+        pyPayload.put("word", word.getWord());
+        pyPayload.put("translation", word.getTranslation() != null ? word.getTranslation() : "");
+        pyPayload.put("kb_id", String.valueOf(kbId));
+        pyPayload.put("kb_name", kb.getName());
+        pyPayload.put("node_snippets", snippets);
+        pyPayload.put("chat_provider", buildChatProviderMap(chatRt));
+        if (embRt != null) {
+            Map<String, Object> embMap = new LinkedHashMap<>();
+            embMap.put("litellm_model", embRt.litellmModel());
+            embMap.put("api_base", embRt.config().getBaseUrl());
+            embMap.put("api_key", embRt.decryptedApiKey());
+            pyPayload.put("embedding_provider", embMap);
+        }
+
+        long started = System.nanoTime();
+        JsonNode pyResp;
+        try {
+            pyResp = aiPythonClient.postInternalJson("/internal/v1/vocab/ai-kb-sentences", pyPayload, Duration.ofSeconds(110));
+            recordVocabAiLog(currentUser.userId(), chatRt, "VOCAB_AI_KB_SENTENCE", pyResp, started, null);
+        } catch (Exception ex) {
+            recordVocabAiLog(currentUser.userId(), chatRt, "VOCAB_AI_KB_SENTENCE", null, started, ex.getMessage());
+            throw ex;
+        }
+
+        List<VocabDtos.KbSentenceItemDto> sentences = new ArrayList<>();
+        if (pyResp.path("sentences").isArray()) {
+            for (JsonNode s : pyResp.path("sentences")) {
+                sentences.add(new VocabDtos.KbSentenceItemDto(
+                        s.path("en").asText(""),
+                        s.path("zh").asText(""),
+                        s.path("contextNote").asText("")
+                ));
+            }
+        }
+        List<VocabDtos.KbSentenceSourceDto> sources = new ArrayList<>();
+        if (pyResp.path("sources").isArray()) {
+            for (JsonNode src : pyResp.path("sources")) {
+                Integer pno = src.has("pageNo") && !src.get("pageNo").isNull() ? src.get("pageNo").asInt() : null;
+                sources.add(new VocabDtos.KbSentenceSourceDto(
+                        src.path("filename").asText(kb.getName()),
+                        pno,
+                        src.path("snippet").asText("")
+                ));
+            }
+        }
+
+        return new VocabDtos.KbSentenceResponse(
+                String.valueOf(wordId),
+                word.getWord(),
+                String.valueOf(kbId),
+                kb.getName(),
+                pyResp.path("modelName").asText(chatRt.litellmModel()),
+                sentences,
+                sources
+        );
+    }
+
+    private Map<String, String> computePreviewIntervals(
+            QueueRawItem item,
+            VocabScheduleStrategy strategy,
+            LocalDateTime now
+    ) {
+        VocabUserProgress snap = null;
+        if (!"NEW".equalsIgnoreCase(item.status)) {
+            snap = new VocabUserProgress();
+            snap.setStatus(item.status);
+            snap.setStage(item.stage);
+            snap.setEaseFactor(BigDecimal.valueOf(item.easeFactor));
+            snap.setIntervalMinutes(item.intervalMinutes);
+            snap.setRepetitions(item.repetitions);
+            snap.setLapses(item.lapses);
+            snap.setLastReviewedAt(now.minusHours(1));
+        }
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("KNOW", strategy.schedule(snap, "KNOW", now).intervalLabel());
+        VocabScheduleStrategy.ScheduleResult fuzzy = strategy.schedule(snap, "FUZZY", now);
+        map.put("FUZZY", fuzzy.requeueInSession() ? "本轮延后" : fuzzy.intervalLabel());
+        map.put("FORGOT", strategy.schedule(snap, "FORGOT", now).intervalLabel());
+        return map;
+    }
+
+    private AiProviderService.ResolvedProviderRuntime requireChatProviderForVocab(
+            AuthenticatedUser user,
+            Long providerId,
+            String scene
+    ) {
+        if (aiProviderService == null) {
+            throw BusinessException.badRequest(40099, "AI 模型服务未就绪，请检查配置");
+        }
+        return aiProviderService.resolveRuntimeProvider(user, "CHAT", providerId, scene);
+    }
+
+    private AiProviderService.ResolvedProviderRuntime tryResolveEmbeddingProviderForVocab(AuthenticatedUser user) {
+        if (aiProviderService == null) return null;
+        try {
+            return aiProviderService.resolveRuntimeProvider(user, "EMBEDDING", null, "VOCAB_KB_EMBED");
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> buildChatProviderMap(AiProviderService.ResolvedProviderRuntime rt) {
+        AiProviderConfig cfg = rt.config();
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("litellm_model", rt.litellmModel());
+        map.put("api_base", cfg.getBaseUrl());
+        map.put("api_key", rt.decryptedApiKey());
+        map.put("supports_reasoning_effort", Integer.valueOf(1).equals(cfg.getSupportsReasoningEffort()));
+        return map;
+    }
+
+    private void recordVocabAiLog(
+            Long userId,
+            AiProviderService.ResolvedProviderRuntime rt,
+            String scene,
+            JsonNode pyResp,
+            long startedNanos,
+            String errMsg
+    ) {
+        if (aiProviderService == null || rt == null) return;
+        int latencyMs = pyResp != null
+                ? pyResp.path("latency_ms").asInt((int) ((System.nanoTime() - startedNanos) / 1_000_000L))
+                : (int) ((System.nanoTime() - startedNanos) / 1_000_000L);
+        JsonNode usage = pyResp != null ? pyResp.path("usage") : null;
+        aiProviderService.recordCallLog(
+                userId,
+                rt.config(),
+                scene,
+                usage != null ? usage.path("prompt_tokens").asInt(0) : 0,
+                usage != null ? usage.path("completion_tokens").asInt(0) : 0,
+                usage != null ? usage.path("total_tokens").asInt(0) : 0,
+                latencyMs,
+                errMsg == null ? "SUCCESS" : "FAILED",
+                errMsg
+        );
+    }
+
+    private String writeJsonSafe(Object obj) {
+        try {
+            ObjectMapper om = this.objectMapper != null ? this.objectMapper : new ObjectMapper();
+            return om.writeValueAsString(obj);
+        } catch (Exception ex) {
+            return "{}";
+        }
+    }
+
+    private Object parseJsonObjectSafe(String raw) {
+        try {
+            ObjectMapper om = this.objectMapper != null ? this.objectMapper : new ObjectMapper();
+            return om.readValue(raw, Object.class);
+        } catch (Exception ex) {
+            return Map.of();
+        }
     }
 
     // ---------- 内部辅助方法 ----------
@@ -1037,6 +1551,7 @@ public class VocabService {
             String status,
             int stage,
             double easeFactor,
+            int intervalMinutes,
             int repetitions,
             int lapses,
             String sourceFilename,

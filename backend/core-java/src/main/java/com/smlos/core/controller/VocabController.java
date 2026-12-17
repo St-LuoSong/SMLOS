@@ -129,4 +129,37 @@ public class VocabController {
         AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
         return ApiResponse.ok(vocabService.submitReview(currentUser, request));
     }
+
+    @GetMapping("/analytics")
+    public ApiResponse<VocabDtos.VocabAnalyticsResponse> getAnalytics(
+            @RequestParam(required = false) Long bookId
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(vocabService.getAnalytics(currentUser, bookId));
+    }
+
+    @PostMapping("/words/{wordId}/ai-assist")
+    public ApiResponse<VocabDtos.WordAiAssistResponse> getWordAiAssist(
+            @PathVariable Long wordId,
+            @RequestBody(required = false) VocabDtos.WordAiAssistRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(vocabService.getOrGenerateWordAiAssist(currentUser, wordId, request));
+    }
+
+    @PostMapping("/ai/story")
+    public ApiResponse<VocabDtos.MicroStoryResponse> generateMicroStory(
+            @RequestBody VocabDtos.MicroStoryRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(vocabService.generateMicroStory(currentUser, request));
+    }
+
+    @PostMapping("/ai/kb-sentences")
+    public ApiResponse<VocabDtos.KbSentenceResponse> generateKbSentences(
+            @Valid @RequestBody VocabDtos.KbSentenceRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(vocabService.generateKbSentences(currentUser, request));
+    }
 }

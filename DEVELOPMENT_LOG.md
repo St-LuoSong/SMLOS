@@ -63,7 +63,7 @@
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-025` | ECDICT 词库导入、自建/提词单词本与三模式固定阶梯训练台 | `REQ-011` | `core-java` / `ai-python` / `frontend` | `DONE` | 14,930 词 MIT ECDICT + 6 套考试词库、词形还原知识库提词、跨词库进度互通与三模式全键盘训练台（Java 91/91、Python 44/44、前端 0 错构建、实机 7/7 全过） |
-| `TASK-026` | 英语 AI 主动助学、数据看板与二期 SM-2 动态调度平滑升级 | `REQ-011` | `core-java` / `frontend` | `TODO` | 全局缓存助记/例句、串词微故事、知识库 RAG 造句、ECharts 看板与 SM-2 切换 |
+| `TASK-026` | 英语 AI 主动助学、数据看板与二期 SM-2 动态调度平滑升级 | `REQ-011` | `core-java` / `frontend` | `DONE` | **M7 收口达成**：Bento 双栏浅/深双主题 UI 与外置样式、SM-2 无损切换、30 天打卡与记忆曲线看板、全局缓存 AI 助记/串词微故事/知识库 RAG 造句（Java 93/93、Python 46/46、前端 0 错构建、实机 6/6 全过） |
 
 ### V2 演进规划 · M8：V2 全链路回归与生产升级（P0 收口）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
@@ -73,6 +73,26 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-17
+
+- **`TASK-026` 完成：英语学习中心双栏 Bento UI 重构、AI 主动助学、学习数据看板与二期 SM-2 动态调度平滑升级（`REQ-011` / `ADR-018`，M7 收口达成）**
+  - **二期 SM-2 动态调度与后端 AI/看板接口（`backend/core-java/` & `backend/ai-python/`）**：
+    - 新增 `Sm2DynamicStrategy`（前 3 级保留 `5m → 30m → 12h` 学习步，毕业后按标准 SM-2 难易系数 `ease_factor` 动态缩放复习间隔），支持 `PUT /api/v1/vocab/preferences` 零改表无缝切换 `FIXED_LADDER` ↔ `SM2`，并在 `StudyQueueItemDto` 实时透出三态预计复习间隔 `previewIntervals`。
+    - 新增 `VocabAiContent` / `VocabAiContentMapper` 与 `GET /api/v1/vocab/analytics`（连续打卡天数、今日新学/到期/已掌握、近 30 天真实日历 `周一~周日` 打卡热力图、7 节点艾宾浩斯记忆保持率曲线）。
+    - 新增 Python `app/services/vocab_ai.py` 及 3 个内部端点与 Java 编排接口：
+      1. `POST /api/v1/vocab/words/{wordId}/ai-assist`：按单词全站全局缓存词根词缀拆解、趣味联想、形近词辨析与双语例句（命中 `vocab_ai_content` 0 Token 秒返）；
+      2. `POST /api/v1/vocab/ai/story`：将本轮核心词/易错词串联生成约 150 词情景微故事与中文译文；
+      3. `POST /api/v1/vocab/ai/kb-sentences`：严格校验目标课程知识库读权限（越权返回 `403`），结合 Qdrant 切片与知识节点 RAG 生成专业语境双语例句（不写入全局缓存）。
+    - 新增单测：`VocabServiceTest`（SM-2 毕业倍增 + 全站缓存 0 LLM 调用）与 `tests/test_vocab_ai.py`（2 项）。
+  - **前端双栏 Bento 布局、浅/深双主题与全交互状态重构（`frontend/`）**：
+    - 抽离主页面样式至 `src/styles/pages/english-learning.css` 并通过 `<style scoped src="@/styles/pages/english-learning.css"></style>` 局部引入，完整适配浅色（`#F5F7FC` / `#FFFFFF` / `#5B5BF6`）与深色（`#0B1120` / `#111827` / `#1E293B` / `#6366F1`）双主题及翡翠绿/琥珀黄/玫红三态反馈色。
+    - 移除顶部冗余 4 卡 KPI 行并迁移 `ECDICT 14,930 词（MIT 开源）` 信息卡至「词库与单词本」Tab 顶部；整合顶部为单行子导航栏（分段 Tab + 词库下拉 + 知识库提词 + 新建词本 + `专注模式` 按钮并持久化至 `localStorage`）。
+    - 重构 `VocabTrainerStage.vue`（顶部边缘细渐变进度条、内嵌模式切换、中央统一音标与发音胶囊、虚线揭示区含首字母/词性提示与 AI 助记、展开态内联双语例句高亮与可折叠 AI 助记、底部三态按钮实时显示真实算法预计复习间隔、默写错词晃动与逐字母高亮、听写自动播音与答错重播，以及严格屏蔽 `INPUT`/`TEXTAREA`/`SELECT` 内单键快捷键冲突）。
+    - 新增 `VocabCompanionPanel.vue`（右栏 30% 三张伴学 Bento 卡：今日进度环 + 连续打卡 + `固定阶梯/SM-2` 实时切换；光滑艾宾浩斯曲线 hover 提示 + 独立 `周一~周日` 真实日期热力图；渐变细边框 AI 随身助学入口）与 `VocabAiAssistDrawer.vue`（侧滑抽屉承载词根助记、微故事目标词高亮悬停查词/译文切换与知识库 RAG 造句，不中断当前背词队列）。
+  - **全栈三端与实机 E2E 验收**：
+    - `pytest backend/ai-python/tests -q`：**46 / 46 通过**（`6.70s`）；
+    - `mvn -f backend/core-java/pom.xml package -DskipITs`（JDK 21）：**93 / 93 通过**（`22.16s`）；
+    - `npm --prefix frontend run build`（严格 `vue-tsc -p tsconfig.app.json --noEmit && vite build`）：**0 错误通过**（`34.43s`）；
+    - `verify_task026_e2e.py`（隔离拉起 `ai-python :18098` + `core-java :18097` 直连真实 MySQL 8.4）：**6 / 6 断言全过**（`17s`，验证动态间隔预览、`FIXED_LADDER → SM2` 无损升级至 6 天动态间隔、真实连续打卡/30 天 `周一~周日` 热力图/保持率采样、跨用户全站词条缓存 0 LLM 调用与知识库 RAG 造句未授权 `403`）。
 
 - **`TASK-025` 完成：英语学习中心底座、MIT ECDICT 考试词库导入、知识库提词单词本与三模式固定阶梯训练台（`REQ-011` / `ADR-018`）**
   - **MIT 协议 ECDICT 权威词集与 Flyway `V14`（`scripts/` & `backend/core-java/`）**：

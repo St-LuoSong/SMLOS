@@ -104,6 +104,7 @@ export interface StudyQueueItem {
   sourcePageNo: number | null
   sourceSnippet: string | null
   meaningOptions: MeaningOption[]
+  previewIntervals?: Record<string, string>
   isRequeued?: boolean
 }
 
@@ -187,6 +188,7 @@ export async function updateVocabPreference(payload: {
   dailyReviewLimit?: number
   voiceAccent?: 'en-US' | 'en-GB'
   speechRate?: number
+  schedulerAlgo?: 'FIXED_LADDER' | 'SM2'
 }): Promise<VocabPreference> {
   const { data } = await http.put<ApiEnvelope<VocabPreference>>('/api/v1/vocab/preferences', payload)
   return data.data
@@ -276,6 +278,156 @@ export async function submitVocabReview(payload: {
   const { data } = await http.post<ApiEnvelope<SubmitReviewResult>>(
     '/api/v1/vocab/study/submit',
     payload,
+  )
+  return data.data
+}
+
+// ---------- TASK-026：看板统计与 AI 主动助学 ----------
+
+export interface HeatmapDayItem {
+  date: string
+  weekday: number
+  weekdayLabel: string
+  count: number
+  level: number
+}
+
+export interface RetentionPointItem {
+  stage: number
+  label: string
+  sampleCount: number
+  actualRate: number | null
+  displayRate: number
+  theoreticalRate: number
+}
+
+export interface MasteryDistribution {
+  newCount: number
+  learningCount: number
+  reviewCount: number
+  masteredCount: number
+}
+
+export interface VocabAnalyticsData {
+  streakDays: number
+  todayReviewedCount: number
+  todayNewLearnedCount: number
+  dailyNewLimit: number
+  dueReviewCount: number
+  totalMasteredCount: number
+  schedulerAlgo: 'FIXED_LADDER' | 'SM2' | string
+  activeBookDistribution: MasteryDistribution
+  globalDistribution: MasteryDistribution
+  heatmapDays: HeatmapDayItem[]
+  retentionCurve: RetentionPointItem[]
+}
+
+export interface WordAiExampleItem {
+  en: string
+  zh: string
+  scene?: string
+}
+
+export interface WordAiConfusableItem {
+  word: string
+  meaning: string
+  diff: string
+}
+
+export interface WordAiMnemonicPayload {
+  etymology?: string
+  memoryTip?: string
+  confusableWords?: WordAiConfusableItem[]
+  examples?: WordAiExampleItem[]
+}
+
+export interface WordAiAssistResult {
+  wordId: string
+  word: string
+  contentType: 'MNEMONIC' | 'EXAMPLES' | string
+  cached: boolean
+  modelName: string | null
+  payload: WordAiMnemonicPayload
+}
+
+export interface StoryTargetWord {
+  wordId: string
+  word: string
+  phonetic: string | null
+  translation: string
+}
+
+export interface MicroStoryResult {
+  titleEn: string
+  titleZh: string
+  storyEn: string
+  storyZh: string
+  modelName: string | null
+  targetWords: StoryTargetWord[]
+}
+
+export interface KbSentenceItem {
+  en: string
+  zh: string
+  contextNote: string
+}
+
+export interface KbSentenceSource {
+  filename: string
+  pageNo: number | null
+  snippet: string
+}
+
+export interface KbSentenceResult {
+  wordId: string
+  word: string
+  kbId: string
+  kbName: string
+  modelName: string | null
+  sentences: KbSentenceItem[]
+  sources: KbSentenceSource[]
+}
+
+export async function fetchVocabAnalytics(bookId?: string): Promise<VocabAnalyticsData> {
+  const { data } = await http.get<ApiEnvelope<VocabAnalyticsData>>('/api/v1/vocab/analytics', {
+    params: bookId ? { bookId } : undefined,
+  })
+  return data.data
+}
+
+export async function fetchWordAiAssist(
+  wordId: string,
+  payload?: { contentType?: 'MNEMONIC' | 'EXAMPLES'; providerId?: string; forceRefresh?: boolean },
+): Promise<WordAiAssistResult> {
+  const { data } = await http.post<ApiEnvelope<WordAiAssistResult>>(
+    `/api/v1/vocab/words/${wordId}/ai-assist`,
+    payload || { contentType: 'MNEMONIC' },
+    { timeout: 100000 },
+  )
+  return data.data
+}
+
+export async function generateVocabMicroStory(payload: {
+  wordIds?: string[]
+  providerId?: string
+}): Promise<MicroStoryResult> {
+  const { data } = await http.post<ApiEnvelope<MicroStoryResult>>(
+    '/api/v1/vocab/ai/story',
+    payload,
+    { timeout: 120000 },
+  )
+  return data.data
+}
+
+export async function generateVocabKbSentences(payload: {
+  wordId: string
+  kbId: string
+  providerId?: string
+}): Promise<KbSentenceResult> {
+  const { data } = await http.post<ApiEnvelope<KbSentenceResult>>(
+    '/api/v1/vocab/ai/kb-sentences',
+    payload,
+    { timeout: 120000 },
   )
   return data.data
 }
