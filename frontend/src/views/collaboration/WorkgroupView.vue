@@ -28,7 +28,7 @@ import {
 } from 'lucide-vue-next'
 import FileRequestPreviewDialog from '@/components/collaboration/FileRequestPreviewDialog.vue'
 import { startOrResumeAttempt } from '@/services/attempts'
-import { fetchExamPapers, type ExamPaperItem } from '@/services/exams'
+import { fetchExamPapers, type PaperSummaryItem } from '@/services/exams'
 import { extractApiError } from '@/services/http'
 import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/services/knowledge'
 import {
@@ -121,7 +121,7 @@ const sharing = ref(false)
 
 // 发布工作组统考
 const publishExamVisible = ref(false)
-const myPublishedPapers = ref<ExamPaperItem[]>([])
+const myPublishedPapers = ref<PaperSummaryItem[]>([])
 const publishExamForm = ref<{
   paperId: string
   answerReleasePolicy: 'IMMEDIATE_AFTER_SUBMIT' | 'AFTER_DEADLINE' | 'MANUAL'

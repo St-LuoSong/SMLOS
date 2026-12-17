@@ -152,7 +152,7 @@ function buildDedupedTree(
     result.push({
       id: node.id,
       title: displayTitle,
-      sourceFileId: node.sourceFileId || null,
+      sourceFileId: node.sourceAnchors?.[0]?.fileId || null,
       rawNodeIds: [node.id],
       mergedCount: 0,
       children: dedupedChildren && dedupedChildren.length > 0 ? dedupedChildren : undefined,

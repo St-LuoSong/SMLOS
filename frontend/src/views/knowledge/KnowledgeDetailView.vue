@@ -7,47 +7,27 @@ import {
   ArrowLeft,
   BookMarked,
   BookOpen,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
   Clock,
   Download,
-  ExternalLink,
   FileCode2,
   FileSpreadsheet,
   FileText,
-  Filter,
-  FolderTree,
-  GitBranch,
   Image as ImageIcon,
-  Layers,
-  Loader2,
-  Maximize2,
-  MessageSquareText,
   MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pencil,
   Plus,
   Presentation,
   RefreshCw,
-  Search,
   Sparkles,
   Star,
-  ThumbsUp,
   Trash2,
   UploadCloud,
-  Wand2,
 } from 'lucide-vue-next'
 import DualTrackWorkbench from '@/components/knowledge/DualTrackWorkbench.vue'
 import ImmersiveReaderOverlay from '@/components/knowledge/ImmersiveReaderOverlay.vue'
 import KnowledgeExportDialog from '@/components/knowledge/KnowledgeExportDialog.vue'
 import KnowledgeMindmapDialog from '@/components/knowledge/KnowledgeMindmapDialog.vue'
 import VisionEnhanceDialog from '@/components/knowledge/VisionEnhanceDialog.vue'
-import { createChatSession, streamChatMessage } from '@/services/chat'
-import { generateExamPaper } from '@/services/exams'
+import { createChatSession } from '@/services/chat'
 import { extractApiError } from '@/services/http'
 import {
   deleteKbSourceFile,
@@ -56,7 +36,6 @@ import {
   fetchKbOutline,
   fetchKbSourceFiles,
   fetchKnowledgeBaseDetail,
-  hydrateAuthorizedImagesInElement,
   triggerFileStage2Deepen,
   uploadKbSourceFiles,
   type FileChunkItem,
@@ -76,24 +55,13 @@ import {
   aggregateKbDocuments,
   applyFullChunksToDoc,
   formatWordCount,
-  loadAiDigestCache,
   loadKbHighlights,
   loadLocalDocDrafts,
-  loadStudyStatusMap,
-  saveAiDigestCache,
   saveKbHighlights,
-  saveLocalDocDrafts,
-  saveStudyStatusMap,
-  serializeDocToMarkdown,
   type AggregatedDoc,
-  type DocChunkItem,
-  type DocSection,
-  type EditableOutlineHeading,
   type KbHighlightBookmark,
   type LocalDocDraft,
-  type SectionStudyStatus,
 } from '@/utils/knowledgeDocAggregator'
-import { renderSafeMarkdown, sanitizeRichHtml } from '@/utils/markdown'
 
 const route = useRoute()
 const router = useRouter()
@@ -112,7 +80,6 @@ const canRequestFileChange = computed(() =>
 const approvalGroupId = computed(() => kb.value?.approvalGroupId || null)
 const files = ref<KbSourceFileItem[]>([])
 const outlineTree = ref<KbNodeItem[]>([])
-const outlineLoading = ref(false)
 
 // 顶部主导航 Tab：严格收敛为「文档目录与知识树」与「资料与索引管理」（彻底幕后化 RAG 切片）
 const activeTab = ref<'dual' | 'files'>('dual')
@@ -148,20 +115,6 @@ function openKbExportDialog() {
   exportDialogVisible.value = true
 }
 
-function openCurrentDocExportDialog() {
-  const doc = activeDoc.value
-  if (!doc) {
-    openKbExportDialog()
-    return
-  }
-  exportPreset.value = {
-    fileId: doc.fileId,
-    rootNodeId: doc.rootNodeId,
-    title: doc.filename.replace(/\.[^.]+$/, ''),
-  }
-  exportDialogVisible.value = true
-}
-
 function handleHeroMoreCommand(cmd: string) {
   if (cmd === 'export') {
     openKbExportDialog()
@@ -170,100 +123,24 @@ function handleHeroMoreCommand(cmd: string) {
   }
 }
 
-function handleDocMoreCommand(cmd: string) {
-  const doc = activeDoc.value
-  if (!doc) return
-  if (cmd === 'toggle-draft') {
-    if (activeDocDraft.value) {
-      viewingDraftMode.value = !viewingDraftMode.value
-    } else {
-      ElMessage.info('当前文档暂无本地修订，正在展示原解析流')
-    }
-  } else if (cmd === 'view-source') {
-    if (doc.fileId) {
-      void handleDownloadByFileId(doc.fileId, doc.filename)
-    } else {
-      ElMessage.info('当前节点未关联可下载的原始文件')
-    }
-  } else if (cmd === 'export-doc') {
-    openCurrentDocExportDialog()
-  }
-}
-const OUTLINE_COLLAPSE_KEY = 'smlos:ui:kb_outline_collapsed'
-const outlineSidebarCollapsed = ref((() => {
-  try {
-    return localStorage.getItem(OUTLINE_COLLAPSE_KEY) === '1'
-  } catch {
-    return false
-  }
-})())
-
-function toggleOutlineSidebar() {
-  outlineSidebarCollapsed.value = !outlineSidebarCollapsed.value
-  try {
-    localStorage.setItem(OUTLINE_COLLAPSE_KEY, outlineSidebarCollapsed.value ? '1' : '0')
-  } catch {
-    // ignore storage error
-  }
-}
 const triggeringStage2Id = ref<string | null>(null)
 
-// 前端聚合与手风琴文件树状态
-const outlineKeyword = ref('')
-const statusFilter = ref<'ALL' | 'READING' | 'MASTERED'>('ALL')
+// 聚合文档摘要与弹窗辅助状态
 const activeDocKey = ref<string | null>(null)
-const expandedDocKeys = ref<Record<string, boolean>>({})
-const expandedTocKeys = ref<Record<string, boolean>>({})
-const showFilteredTocDrawer = ref(false)
-
-// 双向 ScrollSpy 与长文分块懒加载状态
-const readerScrollRef = ref<HTMLElement | null>(null)
-const sidebarScrollRef = ref<HTMLElement | null>(null)
-const loadMoreSentinelRef = ref<HTMLElement | null>(null)
 const activeSectionId = ref<string | null>(null)
-const flashSectionId = ref<string | null>(null)
-const visibleSectionLimit = ref(28)
-let scrollSpyObserver: IntersectionObserver | null = null
-let sentinelObserver: IntersectionObserver | null = null
-let flashTimer: number | null = null
-let suppressScrollSpyUntil = 0
 
-// 左侧批量删除文件模式
-const batchDeleteMode = ref(false)
-const selectedDeleteFileIds = ref<string[]>([])
-const batchDeleting = ref(false)
-
-// 全量 Qdrant 切片缓存（解决 300+ 页大 PDF 仅显示前 24 个摘要节点问题）
+// 全量 Qdrant 切片缓存（兼容历史 24 节点旧文档汇总统计）
 const fullChunksCache = ref<Record<string, FileChunkItem[]>>({})
-const loadingFullChunksId = ref<string | null>(null)
 
-// 沉浸式阅读模式
+// 沉浸式阅读模式与思维导图弹窗
 const immersiveOpen = ref(false)
-
-// AI 导读卡片状态
-const aiDigestExpanded = ref(true)
-const aiDigestRefreshing = ref(false)
-const aiDigestCache = ref<
-  Record<string, { coreTheme: string; takeaways: string[]; updatedAt: string }>
->({})
-const quickQuizLoading = ref(false)
 const mindmapVisible = ref(false)
 
-// 学习状态 & 重点本 & 本地编辑草稿
-const studyStatusMap = ref<Record<string, SectionStudyStatus>>({})
+// 重点本 & 本地历史草稿
 const highlights = ref<KbHighlightBookmark[]>([])
 const highlightsDrawerOpen = ref(false)
 const localDrafts = ref<Record<string, LocalDocDraft>>({})
 const viewingDraftMode = ref(true)
-
-// 类飞书编辑模式状态
-const isEditing = ref(false)
-const editorCompRef = ref<any>(null)
-const editInitialMarkdown = ref('')
-const editInitialHtml = ref<string | null>(null)
-const editorRestoreSeq = ref(0)
-const liveEditHeadings = ref<EditableOutlineHeading[]>([])
-const activeEditHeadingId = ref<string | null>(null)
 
 // 拖拽批量上传 & 原件管理状态
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -303,23 +180,6 @@ const aggregatedDocs = computed<AggregatedDoc[]>(() =>
   }),
 )
 
-const deletableDocs = computed(() => aggregatedDocs.value.filter((d) => Boolean(d.fileId)))
-
-const allDeletableSelected = computed(
-  () =>
-    deletableDocs.value.length > 0 &&
-    deletableDocs.value.every((d) => d.fileId && selectedDeleteFileIds.value.includes(d.fileId)),
-)
-
-const visibleActiveSections = computed<DocSection[]>(() => {
-  if (!activeDoc.value) return []
-  return activeDoc.value.sections.slice(0, visibleSectionLimit.value)
-})
-
-const hasMoreVisibleSections = computed(() =>
-  Boolean(activeDoc.value && visibleSectionLimit.value < activeDoc.value.sections.length),
-)
-
 const totalDeduplicatedNodes = computed(() =>
   aggregatedDocs.value.reduce((sum, d) => sum + d.deduplicatedSectionCount, 0),
 )
@@ -342,18 +202,6 @@ const vectorReadyStats = computed(() => {
   }
 })
 
-const overallMasteryStats = computed(() => {
-  const allSections = aggregatedDocs.value.flatMap((d) => d.sections)
-  const total = allSections.length
-  if (total === 0) return { mastered: 0, total: 0, percent: 0 }
-  const mastered = allSections.filter((s) => studyStatusMap.value[s.id] === 'MASTERED').length
-  return {
-    mastered,
-    total,
-    percent: Math.round((mastered / total) * 100),
-  }
-})
-
 const activeDoc = computed<AggregatedDoc | null>(() => {
   if (aggregatedDocs.value.length === 0) return null
   if (activeDocKey.value) {
@@ -368,74 +216,11 @@ const activeDocDraft = computed<LocalDocDraft | null>(() => {
   return localDrafts.value[activeDoc.value.docKey] || null
 })
 
-const activeSourceFileMeta = computed<KbSourceFileItem | null>(() => {
-  const fid = activeDoc.value?.fileId
-  if (!fid) return null
-  return files.value.find((f) => f.id === fid) || null
-})
-
-const activeDocDigest = computed(() => {
-  const doc = activeDoc.value
-  if (!doc) return { coreTheme: '', takeaways: [] as string[], fromAi: false }
-  const cached = aiDigestCache.value[doc.docKey]
-  if (cached) {
-    return { coreTheme: cached.coreTheme, takeaways: cached.takeaways, fromAi: true }
-  }
-  return { coreTheme: doc.coreTheme, takeaways: doc.takeaways, fromAi: false }
-})
-
-const activeSectionIndex = computed(() => {
-  if (!activeDoc.value || !activeSectionId.value) return -1
-  return activeDoc.value.sections.findIndex((s) => s.id === activeSectionId.value)
-})
-
-const activeSectionObj = computed<DocSection | null>(() => {
-  if (!activeDoc.value) return null
-  if (activeSectionIndex.value >= 0) {
-    return activeDoc.value.sections[activeSectionIndex.value]
-  }
-  return activeDoc.value.sections[0] || null
-})
-
-const prevSection = computed<DocSection | null>(() => {
-  if (!activeDoc.value || activeSectionIndex.value <= 0) return null
-  return activeDoc.value.sections[activeSectionIndex.value - 1] || null
-})
-
-const nextSection = computed<DocSection | null>(() => {
-  if (!activeDoc.value || activeSectionIndex.value < 0) return null
-  return activeDoc.value.sections[activeSectionIndex.value + 1] || null
-})
-
 const activeTaskList = computed(() =>
   Object.values(activeTasks.value).filter(
     (t) => t.status === 'QUEUED' || t.status === 'RUNNING',
   ),
 )
-
-const highlightChunkSet = computed(() => new Set(highlights.value.map((h) => h.chunkId)))
-
-function filteredSectionsForDoc(doc: AggregatedDoc): DocSection[] {
-  const kw = outlineKeyword.value.trim().toLowerCase()
-  return doc.sections.filter((sec) => {
-    if (statusFilter.value === 'MASTERED' && studyStatusMap.value[sec.id] !== 'MASTERED') {
-      return false
-    }
-    if (statusFilter.value === 'READING') {
-      const st = getSectionStatus(sec.id)
-      if (st !== 'READING') return false
-    }
-    if (!kw) return true
-    if (sec.title.toLowerCase().includes(kw)) return true
-    return sec.chunks.some((c) => c.cleanedMarkdown.toLowerCase().includes(kw))
-  })
-}
-
-function getSectionStatus(sectionId: string): SectionStudyStatus {
-  if (studyStatusMap.value[sectionId]) return studyStatusMap.value[sectionId]
-  if (activeSectionId.value === sectionId) return 'READING'
-  return 'UNREAD'
-}
 
 /* ============================================================================
  * 格式化与视觉辅助函数
@@ -456,27 +241,6 @@ function formatSize(bytes: number): string {
 function formatTime(raw: string | null): string {
   if (!raw) return '—'
   return raw.replace('T', ' ').slice(0, 19)
-}
-
-function stage1Label(
-  status: string,
-): { text: string; type: 'info' | 'warning' | 'success' | 'danger' | 'primary' } {
-  switch (status) {
-    case 'UPLOADED':
-      return { text: '已留存原件（待解析）', type: 'primary' }
-    case 'QUEUED':
-      return { text: '排队中', type: 'info' }
-    case 'PARSING':
-      return { text: '解析中', type: 'warning' }
-    case 'INDEXING':
-      return { text: '向量索引中', type: 'warning' }
-    case 'COMPLETED':
-      return { text: '可检索问答', type: 'success' }
-    case 'FAILED':
-      return { text: '解析失败', type: 'danger' }
-    default:
-      return { text: status, type: 'info' }
-  }
 }
 
 function stage2Label(status: string): string {
@@ -530,11 +294,9 @@ async function loadData() {
     files.value = fileList
     outlineTree.value = outline.tree
 
-    // 恢复本地学习状态、重点本与编辑草稿
-    studyStatusMap.value = loadStudyStatusMap(kbId.value)
+    // 恢复本地重点本与草稿
     highlights.value = loadKbHighlights(kbId.value)
     localDrafts.value = loadLocalDocDrafts(kbId.value)
-    aiDigestCache.value = loadAiDigestCache(kbId.value)
 
     syncActiveDocSelection()
 
@@ -566,8 +328,6 @@ function syncActiveDocSelection() {
     : undefined
   const target = existing || docs.find((d) => d.sections.length > 0) || docs[0]
   activeDocKey.value = target.docKey
-  expandedDocKeys.value = { [target.docKey]: true }
-  visibleSectionLimit.value = 28
   if (
     !activeSectionId.value ||
     !target.sections.some((s) => s.id === activeSectionId.value)
@@ -575,308 +335,43 @@ function syncActiveDocSelection() {
     activeSectionId.value = target.sections[0]?.id || null
   }
   void ensureFullChunksLoaded(target)
-  void nextTick(() => {
-    setupScrollSpy()
-  })
 }
 
 async function ensureFullChunksLoaded(doc: AggregatedDoc | null) {
   if (!doc || !doc.fileId || !kbId.value) return
   if (doc.stage1Status !== 'COMPLETED') return
-  // 仅对历史被 24 节点硬截断的超长旧文档启用 Qdrant 全量切片兜底，避免带 overlap 的 RAG 切片污染新版无重叠正文
   if (!needsLegacyChunkFallback(doc)) return
   if (fullChunksCache.value[doc.fileId] !== undefined) return
-  loadingFullChunksId.value = doc.fileId
   try {
     const res = await fetchKbFileChunks(kbId.value, doc.fileId)
     fullChunksCache.value = {
       ...fullChunksCache.value,
       [doc.fileId]: res.chunks || [],
     }
-    void nextTick(() => {
-      const refreshed = activeDoc.value
-      if (
-        refreshed &&
-        refreshed.fileId === doc.fileId &&
-        refreshed.sections.length > 0 &&
-        (!activeSectionId.value || !refreshed.sections.some((s) => s.id === activeSectionId.value))
-      ) {
-        activeSectionId.value = refreshed.sections[0].id
-      }
-      setupScrollSpy()
-    })
   } catch {
-    // 若 Qdrant 无数据或服务离线则静默降级使用现有 kb_node 目录树
     fullChunksCache.value = {
       ...fullChunksCache.value,
       [doc.fileId]: [],
     }
-  } finally {
-    if (loadingFullChunksId.value === doc.fileId) {
-      loadingFullChunksId.value = null
-    }
-  }
-}
-
-function toggleBatchDeleteMode() {
-  batchDeleteMode.value = !batchDeleteMode.value
-  selectedDeleteFileIds.value = []
-}
-
-function toggleSelectDeleteFile(fileId: string | null) {
-  if (!fileId) return
-  if (selectedDeleteFileIds.value.includes(fileId)) {
-    selectedDeleteFileIds.value = selectedDeleteFileIds.value.filter((id) => id !== fileId)
-  } else {
-    selectedDeleteFileIds.value = [...selectedDeleteFileIds.value, fileId]
-  }
-}
-
-function toggleSelectAllDeleteFiles() {
-  if (allDeletableSelected.value) {
-    selectedDeleteFileIds.value = []
-  } else {
-    selectedDeleteFileIds.value = deletableDocs.value
-      .map((d) => d.fileId)
-      .filter((id): id is string => Boolean(id))
-  }
-}
-
-async function confirmBatchDeleteFiles() {
-  const ids = [...selectedDeleteFileIds.value]
-  if (ids.length === 0 || batchDeleting.value) return
-  try {
-    await ElMessageBox.confirm(
-      '确定要从当前课程知识库中彻底删除所选文档吗？该操作将同步清除对应的所有知识切片与向量检索数据，且不可恢复',
-      `确认批量删除 ${ids.length} 份文档`,
-      {
-        confirmButtonText: '确认删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-        confirmButtonClass: 'el-button--danger',
-      },
-    )
-  } catch {
-    return
-  }
-
-  batchDeleting.value = true
-  let okCount = 0
-  let failMsg = ''
-  try {
-    for (const fid of ids) {
-      try {
-        await deleteKbSourceFile(kbId.value, fid, true)
-        okCount++
-        const nextCache = { ...fullChunksCache.value }
-        delete nextCache[fid]
-        fullChunksCache.value = nextCache
-        const draftCopy = { ...localDrafts.value }
-        delete draftCopy[`file:${fid}`]
-        localDrafts.value = draftCopy
-      } catch (err) {
-        failMsg = extractApiError(err, '部分文档删除失败')
-      }
-    }
-    saveLocalDocDrafts(kbId.value, localDrafts.value)
-    batchDeleteMode.value = false
-    selectedDeleteFileIds.value = []
-    if (okCount > 0) {
-      ElMessage.success(`已彻底删除 ${okCount} 份文档及其关联切片与向量数据`)
-    }
-    if (failMsg) {
-      ElMessage.warning(failMsg)
-    }
-    await loadData()
-  } finally {
-    batchDeleting.value = false
-  }
-}
-
-function selectAccordionDoc(doc: AggregatedDoc) {
-  if (batchDeleteMode.value) {
-    toggleSelectDeleteFile(doc.fileId)
-    return
-  }
-  if (isEditing.value && activeDocKey.value !== doc.docKey) {
-    isEditing.value = false
-  }
-  const isSame = activeDocKey.value === doc.docKey
-  activeDocKey.value = doc.docKey
-  if (isSame) {
-    expandedDocKeys.value = {
-      ...expandedDocKeys.value,
-      [doc.docKey]: !expandedDocKeys.value[doc.docKey],
-    }
-  } else {
-    // 手风琴效果：平滑展开当前点击文件并收起其他文件
-    expandedDocKeys.value = { [doc.docKey]: true }
-    visibleSectionLimit.value = 28
-    activeSectionId.value = doc.sections[0]?.id || null
-    showFilteredTocDrawer.value = false
-    void ensureFullChunksLoaded(doc)
-    void nextTick(() => {
-      readerScrollRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
-      setupScrollSpy()
-    })
-  }
-}
-
-function setupScrollSpy() {
-  scrollSpyObserver?.disconnect()
-  scrollSpyObserver = null
-  sentinelObserver?.disconnect()
-  sentinelObserver = null
-  if (isEditing.value || activeTab.value !== 'dual') return
-  const rootEl = readerScrollRef.value
-  if (!rootEl) return
-
-  // 长文档底部分块懒加载哨兵（每次平滑追加 24 节，防止 1000+ 切片卡顿）
-  if (loadMoreSentinelRef.value && activeDoc.value) {
-    sentinelObserver = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting) && activeDoc.value) {
-          visibleSectionLimit.value = Math.min(
-            activeDoc.value.sections.length,
-            visibleSectionLimit.value + 24,
-          )
-        }
-      },
-      { root: rootEl, rootMargin: '360px 0px' },
-    )
-    sentinelObserver.observe(loadMoreSentinelRef.value)
-  }
-
-  const targets = rootEl.querySelectorAll<HTMLElement>('[data-section-anchor]')
-  if (targets.length === 0) return
-
-  scrollSpyObserver = new IntersectionObserver(
-    (entries) => {
-      if (Date.now() < suppressScrollSpyUntil) return
-      // 选取进入视口上部区域最靠前的章节
-      const visible = entries
-        .filter((e) => e.isIntersecting)
-        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
-      if (visible.length > 0) {
-        const secId = visible[0].target.getAttribute('data-section-anchor')
-        if (secId && secId !== activeSectionId.value) {
-          activeSectionId.value = secId
-          scrollSidebarActiveIntoView(secId)
-        }
-      }
-    },
-    {
-      root: rootEl,
-      rootMargin: '-8% 0px -68% 0px',
-      threshold: [0, 0.25],
-    },
-  )
-
-  targets.forEach((el) => scrollSpyObserver?.observe(el))
-}
-
-function scrollSidebarActiveIntoView(sectionId: string) {
-  const sidebar = sidebarScrollRef.value
-  if (!sidebar) return
-  const item = sidebar.querySelector<HTMLElement>(`[data-outline-item="${sectionId}"]`)
-  if (!item) return
-  const sRect = sidebar.getBoundingClientRect()
-  const iRect = item.getBoundingClientRect()
-  if (iRect.top < sRect.top + 24 || iRect.bottom > sRect.bottom - 24) {
-    item.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }
 }
 
 function jumpToSection(sectionId: string, docKey?: string) {
   if (docKey && docKey !== activeDocKey.value) {
     activeDocKey.value = docKey
-    expandedDocKeys.value = { [docKey]: true }
-    viewingDraftMode.value = false
-    visibleSectionLimit.value = 28
-  } else if (activeDocDraft.value && viewingDraftMode.value) {
-    // 若当前在查看本地修订草稿视图，则切回带锚点的原切片连续流以便精准定位
-    viewingDraftMode.value = false
   }
-
-  // 若目标章节位于懒加载窗口之后，立即扩展窗口以便平滑跳转至任意页码
+  activeSectionId.value = sectionId
   const targetDoc =
     (docKey ? aggregatedDocs.value.find((d) => d.docKey === docKey) : activeDoc.value) || null
-  if (targetDoc) {
-    const idx = targetDoc.sections.findIndex((s) => s.id === sectionId)
-    if (idx >= 0 && idx + 8 > visibleSectionLimit.value) {
-      visibleSectionLimit.value = Math.min(targetDoc.sections.length, idx + 14)
-    }
+  const sec = targetDoc?.sections.find((s) => s.id === sectionId)
+  if (targetDoc?.fileId) {
+    openSourcePreviewAt(targetDoc.fileId, sec?.chunks?.[0]?.pageNo || 1)
   }
-
-  activeSectionId.value = sectionId
-  suppressScrollSpyUntil = Date.now() + 900
-
-  void nextTick(() => {
-    const rootEl = readerScrollRef.value
-    const target = rootEl?.querySelector<HTMLElement>(`[data-section-anchor="${sectionId}"]`)
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      triggerHeadingFlash(sectionId)
-    }
-    scrollSidebarActiveIntoView(sectionId)
-    setupScrollSpy()
-  })
-}
-
-function triggerHeadingFlash(sectionId: string) {
-  flashSectionId.value = sectionId
-  if (flashTimer) window.clearTimeout(flashTimer)
-  flashTimer = window.setTimeout(() => {
-    if (flashSectionId.value === sectionId) {
-      flashSectionId.value = null
-    }
-  }, 1500)
 }
 
 /* ============================================================================
- * 学习状态、重点本与段落级 AI 交互（全部真实生效）
+ * 重点本与 AI 问答联动
  * ============================================================================ */
-
-function toggleSectionMastered(sectionId: string) {
-  const current = studyStatusMap.value[sectionId]
-  const next: SectionStudyStatus = current === 'MASTERED' ? 'READING' : 'MASTERED'
-  studyStatusMap.value = { ...studyStatusMap.value, [sectionId]: next }
-  saveStudyStatusMap(kbId.value, studyStatusMap.value)
-  ElMessage.success(next === 'MASTERED' ? '已标记本节为「已掌握」' : '已切换为「学习中」')
-}
-
-function toggleHighlightChunk(section: DocSection, chunk: DocChunkItem) {
-  if (!activeDoc.value) return
-  const existingIdx = highlights.value.findIndex((h) => h.chunkId === chunk.chunkId)
-  if (existingIdx >= 0) {
-    highlights.value = highlights.value.filter((h) => h.chunkId !== chunk.chunkId)
-    saveKbHighlights(kbId.value, highlights.value)
-    ElMessage.info('已从重点本移除该段摘录')
-    return
-  }
-  const plainExcerpt = chunk.cleanedMarkdown
-    .replace(/[#>*`_]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 180)
-
-  const item: KbHighlightBookmark = {
-    id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    kbId: kbId.value,
-    docKey: activeDoc.value.docKey,
-    filename: activeDoc.value.filename,
-    sectionId: section.id,
-    sectionTitle: section.title,
-    chunkId: chunk.chunkId,
-    pageNo: chunk.pageNo,
-    locationLabel: chunk.locationLabel,
-    excerpt: plainExcerpt || section.title,
-    createdAt: new Date().toISOString(),
-  }
-  highlights.value = [item, ...highlights.value]
-  saveKbHighlights(kbId.value, highlights.value)
-  ElMessage.success('已加入「课程重点本」')
-}
 
 function removeHighlight(id: string) {
   highlights.value = highlights.value.filter((h) => h.id !== id)
@@ -887,26 +382,6 @@ function askAiAboutKb(nodeId?: string) {
   const query: Record<string, string> = { kbId: kbId.value }
   if (nodeId) query.kbNodeId = nodeId
   void router.push({ name: 'assistant', query })
-}
-
-async function askAiAboutChunk(section: DocSection, chunk: DocChunkItem) {
-  if (!activeDoc.value) return
-  try {
-    const session = await createChatSession({
-      title: `精讲：${section.title}`.slice(0, 60),
-      contextType: 'KB_NODE',
-      kbId: kbId.value,
-      kbNodeId: chunk.chunkId,
-      strictKbMode: false,
-    })
-    const snippet = chunk.cleanedMarkdown.slice(0, 900)
-    const prompt = `我正在学习《${activeDoc.value.filename}》的「${section.title}」（${chunk.locationLabel}），请结合知识库为我深入拆解以下段落的核心原理、易错点并举一个直观例子：\n\n> ${snippet}`
-    storePendingAutoPrompt(session.id, prompt)
-    await router.push({ name: 'assistant', query: { sessionId: session.id } })
-  } catch (error) {
-    ElMessage.warning(extractApiError(error, '创建段落问答会话失败，将跳转至知识库问答'))
-    askAiAboutKb(chunk.chunkId)
-  }
 }
 
 async function askAiAboutDoc(customPrompt?: string) {
@@ -933,103 +408,6 @@ async function askAiAboutDoc(customPrompt?: string) {
   }
 }
 
-async function handleAiRefreshDigest() {
-  const doc = activeDoc.value
-  if (!doc || aiDigestRefreshing.value) return
-  aiDigestRefreshing.value = true
-  try {
-    const session = await createChatSession({
-      title: `AI 导读提炼：${doc.filename}`.slice(0, 60),
-      contextType: 'KNOWLEDGE_BASE',
-      kbId: kbId.value,
-      strictKbMode: false,
-    })
-    const sampleOutline = doc.sections
-      .slice(0, 8)
-      .map((s) => `- ${s.title}：${s.chunks[0]?.cleanedMarkdown.slice(0, 140) || ''}`)
-      .join('\n')
-    const prompt = `请为课程文档《${doc.filename}》生成简明导读。严格按以下格式输出（共 4 行，不要输出其他废话）：\n主题：<一句话概括全文核心>\n1. <核心要点1>\n2. <核心要点2>\n3. <核心要点3>\n\n章节摘录：\n${sampleOutline}`
-
-    let fullText = ''
-    await streamChatMessage(
-      session.id,
-      { content: prompt, strictKbMode: false, topK: 4 },
-      {
-        onDelta: (d) => {
-          if (d.content) fullText += d.content
-        },
-        onDone: (done) => {
-          if (done.content) fullText = done.content
-        },
-      },
-    )
-
-    const lines = fullText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean)
-    const themeLine = lines.find((l) => /^主题[:：]/.test(l))
-    const coreTheme = themeLine
-      ? themeLine.replace(/^主题[:：]\s*/, '')
-      : doc.coreTheme
-    const bullets = lines
-      .filter((l) => /^(\d+\.|[-*•])\s*/.test(l))
-      .map((l) => l.replace(/^(\d+\.|[-*•])\s*/, '').trim())
-      .slice(0, 3)
-
-    if (bullets.length > 0) {
-      aiDigestCache.value = {
-        ...aiDigestCache.value,
-        [doc.docKey]: {
-          coreTheme,
-          takeaways: bullets,
-          updatedAt: new Date().toISOString(),
-        },
-      }
-      saveAiDigestCache(kbId.value, aiDigestCache.value)
-      ElMessage.success('已完成 AI 全文导读深度提炼')
-    } else {
-      ElMessage.info('AI 返回内容已保存在问答会话中')
-    }
-  } catch (error) {
-    ElMessage.warning(
-      extractApiError(error, 'AI 导读提炼失败，请确认已配置可用对话模型'),
-    )
-  } finally {
-    aiDigestRefreshing.value = false
-  }
-}
-
-async function handleQuickQuiz() {
-  const doc = activeDoc.value
-  if (!doc || quickQuizLoading.value) return
-  quickQuizLoading.value = true
-  try {
-    const nodeIds = doc.sections.slice(0, 12).map((s) => s.anchorChunkId)
-    const result = await generateExamPaper({
-      kbId: kbId.value,
-      title: `${doc.filename.replace(/\.[^.]+$/, '')} · 随堂自测 (3题)`,
-      description: `基于《${doc.filename}》核心章节自动生成的 3 题随堂速测`,
-      kbNodeIds: nodeIds.length > 0 ? nodeIds : undefined,
-      generationMode: 'HYBRID',
-      multiChoicePolicy: 'HALF_ON_PARTIAL',
-      specs: [
-        { questionType: 'SINGLE_CHOICE', difficulty: 'MEDIUM', count: 2, score: 10 },
-        { questionType: 'SHORT_ANSWER', difficulty: 'MEDIUM', count: 1, score: 20 },
-      ],
-      durationMinutes: 15,
-    })
-    ElMessage.success('随堂自测（3题）已生成，正在进入试卷预览')
-    await router.push({ name: 'exam-preview', params: { paperId: result.paper.id } })
-  } catch (error) {
-    ElMessage.error(
-      extractApiError(error, '生成随堂自测失败，请先确认已配置 AI 模型或前往「智能组卷」'),
-    )
-  } finally {
-    quickQuizLoading.value = false
-  }
-}
-
 function handleAskAiMindmap() {
   const doc = activeDoc.value
   if (!doc) return
@@ -1041,79 +419,6 @@ function handleAskAiMindmap() {
   void askAiAboutDoc(
     `请基于文档《${doc.filename}》的现有章节结构，为我拓展一份更细粒度的树状复习思维导图（包含核心概念、公式与高频考点标注）：\n\n${outlineSummary}`,
   )
-}
-
-/* ============================================================================
- * 类飞书编辑模式切换与大纲同步
- * ============================================================================ */
-
-function enterEditMode(appendNewSection = false) {
-  if (!canEditKb.value) {
-    ElMessage.warning('您当前仅有只读权限，无法编辑该知识库文档')
-    return
-  }
-  const doc = activeDoc.value
-  if (!doc) {
-    ElMessage.info('请先上传并解析至少一份课程文档')
-    activeTab.value = 'files'
-    return
-  }
-  activeTab.value = 'dual'
-  const existingDraft = localDrafts.value[doc.docKey]
-  let md = existingDraft?.markdown ?? serializeDocToMarkdown(doc)
-  if (appendNewSection) {
-    md = `${md.trimEnd()}\n\n## 新建复习章节\n\n在此整理补充笔记，或输入 \`/\` 唤起 AI 对照表与要点提取指令。\n`
-    editInitialHtml.value = null
-  } else {
-    editInitialHtml.value = existingDraft?.html || null
-  }
-  editInitialMarkdown.value = md
-  isEditing.value = true
-  scrollSpyObserver?.disconnect()
-}
-
-function handleEditorAutoSave(payload: EditorSavePayload) {
-  const doc = activeDoc.value
-  if (!doc) return
-  const now = new Date()
-  const stamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
-  localDrafts.value = {
-    ...localDrafts.value,
-    [doc.docKey]: { markdown: payload.markdown, html: payload.html, updatedAt: stamp },
-  }
-  saveLocalDocDrafts(kbId.value, localDrafts.value)
-}
-
-function handleEditorSaveAndExit(payload: EditorSavePayload) {
-  handleEditorAutoSave(payload)
-  isEditing.value = false
-  viewingDraftMode.value = true
-  ElMessage.success('文档修改已保存至本地工作区，退出编辑模式')
-  void nextTick(() => setupScrollSpy())
-}
-
-function handleEditorCancel() {
-  isEditing.value = false
-  void nextTick(() => setupScrollSpy())
-}
-
-function handleRestoreOriginalDoc() {
-  const doc = activeDoc.value
-  if (!doc) return
-  const copy = { ...localDrafts.value }
-  delete copy[doc.docKey]
-  localDrafts.value = copy
-  saveLocalDocDrafts(kbId.value, copy)
-  editInitialMarkdown.value = serializeDocToMarkdown(doc)
-  editInitialHtml.value = null
-  editorRestoreSeq.value += 1
-  viewingDraftMode.value = false
-  ElMessage.success('已还原为后端原始解析文档')
-}
-
-function handleEditHeadingClick(heading: EditableOutlineHeading) {
-  activeEditHeadingId.value = heading.id
-  editorCompRef.value?.scrollToLine(heading.lineIndex)
 }
 
 /* ============================================================================
@@ -1374,33 +679,6 @@ function vectorIndexBadge(status: string): { type: 'success' | 'warning' | 'dang
   return { type: 'info', text: '待解析索引' }
 }
 
-async function handleReaderContentClick(evt: MouseEvent) {
-  const target = evt.target as HTMLElement | null
-  const copyBtn = target?.closest<HTMLButtonElement>('[data-copy-code]')
-  if (!copyBtn) return
-  evt.stopPropagation()
-  const codeText = copyBtn.closest('.md-code-wrap')?.querySelector('pre code')?.textContent ?? ''
-  if (!codeText) return
-  try {
-    await navigator.clipboard.writeText(codeText)
-    copyBtn.classList.add('is-copied')
-    copyBtn.innerHTML = '<span>已复制 ✓</span>'
-    window.setTimeout(() => {
-      copyBtn.classList.remove('is-copied')
-      copyBtn.innerHTML = '<span>复制代码</span>'
-    }, 2000)
-  } catch {
-    ElMessage.warning('复制代码失败，请手动选中复制')
-  }
-}
-
-watch([activeTab, isEditing, viewingDraftMode, activeDocKey, visibleSectionLimit, outlineTree], () => {
-  void nextTick(() => {
-    setupScrollSpy()
-    void hydrateAuthorizedImagesInElement(readerScrollRef.value)
-  })
-})
-
 function openSourcePreviewAt(fileId: string, pageNo = 1) {
   previewJumpFileId.value = fileId
   previewJumpPage.value = Math.max(1, pageNo || 1)
@@ -1414,19 +692,6 @@ function syncPreviewJumpFromRoute() {
   if (qFileId) {
     openSourcePreviewAt(qFileId, Number.isFinite(qPage) && qPage >= 1 ? qPage : 1)
   }
-}
-
-function handlePreviewAskAi(payload: {
-  text: string
-  fileId: string
-  filename: string
-  pageNo: number
-  locationLabel: string
-}) {
-  const snippet = payload.text.slice(0, 1200)
-  const prompt = `请结合原件《${payload.filename}》（${payload.locationLabel}）中的以下内容为我详细解释原理与考点：\n\n> ${snippet}`
-  storePendingAutoPrompt(kbId.value, prompt)
-  void router.push({ path: '/assistant', query: { kbId: kbId.value } })
 }
 
 function handleHighlightDrawerJump(item: KbHighlightBookmark) {
@@ -1504,9 +769,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unsubscribeTasks?.()
-  scrollSpyObserver?.disconnect()
-  sentinelObserver?.disconnect()
-  if (flashTimer) window.clearTimeout(flashTimer)
 })
 </script>
 

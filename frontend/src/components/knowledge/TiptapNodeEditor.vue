@@ -760,7 +760,7 @@ async function handleApplyImageEdit(result: ImageEditResult) {
   uploadingImage.value = true
   try {
     // 将 Canvas 编辑后的图片上传为新的 MinIO 对象，避免把大体积 base64 写入数据库
-    const blob = await (await fetch(result.dataUrl)).blob()
+    const blob = await (await fetch(result.src)).blob()
     const uploaded = await uploadKbImage(props.kbId, blob, 'edited-image.png')
     editor.value
       .chain()
@@ -772,7 +772,7 @@ async function handleApplyImageEdit(result: ImageEditResult) {
           assetUrl: uploaded.url,
           alt: result.caption || '知识文档图片',
           caption: result.caption,
-          widthPct: result.widthPct,
+          widthPct: result.widthPercent,
         })
         return true
       })

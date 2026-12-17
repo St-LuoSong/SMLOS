@@ -72,6 +72,13 @@
 
 ## 2. 已完成任务记录（Changelog）
 
+### 2026-12-17
+
+- **热修：修复 PDF 缩略图懒加载崩溃、启用严格 `vue-tsc` 并全量清零前端历史 TS 告警（`TASK-019`）**
+  - **根因定位**：`dc85152` 在 `PdfPreviewPane.vue` 缩略图 `<canvas>` 的 `aspectRatio` 绑定中误引用了未定义变量 `defaultPageSize`（实际声明为 `basePageDims`），导致 PDF 元数据加载完成进入首次渲染时立即抛出 `TypeError`，阻断整棵预览组件挂载与页面渲染；同时因 `frontend/tsconfig.json` 采用 `"files": []` 的项目引用结构，原 `vue-tsc --noEmit` 未传 `-p tsconfig.app.json` 实际跳过源码检查。
+  - **修复与清理**：修正 `PdfPreviewPane.vue` 缩略图 `aspectRatio`、任务取消、视口优先渲染与局部滚动同步；补全 `frontend/package.json` 的 `build`/`type-check` 为 `vue-tsc -p tsconfig.app.json --noEmit`；顺带修复 `TiptapNodeEditor.vue` 图片编辑保存字段名不匹配 Bug（`src`/`widthPercent`）、`KnowledgeExportDialog.vue` `sourceAnchors` 映射、`WorkgroupView.vue` `PaperSummaryItem`、`DashboardView.vue` 健康探针类型、`ProviderCenterView.vue` 未使用导入，并清理 `KnowledgeDetailView.vue` 在 M4 2-Tab 重构后遗留的 738 行死代码。
+  - **验证结果**：`npm --prefix frontend run build`（`vue-tsc -p tsconfig.app.json --noEmit && vite build`）全量 **0 错误通过**（`29.63s`）。
+
 ### 2026-12-13
 
 - **`TASK-021` 完成：文档模板库基础设施、文本型独立化与纯表格型（Univer）引擎接入（`REQ-008` / `REQ-009` / `ADR-016`）**
