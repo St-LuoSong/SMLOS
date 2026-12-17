@@ -1,0 +1,7 @@
+MIT License
+
+Copyright (c) skywind3000 / Linwei (https://github.com/skywind3000/ECDICT)
+
+The bundled file ecdict_exam_subset.csv.gz is a filtered exam-tagged subset
+(cet4, cet6, ky, ielts, toefl, zk, gk, gre) derived from ECDICT under the MIT License.
+Reproducible via scripts/build_ecdict_subset.py.

@@ -8,6 +8,7 @@ import {
   FileCheck2,
   FolderKanban,
   Home,
+  Languages,
   ListChecks,
   PanelLeftClose,
   PanelLeftOpen,
@@ -97,7 +98,10 @@ const navGroups = computed<NavGroup[]>(() => [
   },
   {
     title: 'AI 学习',
-    items: [{ label: 'AI 助手', to: '/assistant', icon: Bot, badge: 'RAG', badgeType: 'accent' }],
+    items: [
+      { label: 'AI 助手', to: '/assistant', icon: Bot, badge: 'RAG', badgeType: 'accent' },
+      { label: '英语学习', to: '/english', icon: Languages, badge: 'NEW', badgeType: 'accent' },
+    ],
   },
   {
     title: '协作空间',

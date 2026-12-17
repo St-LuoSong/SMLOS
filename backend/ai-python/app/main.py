@@ -20,6 +20,12 @@ from app.services.parser import ProviderRuntime
 from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
 from app.services.stage2_deepen import reorganize_single_node
 from app.services.vision_enhance import estimate_vision_enhance, explain_crop_with_vision
+from app.services.vocab_ai import (
+    generate_vocab_kb_sentences,
+    generate_vocab_micro_story,
+    generate_vocab_word_assist,
+)
+from app.services.vocab_extract import extract_vocab_candidates_from_passages
 from app.services.vector_store import (
     delete_vectors_by_file,
     delete_vectors_by_kb,
@@ -776,3 +782,120 @@ async def internal_recognize_exam_template(payload: ExamTemplateRecognizeRequest
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class VocabExtractPassage(BaseModel):
+    filename: str = "知识库文档"
+    page_no: int | None = None
+    text: str = ""
+
+
+class VocabExtractFileMeta(BaseModel):
+    file_id: str
+    filename: str = "课程资料"
+
+
+class VocabExtractRequest(BaseModel):
+    kb_id: str | None = None
+    passages: list[VocabExtractPassage] = Field(default_factory=list)
+    file_metas: list[VocabExtractFileMeta] = Field(default_factory=list)
+    max_candidates: int = Field(default=500, ge=20, le=1200)
+
+
+@app.post("/internal/v1/vocab/extract-from-texts", dependencies=[Depends(verify_internal_token)])
+async def internal_extract_vocab_from_texts(payload: VocabExtractRequest) -> dict[str, Any]:
+    return extract_vocab_candidates_from_passages(
+        passages=[p.model_dump() for p in payload.passages],
+        kb_id=payload.kb_id,
+        file_metas=[f.model_dump() for f in payload.file_metas],
+        max_candidates=payload.max_candidates,
+    )
+
+
+class VocabWordAssistRequest(BaseModel):
+    word: str = Field(min_length=1, max_length=64)
+    phonetic: str = ""
+    translation: str = ""
+    definition: str = ""
+    content_type: str = "MNEMONIC"
+    chat_provider: ChatProviderPayload
+
+
+class VocabStoryWordPayload(BaseModel):
+    word: str
+    translation: str = ""
+
+
+class VocabMicroStoryRequest(BaseModel):
+    words: list[VocabStoryWordPayload] = Field(min_length=1, max_length=20)
+    chat_provider: ChatProviderPayload
+
+
+class VocabKbSentencesRequest(BaseModel):
+    word: str = Field(min_length=1, max_length=64)
+    translation: str = ""
+    kb_id: str
+    kb_name: str = ""
+    node_snippets: list[str] = Field(default_factory=list)
+    chat_provider: ChatProviderPayload
+    embedding_provider: ProviderRuntimePayload | None = None
+
+
+@app.post("/internal/v1/vocab/ai-word-assist", dependencies=[Depends(verify_internal_token)])
+async def internal_vocab_word_assist(payload: VocabWordAssistRequest) -> dict[str, Any]:
+    chat_runtime = ChatProviderRuntime(
+        litellm_model=payload.chat_provider.litellm_model,
+        api_base=payload.chat_provider.api_base,
+        api_key=payload.chat_provider.api_key,
+        supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+    )
+    return await generate_vocab_word_assist(
+        word=payload.word,
+        phonetic=payload.phonetic,
+        translation=payload.translation,
+        definition=payload.definition,
+        content_type=payload.content_type,
+        chat_provider=chat_runtime,
+    )
+
+
+@app.post("/internal/v1/vocab/ai-story", dependencies=[Depends(verify_internal_token)])
+async def internal_vocab_micro_story(payload: VocabMicroStoryRequest) -> dict[str, Any]:
+    chat_runtime = ChatProviderRuntime(
+        litellm_model=payload.chat_provider.litellm_model,
+        api_base=payload.chat_provider.api_base,
+        api_key=payload.chat_provider.api_key,
+        supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+    )
+    return await generate_vocab_micro_story(
+        words=[w.model_dump() for w in payload.words],
+        chat_provider=chat_runtime,
+    )
+
+
+@app.post("/internal/v1/vocab/ai-kb-sentences", dependencies=[Depends(verify_internal_token)])
+async def internal_vocab_kb_sentences(payload: VocabKbSentencesRequest) -> dict[str, Any]:
+    chat_runtime = ChatProviderRuntime(
+        litellm_model=payload.chat_provider.litellm_model,
+        api_base=payload.chat_provider.api_base,
+        api_key=payload.chat_provider.api_key,
+        supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+    )
+    emb_runtime = (
+        ProviderRuntime(
+            litellm_model=payload.embedding_provider.litellm_model,
+            api_base=payload.embedding_provider.api_base,
+            api_key=payload.embedding_provider.api_key,
+        )
+        if payload.embedding_provider
+        else None
+    )
+    return await generate_vocab_kb_sentences(
+        word=payload.word,
+        translation=payload.translation,
+        kb_id=payload.kb_id,
+        kb_name=payload.kb_name,
+        node_snippets=payload.node_snippets,
+        chat_provider=chat_runtime,
+        embedding_provider=emb_runtime,
+    )
