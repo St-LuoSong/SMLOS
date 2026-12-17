@@ -57,7 +57,9 @@ public class ExamAttemptService {
 
     private static final long MAX_HANDWRITING_BYTES = 10L * 1024L * 1024L;
     private static final Set<String> ALLOWED_IMAGE_EXTS = Set.of("png", "jpg", "jpeg", "webp");
-    private static final Set<String> SUBJECTIVE_TYPES = Set.of("SHORT_ANSWER", "CALCULATION", "COMPREHENSIVE");
+    private static final Set<String> SUBJECTIVE_TYPES = Set.of(
+            "SHORT_ANSWER", "CALCULATION", "COMPREHENSIVE", "PROGRAMMING"
+    );
     private static final Pattern BLANK_PATTERN = Pattern.compile("(_{2,}|（\\s*）|\\(\\s*\\))");
 
     private final ExamPaperMapper paperMapper;
@@ -172,6 +174,7 @@ public class ExamAttemptService {
                     String.valueOf(q.getId()),
                     q.getBankQuestionId() != null ? String.valueOf(q.getBankQuestionId()) : null,
                     order++,
+                    q.getSectionNo() != null ? q.getSectionNo() : 1,
                     q.getQuestionType(),
                     q.getDifficulty() != null ? q.getDifficulty() : "MEDIUM",
                     qScore.doubleValue(),
@@ -186,6 +189,7 @@ public class ExamAttemptService {
             ));
         }
 
+        List<ExamDtos.PaperSectionDto> snapshotSections = parsePaperSections(paper.getLayoutJson());
         ExamAttemptDtos.PaperSnapshot snapshot = new ExamAttemptDtos.PaperSnapshot(
                 String.valueOf(paper.getId()),
                 String.valueOf(paper.getKbId()),
@@ -199,6 +203,7 @@ public class ExamAttemptService {
                 paper.getExamScope() != null ? paper.getExamScope() : "PERSONAL",
                 paper.getAnswerReleasePolicy() != null ? paper.getAnswerReleasePolicy() : "IMMEDIATE_AFTER_SUBMIT",
                 now,
+                snapshotSections,
                 snapshotQuestions
         );
 
@@ -592,6 +597,7 @@ public class ExamAttemptService {
             safeQuestions.add(new ExamAttemptDtos.TakingQuestionDto(
                     sq.questionId(),
                     sq.orderNo(),
+                    sq.sectionNo() != null ? sq.sectionNo() : 1,
                     sq.questionType(),
                     sq.difficulty(),
                     sq.score(),
@@ -626,8 +632,18 @@ public class ExamAttemptService {
                 attempt.getMaxScore() != null ? attempt.getMaxScore().doubleValue() : snapshot.totalScore(),
                 attempt.getGradingStatus() != null ? attempt.getGradingStatus() : GRADING_NOT_STARTED,
                 resumed,
+                snapshot.sections() != null ? snapshot.sections() : List.of(),
                 safeQuestions
         );
+    }
+
+    private List<ExamDtos.PaperSectionDto> parsePaperSections(String layoutJson) {
+        if (layoutJson == null || layoutJson.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(layoutJson, new TypeReference<>() {});
+        } catch (Exception ignored) {
+            return List.of();
+        }
     }
 
     private ExamAttemptDtos.SubmitAttemptResponse toSubmitResponse(ExamAttempt attempt, String message) {

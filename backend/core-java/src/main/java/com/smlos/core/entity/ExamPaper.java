@@ -15,12 +15,15 @@ public class ExamPaper {
     private Long id;
     private Long userId;
     private Long kbId;
+    private Long templateId;
+    private String kbIdsJson;
     private String title;
     private String description;
     private String status;
     private String generationMode;
     private String multiChoicePolicy;
     private String configJson;
+    private String layoutJson;
     private BigDecimal totalScore;
     private Integer questionCount;
     private LocalDateTime openAt;
@@ -40,6 +43,10 @@ public class ExamPaper {
     public void setUserId(Long userId) { this.userId = userId; }
     public Long getKbId() { return kbId; }
     public void setKbId(Long kbId) { this.kbId = kbId; }
+    public Long getTemplateId() { return templateId; }
+    public void setTemplateId(Long templateId) { this.templateId = templateId; }
+    public String getKbIdsJson() { return kbIdsJson; }
+    public void setKbIdsJson(String kbIdsJson) { this.kbIdsJson = kbIdsJson; }
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
     public String getDescription() { return description; }
@@ -52,6 +59,8 @@ public class ExamPaper {
     public void setMultiChoicePolicy(String multiChoicePolicy) { this.multiChoicePolicy = multiChoicePolicy; }
     public String getConfigJson() { return configJson; }
     public void setConfigJson(String configJson) { this.configJson = configJson; }
+    public String getLayoutJson() { return layoutJson; }
+    public void setLayoutJson(String layoutJson) { this.layoutJson = layoutJson; }
     public BigDecimal getTotalScore() { return totalScore; }
     public void setTotalScore(BigDecimal totalScore) { this.totalScore = totalScore; }
     public Integer getQuestionCount() { return questionCount; }

@@ -15,6 +15,7 @@ from app.core.config import get_settings
 from app.services.doc_export import generate_pptx_outline
 from app.services.exam_gen import generate_exam_questions, regenerate_single_question
 from app.services.exam_grade import grade_exam_items
+from app.services.exam_template_scan import recognize_exam_template_from_minio
 from app.services.parser import ProviderRuntime
 from app.services.rag_chat import ChatProviderRuntime, KbNodeContext, stream_rag_chat
 from app.services.stage2_deepen import reorganize_single_node
@@ -266,12 +267,15 @@ class ExamQuestionSpecPayload(BaseModel):
     question_type: str
     difficulty: str = "MEDIUM"
     score: float = Field(default=5.0, gt=0, le=100)
-    count: int = Field(default=1, ge=1, le=20)
+    count: int = Field(default=1, ge=1, le=50)
+    section_no: int = Field(default=1, ge=1)
 
 
 class ExamGenerateRequest(BaseModel):
     kb_id: str
+    kb_ids: list[str] = Field(default_factory=list)
     kb_name: str = ""
+    kb_names: list[str] = Field(default_factory=list)
     node_contexts: list[KbNodeContextPayload] = Field(default_factory=list)
     question_specs: list[ExamQuestionSpecPayload]
     custom_instruction: str | None = None
@@ -509,6 +513,7 @@ async def internal_exam_generate(payload: ExamGenerateRequest) -> dict[str, Any]
     try:
         return await generate_exam_questions(
             kb_id=payload.kb_id,
+            kb_ids=payload.kb_ids,
             kb_name=payload.kb_name,
             node_contexts=[n.model_dump() for n in payload.node_contexts],
             question_specs=[s.model_dump() for s in payload.question_specs],
@@ -620,9 +625,10 @@ class DocExportDispatchRequest(BaseModel):
     kb_name: str = ""
     title: str
     format: str = "DOCX"
-    nodes: list[ExportNodeItemPayload] = Field(min_length=1, max_length=200)
+    nodes: list[ExportNodeItemPayload] = Field(default_factory=list, max_length=200)
     options: dict[str, Any] = Field(default_factory=dict)
     custom_slides: list[dict[str, Any]] | None = None
+    exam_paper: dict[str, Any] | None = None
     raw_bucket: str = "smlos-raw-files"
     exports_bucket: str = "smlos-exports"
 
@@ -736,3 +742,37 @@ async def internal_explain_preview_crop(payload: VisionCropExplainRequest) -> di
         prompt=payload.prompt,
         vision_provider=runtime,
     )
+
+
+class ExamTemplateRecognizeRequest(BaseModel):
+    minio_bucket: str
+    minio_object_key: str = Field(min_length=4, max_length=512)
+    filename: str = Field(min_length=1, max_length=255)
+    file_ext: str = Field(min_length=1, max_length=16)
+    chat_provider: ChatProviderPayload | None = None
+
+
+@app.post("/internal/v1/exam/recognize-template", dependencies=[Depends(verify_internal_token)])
+async def internal_recognize_exam_template(payload: ExamTemplateRecognizeRequest) -> dict[str, Any]:
+    if not payload.minio_object_key.startswith("exam-templates/") or ".." in payload.minio_object_key:
+        raise HTTPException(status_code=400, detail="Invalid exam template object key")
+    chat_runtime = (
+        ChatProviderRuntime(
+            litellm_model=payload.chat_provider.litellm_model,
+            api_base=payload.chat_provider.api_base,
+            api_key=payload.chat_provider.api_key,
+            supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+        )
+        if payload.chat_provider
+        else None
+    )
+    try:
+        return await recognize_exam_template_from_minio(
+            minio_bucket=payload.minio_bucket,
+            minio_object_key=payload.minio_object_key,
+            filename=payload.filename,
+            file_ext=payload.file_ext,
+            chat_provider=chat_runtime,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

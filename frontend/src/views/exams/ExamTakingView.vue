@@ -83,6 +83,7 @@ const TYPE_ORDER: QuestionType[] = [
   'SHORT_ANSWER',
   'CALCULATION',
   'COMPREHENSIVE',
+  'PROGRAMMING',
 ]
 
 const LATEX_SNIPPETS: { label: string; insert: string; title: string }[] = [
@@ -107,6 +108,24 @@ const currentQuestion = computed<TakingQuestionItem | null>(() => questions.valu
 const isInProgress = computed(() => attempt.value?.status === 'IN_PROGRESS')
 
 const groupedQuestions = computed(() => {
+  const sections = attempt.value?.sections || []
+  if (sections.length > 0) {
+    const secMeta = new Map(sections.map((s) => [s.sectionNo, s]))
+    const secMap = new Map<number, { question: TakingQuestionItem; index: number }[]>()
+    questions.value.forEach((q, index) => {
+      const sno = q.sectionNo && q.sectionNo >= 1 ? q.sectionNo : 1
+      const list = secMap.get(sno) || []
+      list.push({ question: q, index })
+      secMap.set(sno, list)
+    })
+    return Array.from(secMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([sno, items]) => ({
+        type: `sec-${sno}`,
+        label: secMeta.get(sno)?.title || `第 ${sno} 大题`,
+        items,
+      }))
+  }
   const map = new Map<QuestionType, { question: TakingQuestionItem; index: number }[]>()
   questions.value.forEach((q, index) => {
     const list = map.get(q.questionType) || []
@@ -119,6 +138,20 @@ const groupedQuestions = computed(() => {
     items: map.get(type) || [],
   }))
 })
+
+function handleCodeEditorKeydown(evt: KeyboardEvent, questionId: string) {
+  if (evt.key !== 'Tab') return
+  evt.preventDefault()
+  const el = evt.target as HTMLTextAreaElement
+  const start = el.selectionStart
+  const end = el.selectionEnd
+  const current = el.value
+  const next = `${current.slice(0, start)}    ${current.slice(end)}`
+  updateSubjectiveText(questionId, next)
+  window.requestAnimationFrame(() => {
+    el.selectionStart = el.selectionEnd = start + 4
+  })
+}
 
 function isLocalAnswered(q: TakingQuestionItem): boolean {
   if (q.hasHandwritingImage) return true
@@ -805,7 +838,30 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <!-- 5/6/7. 简答 / 计算 / 综合分析题（支持 LaTeX 快捷公式 + 预览 + 可选手写演算图片上传） -->
+          <!-- 5. 编程题专属等宽代码作答区（仅 AI 静态按评分点评审，不执行代码） -->
+          <div v-else-if="currentQuestion.questionType === 'PROGRAMMING'" class="programming-area">
+            <div class="code-editor-header">
+              <span class="code-lang-pill">代码作答区 · 支持 Tab 4 空格缩进</span>
+              <span class="code-ai-hint">由 AI 严格按算法思路、边界处理与复杂度评分点静态评审（不运行代码）</span>
+            </div>
+            <textarea
+              class="code-editor-textarea"
+              :value="String(localAnswers[currentQuestion.questionId] ?? '')"
+              rows="14"
+              spellcheck="false"
+              placeholder="// 请编写完整实现代码，并在注释中简述核心思路与时间/空间复杂度（支持 Python / C++ / Java / JS 等主流语言）..."
+              @keydown="(e) => handleCodeEditorKeydown(e, currentQuestion!.questionId)"
+              @input="
+                (e) =>
+                  updateSubjectiveText(
+                    currentQuestion!.questionId,
+                    (e.target as HTMLTextAreaElement).value,
+                  )
+              "
+            />
+          </div>
+
+          <!-- 6/7/8. 简答 / 计算 / 综合分析题（支持 LaTeX 快捷公式 + 预览 + 可选手写演算图片上传） -->
           <div v-else class="subjective-area">
             <div class="latex-toolbar">
               <div class="latex-toolbar-left">
@@ -1704,6 +1760,56 @@ onBeforeUnmount(() => {
 }
 
 /* 主观 / 计算 / 综合题 */
+.programming-area {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.code-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px 10px 0 0;
+  background: #1e293b;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.code-lang-pill {
+  font-weight: 700;
+  color: #7dd3fc;
+}
+
+.code-ai-hint {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.code-editor-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border-radius: 0 0 10px 10px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, Menlo, monospace;
+  font-size: 13.5px;
+  line-height: 1.65;
+  resize: vertical;
+  outline: none;
+  tab-size: 4;
+}
+
+.code-editor-textarea:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+}
+
 .subjective-area {
   display: flex;
   flex-direction: column;

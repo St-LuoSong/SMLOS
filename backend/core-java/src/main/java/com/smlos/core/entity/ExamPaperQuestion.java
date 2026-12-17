@@ -15,6 +15,7 @@ public class ExamPaperQuestion {
     private Long paperId;
     private Long bankQuestionId;
     private Integer orderNo;
+    private Integer sectionNo;
     private String questionType;
     private String difficulty;
     private BigDecimal score;
@@ -39,6 +40,8 @@ public class ExamPaperQuestion {
     public void setBankQuestionId(Long bankQuestionId) { this.bankQuestionId = bankQuestionId; }
     public Integer getOrderNo() { return orderNo; }
     public void setOrderNo(Integer orderNo) { this.orderNo = orderNo; }
+    public Integer getSectionNo() { return sectionNo; }
+    public void setSectionNo(Integer sectionNo) { this.sectionNo = sectionNo; }
     public String getQuestionType() { return questionType; }
     public void setQuestionType(String questionType) { this.questionType = questionType; }
     public String getDifficulty() { return difficulty; }

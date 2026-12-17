@@ -56,8 +56,8 @@
 ### V2 演进规划 · M6：智能组卷系统模板化升级与引擎五项扩展（P1）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-023` | 智能组卷核心引擎五项扩展 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `TODO` | 多知识库 `kbIds`、`PROGRAMMING` AI 批改、50 题上限、大题分区、学生/教师版 Word & PDF 导出 |
-| `TASK-024` | 样卷上传 AI 结构识别、试题模板库与联合按模出卷 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `TODO` | `exam_template`、MinIO `exam-templates/` 隔离、左右分栏确认与按模出卷 |
+| `TASK-023` | 智能组卷核心引擎五项扩展 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `DONE` | Flyway V12、多知识库 `kbIds`、`PROGRAMMING` AI 静态批改、50 题分批生成、大题分区与学生/教师版 Word & PDF 导出（Java 86/86、Python 39/39、前端 0 错构建、实机 7/7 全过） |
+| `TASK-024` | 样卷上传 AI 结构识别、试题模板库与联合按模出卷 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `DONE` | **M6 收口达成**：Flyway V13、4 套系统预置卷、MinIO `exam-templates/` 隔离、左右分栏确认与多库按模出卷（Java 88/88、Python 43/43、前端 0 错构建、实机 7/7 全过） |
 
 ### V2 演进规划 · M7：英语学习中心（P1，解耦独立赛道，支持并行提前推进）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
@@ -73,6 +73,50 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-17
+
+- **`TASK-024` 完成：样卷上传 AI 结构识别、试题模板库与联合按模出卷（`REQ-012` / `ADR-019`，M6 收口达成）**
+  - **数据库与 Java 主后端（`backend/core-java/`）**：
+    - 新增 Flyway `V13__exam_template_schema.sql`、`ExamTemplate`、`ExamTemplateMapper`、`ExamTemplateDtos`、`SystemExamTemplateSeeder`（幂等预置 4 套高校常见 `SYSTEM` 试卷模板 `20001L`~`20004L`：理工科期末闭卷 100 分、计算机机试编程 100 分、考研 408 风格 150 分、章节随堂快测 50 分）。
+    - 新增 `ExamTemplateService` 与 `ExamTemplateController`（`/api/v1/exam-templates/**`）：
+      1. 样卷上传（`.pdf` / `.docx` / `.md`，≤ 20MB）严格隔离存于 MinIO `exam-templates/{userId}/{uuid}.{ext}`，不写入 `kb_source_file` 或 Qdrant；
+      2. 提供草稿与已存样卷鉴权在线预览流（`draft-preview` / `{id}/source-preview`，`X-Content-Type-Options: nosniff`，跨用户/路径穿越严格返回 `403`）；
+      3. 私有模板与系统内置模板全接口强鉴权（跨用户读写删与改删 `SYSTEM` 模板返回 `403`）；
+      4. `POST /api/v1/exam-templates/{id}/generate` 将模板有序大题、题型、题量、单题分值、难度偏好（`TEMPLATE_DEFAULT` / `FOUNDATION` / `STANDARD` / `CHALLENGE`）及可选风格样题 1:1 映射至 `ExamService.generatePaper`，生成试卷大题结构与模板 100% 匹配并自增模板 `usage_count`。
+    - 新增 `ExamTemplateServiceTest`（2 项权限隔离与按模映射单测）。
+  - **Python 样卷结构识别服务（`backend/ai-python/`）**：
+    - 新增 `app/services/exam_template_scan.py` 与 `POST /internal/v1/exam/recognize-template`（受 `X-Internal-Token` 保护，强制校验 `exam-templates/` 前缀）：复用轻量文档解析器提取文本，结合确定性规则预扫描（支持 8 类题型含 `PROGRAMMING`、卷头考生栏与总分一致性核验）与 LiteLLM 结构化精修，未配置模型或调用异常时自动降级规则解析结果。
+    - 顺带在实机联调中发现并修复 `recognize_exam_template_from_minio` 访问 `ParsedSegment.section_title` 的属性名错误；新增 `tests/test_exam_template_scan.py`（4 项单测，覆盖规则解析、总分不匹配预警、AI 精修与真实 Markdown 解析）。
+  - **前端分栏确认编辑器与试题模板库（`frontend/`）**：
+    - 新增 `services/examTemplates.ts`、`components/exams/ExamTemplateConfirmDialog.vue`（上传拖拽区 + 左右独立滚动分栏确认编辑器：左栏直接复用 `PdfPreviewPane` / `DocxHtmlPreviewPane` / Markdown 原卷预览，右栏支持总分实时核验条、有序 8 类大题增删移动、可选 1~2 道风格样题、卷头栏位与排版配置，以及系统模板「复制为我的模板」）与 `components/exams/UseTemplateGenerateDialog.vue`（多知识库联合选择 + 难度偏好分段卡 + 一键按模组卷）。
+    - 升级 `ExamCenterView.vue`：顶部新增「上传试卷模板」快捷入口与「试题模板库」第 4 个胶囊 Tab（系统/个人与试卷类型筛选、`<DocTypeIcon />` 原卷徽章、单行不换行底栏与「使用此模板组卷」一键闭环）。
+  - **全栈三端与实机 E2E 验收**：
+    - `pytest backend/ai-python/tests -q`：**43 / 43 通过**（`4.25s`）；
+    - `mvn -f backend/core-java/pom.xml package -DskipITs`（JDK 21）：**88 / 88 通过**；
+    - `npm --prefix frontend run build`（严格 `vue-tsc -p tsconfig.app.json --noEmit && vite build`）：**0 错误通过**（`43.63s`）；
+    - `verify_task024_e2e.py`（隔离拉起 `ai-python :18094` + `core-java :18093` 直连本地 MySQL 8.4 + Valkey + MinIO）：**7 / 7 断言全过**（`18s`，验证 Flyway `V13`、4 套系统模板预置、样卷上传 MinIO 隔离扫描与 100 分核验、草稿与已存原卷预览 `200/nosniff` 及跨用户 `403`、私有/系统模板 `403` 防护、跨双知识库按模出卷 100% 匹配大题/题型/分值及删除清理）。
+
+- **`TASK-023` 完成：智能组卷核心引擎五项扩展（`REQ-012` / `ADR-019`）**
+  - **数据库与 Java 主后端（`backend/core-java/`）**：
+    - 新增 Flyway `V12__exam_v2_extensions.sql`：为 `exam_paper` 扩展 `template_id`（预留 `TASK-024`）、`kb_ids_json`（多知识库联合出卷 + 存量回填）与 `layout_json`（大题分区），为 `exam_paper_question` 扩展 `section_no`（1-based 大题归属）及分区索引。
+    - 升级 `ExamDtos` / `ExamService` / `ExamController` / `ExamAttemptService` / `ExamGradingService` / `LearningDiagnosisService`：
+      1. **多知识库联合出卷**：支持 `kbIds`（1~8 库），逐库执行 `requireReadableKb` 强鉴权（越权返回 `403`），跨多库均衡抽取目录上下文与题库题目；
+      2. **新增 `PROGRAMMING` 编程题型**：全链路纳入主观题白名单，仅由 AI 按评分点静态评审思路与代码正确性（不执行代码）；
+      3. **放宽单题型上限至 50 题**（整卷上限 120 题）；
+      4. **大题分区（`sections` / `sectionNo`）**：支持自定义大题标题与说明，持久化 `layout_json` 与 `section_no` 并透传至不可变考试快照 `PaperSnapshot` / `TakingAttemptResponse`（零答案泄露）；
+      5. **双版本试卷导出（`POST /api/v1/exams/{paperId}/export`）**：支持 `DOCX` / `PDF` 与 `STUDENT` / `TEACHER` 版本；`STUDENT` 版在后端物理剔除 `standard_answer` / `analysis` / `scoring_rubric`，`TEACHER` 版仅限试卷所有者、系统管理员或统考工作组 `OWNER`/`ADMIN`，考生/跨用户越权请求返回 `403`。
+  - **Python 智能出题、批改与试卷排版（`backend/ai-python/`）**：
+    - 升级 `exam_gen.py`：支持多库均衡 Qdrant 检索、`PROGRAMMING` 命题规范与按大题每批最多 10 题的分批防截断生成（附带已出题干去重提示）；
+    - 升级 `exam_grade.py`：为 `PROGRAMMING` 补充静态代码评审指令（不运行代码，按思路/边界/复杂度逐点评分）；
+    - 升级 `doc_export.py` 与 `worker/tasks.py`：新增 `export_exam_paper_bundle`（含标准卷头考生栏、大题分区、学生版留白答题区与二次防答案泄露兜底、教师版答案/解析/评分细则附录，复用 Pandoc Word OMML 与 Typst PDF 引擎），并顺带修复 `_escape_typst_text` 未转义 `/` 引发 Typst `expected colon` 的隐藏 Bug。
+  - **前端全流程升级（`frontend/`）**：
+    - `ExamCenterView.vue`：支持知识库多选联合出卷、8 类题型（含编程题）、单题型最高 50 题与大题分区自定义标题；
+    - `ExamPreviewView.vue`：按大题分区展示试题，顶部新增「导出试卷」下拉菜单（学生版/教师版 Word & PDF，走 SSE 实时等待自动下载）；
+    - `ExamTakingView.vue` & `MistakeBookView.vue`：左侧答题卡升级按大题分区分组，为 `PROGRAMMING` 提供暗色等宽代码作答区（支持 `Tab` 4 空格缩进与 AI 静态评审说明）。
+  - **全栈三端与实机 E2E 验收**：
+    - `mvn -f backend/core-java/pom.xml package -DskipITs`（JDK 21）：**86 / 86 通过**；
+    - `pytest backend/ai-python/tests -q`：**39 / 39 通过**（`3.81s`，含学生版零泄露 DOCX/PDF 反解断言与 50 题分批测试）；
+    - `npm --prefix frontend run build`（严格 `vue-tsc -p tsconfig.app.json --noEmit && vite build`）：**0 错误通过**（`44.73s`）；
+    - `verify_task023_e2e.py`（隔离 `:18092` 直连本地 MySQL 8.4 + Valkey + MinIO）：**7 / 7 断言全部通过**（`17s`，验证 Flyway `V12`、多库未授权 `403`、50 题放宽/51 题拒绝、跨多库自定义大题分区 + 编程题组卷、答题零答案泄露快照与跨用户导出 `403`）。
 
 - **全格式因地制宜原貌预览、全局自定义文档图标与目录侧边栏右键菜单升级（`TASK-019` / `TASK-022` 体验精修）**
   - **PPTX 16:9 放映式专属预览与自动降级（`PptxPreviewPane.vue`、`SourcePreviewWorkbench.vue`、`FileRequestPreviewDialog.vue`）**：

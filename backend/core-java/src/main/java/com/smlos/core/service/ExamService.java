@@ -7,20 +7,30 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smlos.core.common.BusinessException;
 import com.smlos.core.dto.ExamDtos;
 import com.smlos.core.dto.KnowledgeBaseDtos;
+import com.smlos.core.dto.TaskDtos;
 import com.smlos.core.entity.AiProviderConfig;
+import com.smlos.core.entity.AsyncTask;
 import com.smlos.core.entity.ExamPaper;
 import com.smlos.core.entity.ExamPaperQuestion;
 import com.smlos.core.entity.KbNode;
 import com.smlos.core.entity.KbQuestionBank;
 import com.smlos.core.entity.KnowledgeBase;
+import com.smlos.core.entity.WorkgroupMember;
+import com.smlos.core.mapper.AsyncTaskMapper;
 import com.smlos.core.mapper.ExamPaperMapper;
 import com.smlos.core.mapper.ExamPaperQuestionMapper;
 import com.smlos.core.mapper.KbNodeMapper;
 import com.smlos.core.mapper.KbQuestionBankMapper;
 import com.smlos.core.mapper.KnowledgeBaseMapper;
+import com.smlos.core.mapper.WorkgroupMemberMapper;
 import com.smlos.core.security.AuthenticatedUser;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -28,24 +38,32 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 @Service
 public class ExamService {
 
+    private static final Logger log = LoggerFactory.getLogger(ExamService.class);
+
     public static final Set<String> VALID_QUESTION_TYPES = Set.of(
             "SINGLE_CHOICE", "MULTI_CHOICE", "TRUE_FALSE",
-            "FILL_BLANK", "SHORT_ANSWER", "CALCULATION", "COMPREHENSIVE"
+            "FILL_BLANK", "SHORT_ANSWER", "CALCULATION", "COMPREHENSIVE", "PROGRAMMING"
     );
     public static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD", "HELL");
     public static final Set<String> VALID_MODES = Set.of("AI_ONLY", "BANK_ONLY", "HYBRID");
     public static final Set<String> VALID_MULTI_POLICIES = Set.of("HALF_ON_PARTIAL", "STRICT_ALL_ONLY");
+    public static final int MAX_SPEC_COUNT = 50;
+    public static final int MAX_PAPER_QUESTIONS = 120;
+    private static final String[] CN_SECTION_NUMS = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"};
 
     private final ExamPaperMapper paperMapper;
     private final ExamPaperQuestionMapper paperQuestionMapper;
@@ -56,6 +74,27 @@ public class ExamService {
     private final AiProviderService aiProviderService;
     private final AiPythonClient aiPythonClient;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private AsyncTaskMapper asyncTaskMapper;
+    @Autowired(required = false)
+    private MinioStorageService minioStorageService;
+    @Autowired(required = false)
+    private TaskSseHub taskSseHub;
+    @Autowired(required = false)
+    private WorkgroupMemberMapper workgroupMemberMapper;
+
+    public void setExportDeps(
+            AsyncTaskMapper asyncTaskMapper,
+            MinioStorageService minioStorageService,
+            TaskSseHub taskSseHub,
+            WorkgroupMemberMapper workgroupMemberMapper
+    ) {
+        this.asyncTaskMapper = asyncTaskMapper;
+        this.minioStorageService = minioStorageService;
+        this.taskSseHub = taskSseHub;
+        this.workgroupMemberMapper = workgroupMemberMapper;
+    }
 
     public ExamService(
             ExamPaperMapper paperMapper,
@@ -91,7 +130,7 @@ public class ExamService {
                 .orderByDesc(ExamPaper::getId);
 
         if (kbId != null) {
-            query.eq(ExamPaper::getKbId, kbId);
+            // 多知识库试卷需在内存中匹配 kb_ids_json，避免漏查非首库关联试卷
         }
         if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
             query.eq(ExamPaper::getStatus, status.trim().toUpperCase(Locale.ROOT));
@@ -105,8 +144,17 @@ public class ExamService {
                             || (p.getDescription() != null && p.getDescription().toLowerCase(Locale.ROOT).contains(kw)))
                     .toList();
         }
-        Map<Long, String> kbNames = resolveKbNames(papers.stream().map(ExamPaper::getKbId).toList());
-        return papers.stream().map(p -> toPaperSummary(p, kbNames.get(p.getKbId()))).toList();
+        if (kbId != null) {
+            papers = papers.stream()
+                    .filter(p -> kbId.equals(p.getKbId()) || parsePaperKbIds(p).contains(kbId))
+                    .toList();
+        }
+        Set<Long> allKbIds = new HashSet<>();
+        for (ExamPaper p : papers) {
+            allKbIds.addAll(parsePaperKbIds(p));
+        }
+        Map<Long, String> kbNames = resolveKbNames(new ArrayList<>(allKbIds));
+        return papers.stream().map(p -> toPaperSummary(p, kbNames)).toList();
     }
 
     @Transactional
@@ -114,8 +162,15 @@ public class ExamService {
             AuthenticatedUser currentUser,
             ExamDtos.GenerateExamRequest req
     ) {
-        Long kbId = parseRequiredId(req.kbId(), "知识库 ID 无效");
-        KnowledgeBase kb = knowledgeBaseService.requireReadableKb(currentUser, kbId);
+        // 1. 解析多知识库 ID 并逐库严格鉴权（REQ-012 / ADR-019）
+        List<Long> targetKbIds = resolveRequestedKbIds(req);
+        List<KnowledgeBase> targetKbs = new ArrayList<>();
+        for (Long kid : targetKbIds) {
+            targetKbs.add(knowledgeBaseService.requireReadableKb(currentUser, kid));
+        }
+        KnowledgeBase primaryKb = targetKbs.get(0);
+        Long primaryKbId = primaryKb.getId();
+        List<String> targetKbNames = targetKbs.stream().map(KnowledgeBase::getName).toList();
 
         if (req.openAt() != null && req.deadlineAt() != null && !req.deadlineAt().isAfter(req.openAt())) {
             throw BusinessException.badRequest(40071, "考试截止时间必须晚于开放时间");
@@ -126,27 +181,41 @@ public class ExamService {
         int duration = req.durationMinutes() != null ? req.durationMinutes() : 60;
         int reuseRatio = req.bankReuseRatio() != null ? Math.max(0, Math.min(req.bankReuseRatio(), 100)) : 50;
 
-        // 1. 校验并加载选中的知识节点上下文
+        // 2. 跨多库校验并加载选中的知识节点上下文
         List<Long> selectedNodeIds = parseIdList(req.kbNodeIds());
-        List<KbNode> selectedNodes = loadOwnedNodes(kbId, selectedNodeIds);
+        List<KbNode> selectedNodes = loadOwnedNodes(targetKbIds, selectedNodeIds);
         if (selectedNodes.isEmpty()) {
-            // 未显式勾选节点时，默认抽取当前知识库前 16 个目录节点作为命题上下文
-            selectedNodes = kbNodeMapper.selectList(
-                    new LambdaQueryWrapper<KbNode>()
-                            .eq(KbNode::getKbId, kbId)
-                            .orderByAsc(KbNode::getParentId)
-                            .orderByAsc(KbNode::getSortOrder)
-                            .last("LIMIT 16")
-            );
+            // 未显式勾选节点时，从每个所选知识库均衡抽取目录节点确保多库覆盖
+            int perKbLimit = Math.max(4, Math.min(16, 24 / Math.max(1, targetKbIds.size())));
+            for (Long kid : targetKbIds) {
+                selectedNodes.addAll(kbNodeMapper.selectList(
+                        new LambdaQueryWrapper<KbNode>()
+                                .eq(KbNode::getKbId, kid)
+                                .orderByAsc(KbNode::getParentId)
+                                .orderByAsc(KbNode::getSortOrder)
+                                .last("LIMIT " + perKbLimit)
+                ));
+            }
         }
 
-        // 2. 校验各题型规格并拆分“题库抽题”与“AI 现出新题”配额
+        // 3. 构建大题分区元数据并拆分“题库抽题”与“AI 现出新题”配额
+        Map<Integer, ExamDtos.PaperSectionDto> declaredSections = new LinkedHashMap<>();
+        if (req.sections() != null) {
+            for (ExamDtos.PaperSectionDto sec : req.sections()) {
+                if (sec != null && sec.sectionNo() >= 1) {
+                    declaredSections.put(sec.sectionNo(), sec);
+                }
+            }
+        }
+
         List<ExamPaperQuestion> draftQuestions = new ArrayList<>();
         List<Map<String, Object>> aiSpecs = new ArrayList<>();
         Set<Long> usedBankIds = new HashSet<>();
         int totalRequested = 0;
+        int specIndex = 0;
 
         for (ExamDtos.QuestionTypeSpecRequest spec : req.specs()) {
+            specIndex++;
             String qType = normalizeEnum(spec.questionType(), VALID_QUESTION_TYPES, null, "不支持的题型：" + spec.questionType());
             String diff = normalizeEnum(spec.difficulty(), VALID_DIFFICULTIES, "MEDIUM", "不支持的难度：" + spec.difficulty());
             double score = roundScore(spec.score());
@@ -154,10 +223,27 @@ public class ExamService {
                 throw BusinessException.badRequest(40072, "单题分值必须在 0.5 到 100 之间");
             }
             int count = spec.count();
-            totalRequested += count;
-            if (totalRequested > 40) {
-                throw BusinessException.badRequest(40073, "单次组卷最多支持 40 道题");
+            if (count < 1 || count > MAX_SPEC_COUNT) {
+                throw BusinessException.badRequest(40073, "单题型出题数量必须在 1 到 " + MAX_SPEC_COUNT + " 之间");
             }
+            totalRequested += count;
+            if (totalRequested > MAX_PAPER_QUESTIONS) {
+                throw BusinessException.badRequest(40073, "单次组卷最多支持 " + MAX_PAPER_QUESTIONS + " 道题");
+            }
+
+            int secNo = (spec.sectionNo() != null && spec.sectionNo() >= 1) ? spec.sectionNo() : specIndex;
+            final int resolvedSecNo = secNo;
+            final String resolvedQType = qType;
+            declaredSections.computeIfAbsent(resolvedSecNo, k -> new ExamDtos.PaperSectionDto(
+                    k,
+                    (spec.sectionTitle() != null && !spec.sectionTitle().isBlank())
+                            ? spec.sectionTitle().trim()
+                            : defaultSectionTitle(k, resolvedQType),
+                    spec.sectionDescription() != null ? spec.sectionDescription().trim() : "",
+                    resolvedQType,
+                    0.0,
+                    0
+            ));
 
             int wantFromBank = switch (mode) {
                 case "BANK_ONLY" -> count;
@@ -168,11 +254,13 @@ public class ExamService {
             int pickedFromBank = 0;
             if (wantFromBank > 0) {
                 List<KbQuestionBank> picked = pickFromQuestionBank(
-                        kbId, currentUser.userId(), qType, diff, selectedNodeIds, usedBankIds, wantFromBank
+                        targetKbIds, currentUser.userId(), qType, diff, selectedNodeIds, usedBankIds, wantFromBank
                 );
                 for (KbQuestionBank bq : picked) {
                     usedBankIds.add(bq.getId());
-                    draftQuestions.add(fromBankQuestion(bq, score));
+                    ExamPaperQuestion pq = fromBankQuestion(bq, score);
+                    pq.setSectionNo(resolvedSecNo);
+                    draftQuestions.add(pq);
                     bq.setUsageCount((bq.getUsageCount() != null ? bq.getUsageCount() : 0) + 1);
                     questionBankMapper.updateById(bq);
                 }
@@ -182,7 +270,7 @@ public class ExamService {
             if ("BANK_ONLY".equals(mode) && pickedFromBank < count) {
                 throw BusinessException.badRequest(
                         40074,
-                        "知识库题库中「" + qType + " / " + diff + "」题量不足（需要 " + count + " 题，当前仅 " + pickedFromBank + " 题），请切换为混合组卷或 AI 现出新题"
+                        "所选知识库题库中「" + qType + " / " + diff + "」题量不足（需要 " + count + " 题，当前仅 " + pickedFromBank + " 题），请切换为混合组卷或 AI 现出新题"
                 );
             }
 
@@ -193,19 +281,22 @@ public class ExamService {
                 aiSpec.put("difficulty", diff);
                 aiSpec.put("score", score);
                 aiSpec.put("count", needAi);
+                aiSpec.put("section_no", resolvedSecNo);
                 aiSpecs.add(aiSpec);
             }
         }
 
-        // 3. 如需 AI 现出新题，解析模型凭据（含软限额拦截）并调用 ai-python 结构化生成 + 校验
+        // 4. 如需 AI 现出新题，解析模型凭据（含软限额拦截）并调用 ai-python 跨多库分批生成 + 校验
         if (!aiSpecs.isEmpty()) {
             Long providerId = parseOptionalId(req.providerId());
             AiProviderService.ResolvedProviderRuntime chatRuntime = resolveChatProvider(currentUser, providerId);
             AiProviderService.ResolvedProviderRuntime embRuntime = tryResolveEmbeddingProvider(currentUser);
 
             Map<String, Object> pyPayload = new LinkedHashMap<>();
-            pyPayload.put("kb_id", String.valueOf(kbId));
-            pyPayload.put("kb_name", kb.getName());
+            pyPayload.put("kb_id", String.valueOf(primaryKbId));
+            pyPayload.put("kb_ids", targetKbIds.stream().map(String::valueOf).toList());
+            pyPayload.put("kb_name", String.join(" / ", targetKbNames));
+            pyPayload.put("kb_names", targetKbNames);
             pyPayload.put("node_contexts", buildNodeContextList(selectedNodes));
             pyPayload.put("question_specs", aiSpecs);
             if (req.customInstruction() != null && !req.customInstruction().isBlank()) {
@@ -224,7 +315,7 @@ public class ExamService {
                 JsonNode pyResp = aiPythonClient.postInternalJson(
                         "/internal/v1/exam/generate",
                         pyPayload,
-                        Duration.ofSeconds(130)
+                        Duration.ofSeconds(240)
                 );
                 int latencyMs = pyResp.path("latency_ms").asInt((int) ((System.nanoTime() - startNanos) / 1_000_000L));
                 JsonNode usage = pyResp.path("usage");
@@ -265,23 +356,32 @@ public class ExamService {
             throw BusinessException.badRequest(40075, "未能生成任何有效题目，请检查知识库内容或模型配置");
         }
 
-        // 4. 持久化 DRAFT 态试卷与题目明细
+        // 按大题分区稳定排序
+        draftQuestions.sort(Comparator.comparingInt(q -> q.getSectionNo() != null ? q.getSectionNo() : 1));
+        List<ExamDtos.PaperSectionDto> finalSections = rebuildSectionSummary(draftQuestions, declaredSections);
+
+        // 5. 持久化 DRAFT 态试卷与题目明细
         ExamPaper paper = new ExamPaper();
         paper.setUserId(currentUser.userId());
-        paper.setKbId(kbId);
-        String paperTitle = req.title() != null && !req.title().isBlank()
-                ? req.title().trim()
-                : kb.getName() + " · 智能自测试卷";
+        paper.setKbId(primaryKbId);
+        paper.setTemplateId(parseOptionalId(req.templateId()));
+        paper.setKbIdsJson(writeJson(targetKbIds.stream().map(String::valueOf).toList()));
+        String defaultTitle = targetKbs.size() == 1
+                ? primaryKb.getName() + " · 智能自测试卷"
+                : primaryKb.getName() + " 等 " + targetKbs.size() + " 库联合试卷";
+        String paperTitle = req.title() != null && !req.title().isBlank() ? req.title().trim() : defaultTitle;
         paper.setTitle(paperTitle.length() > 200 ? paperTitle.substring(0, 200) : paperTitle);
         paper.setDescription(req.description() != null ? req.description().trim() : null);
         paper.setStatus("DRAFT");
         paper.setGenerationMode(mode);
         paper.setMultiChoicePolicy(multiPolicy);
         paper.setConfigJson(writeJson(Map.of(
+                "kbIds", targetKbIds.stream().map(String::valueOf).toList(),
                 "kbNodeIds", selectedNodeIds.stream().map(String::valueOf).toList(),
                 "bankReuseRatio", reuseRatio,
                 "specs", req.specs()
         )));
+        paper.setLayoutJson(writeJson(finalSections));
         paper.setOpenAt(req.openAt());
         paper.setDeadlineAt(req.deadlineAt());
         paper.setDurationMinutes(duration);
@@ -300,23 +400,227 @@ public class ExamService {
         for (ExamPaperQuestion q : draftQuestions) {
             q.setPaperId(paper.getId());
             q.setOrderNo(order++);
+            if (q.getSectionNo() == null || q.getSectionNo() < 1) {
+                q.setSectionNo(1);
+            }
             paperQuestionMapper.insert(q);
         }
 
         return getPaperPreview(currentUser, paper.getId());
     }
 
-    public ExamDtos.PaperPreviewDetailResponse getPaperPreview(AuthenticatedUser currentUser, Long paperId) {
-        ExamPaper paper = requireOwnedPaper(currentUser, paperId);
-        KnowledgeBase kb = knowledgeBaseMapper.selectById(paper.getKbId());
+    /**
+     * 导出 Word / PDF 试卷（TASK-023 / REQ-012 / ADR-019）：
+     * - STUDENT（学生版）：物理剔除 standard_answer / analysis / scoring_rubric，零答案泄露；
+     * - TEACHER（教师答案版）：仅限试卷所有者、系统管理员或统考工作组 Owner/Admin，跨用户越权返回 403。
+     */
+    @Transactional
+    public TaskDtos.TaskResponse exportPaper(
+            AuthenticatedUser currentUser,
+            Long paperId,
+            ExamDtos.ExportExamPaperRequest req
+    ) {
+        ExamPaper paper = paperMapper.selectById(paperId);
+        if (paper == null) {
+            throw BusinessException.notFound(40440, "试卷不存在");
+        }
+
+        String format = (req != null && req.format() != null && !req.format().isBlank())
+                ? req.format().trim().toUpperCase(Locale.ROOT)
+                : "DOCX";
+        if (!"DOCX".equals(format) && !"PDF".equals(format)) {
+            throw BusinessException.badRequest(40081, "试卷导出仅支持 DOCX 或 PDF 格式");
+        }
+        String variant = (req != null && req.variant() != null && !req.variant().isBlank())
+                ? req.variant().trim().toUpperCase(Locale.ROOT)
+                : "STUDENT";
+        if (!"STUDENT".equals(variant) && !"TEACHER".equals(variant)) {
+            throw BusinessException.badRequest(40082, "试卷导出版本仅支持 STUDENT（学生版）或 TEACHER（教师答案版）");
+        }
+        boolean includeAnswerSpace = req == null || req.includeAnswerSpace() == null || req.includeAnswerSpace();
+
+        boolean isOwnerOrSysAdmin = currentUser.userId().equals(paper.getUserId())
+                || "ADMIN".equalsIgnoreCase(currentUser.role());
+        boolean canExportStudent = isOwnerOrSysAdmin;
+        boolean canExportTeacher = isOwnerOrSysAdmin;
+
+        if (!isOwnerOrSysAdmin && "GROUP".equalsIgnoreCase(paper.getExamScope()) && paper.getTargetGroupId() != null) {
+            if (workgroupMemberMapper != null) {
+                WorkgroupMember member = workgroupMemberMapper.selectOne(
+                        new LambdaQueryWrapper<WorkgroupMember>()
+                                .eq(WorkgroupMember::getGroupId, paper.getTargetGroupId())
+                                .eq(WorkgroupMember::getUserId, currentUser.userId())
+                                .last("LIMIT 1")
+                );
+                if (member != null) {
+                    canExportStudent = true;
+                    String role = member.getRole() != null ? member.getRole().toUpperCase(Locale.ROOT) : "";
+                    if ("OWNER".equals(role) || "ADMIN".equals(role)) {
+                        canExportTeacher = true;
+                    }
+                }
+            }
+        }
+
+        if (!canExportStudent) {
+            throw BusinessException.forbidden(40340, "无权访问或导出该试卷");
+        }
+        if ("TEACHER".equals(variant) && !canExportTeacher) {
+            throw BusinessException.forbidden(40345, "仅试卷创建者或工作组管理员可导出教师答案版，考生仅允许导出无答案学生版");
+        }
+
         List<ExamPaperQuestion> questions = paperQuestionMapper.selectList(
                 new LambdaQueryWrapper<ExamPaperQuestion>()
                         .eq(ExamPaperQuestion::getPaperId, paperId)
+                        .orderByAsc(ExamPaperQuestion::getSectionNo)
+                        .orderByAsc(ExamPaperQuestion::getOrderNo)
+                        .orderByAsc(ExamPaperQuestion::getId)
+        );
+        if (questions.isEmpty()) {
+            throw BusinessException.badRequest(40077, "试卷暂无题目，无法导出");
+        }
+
+        if (asyncTaskMapper == null || minioStorageService == null) {
+            throw BusinessException.internalError("导出任务组件未初始化");
+        }
+
+        List<Long> kbIdList = parsePaperKbIds(paper);
+        Map<Long, String> kbNamesMap = resolveKbNames(kbIdList);
+        List<String> kbNameList = kbIdList.stream().map(id -> kbNamesMap.getOrDefault(id, "课程知识库")).toList();
+        String kbDisplay = kbNameList.isEmpty() ? "课程知识库" : String.join(" / ", kbNameList);
+        List<ExamDtos.PaperSectionDto> sections = resolvePaperSections(paper, questions);
+
+        boolean isTeacher = "TEACHER".equals(variant);
+        List<Map<String, Object>> exportedQuestions = new ArrayList<>();
+        for (ExamPaperQuestion q : questions) {
+            Map<String, Object> qm = new LinkedHashMap<>();
+            qm.put("order_no", q.getOrderNo() != null ? q.getOrderNo() : 1);
+            qm.put("section_no", q.getSectionNo() != null ? q.getSectionNo() : 1);
+            qm.put("question_type", q.getQuestionType());
+            qm.put("difficulty", q.getDifficulty() != null ? q.getDifficulty() : "MEDIUM");
+            qm.put("score", q.getScore() != null ? q.getScore().doubleValue() : 0.0);
+            qm.put("stem", q.getStem() != null ? q.getStem() : "");
+            qm.put("options", parseOptions(q.getOptionsJson()));
+            if (isTeacher) {
+                // 仅教师版才允许序列化答案、解析与得分点
+                qm.put("standard_answer", parseJsonObject(q.getStandardAnswerJson()));
+                qm.put("analysis", q.getAnalysis() != null ? q.getAnalysis() : "");
+                qm.put("scoring_rubric", parseRubric(q.getScoringRubricJson()));
+            }
+            exportedQuestions.add(qm);
+        }
+
+        String variantLabel = isTeacher ? "教师答案版" : "学生版";
+        String exportTitle = paper.getTitle() + "（" + variantLabel + "）";
+        String ext = format.toLowerCase(Locale.ROOT);
+        String filename = exportTitle + "." + ext;
+        String taskUuid = UUID.randomUUID().toString();
+        String idempotencyKey = "exam-export:" + paperId + ":" + variant.toLowerCase(Locale.ROOT) + ":" + taskUuid.substring(0, 8);
+
+        Map<String, Object> examPaperPayload = new LinkedHashMap<>();
+        examPaperPayload.put("paper_id", String.valueOf(paper.getId()));
+        examPaperPayload.put("title", paper.getTitle());
+        examPaperPayload.put("description", paper.getDescription() != null ? paper.getDescription() : "");
+        examPaperPayload.put("kb_names", kbNameList);
+        examPaperPayload.put("duration_minutes", paper.getDurationMinutes() != null ? paper.getDurationMinutes() : 60);
+        examPaperPayload.put("total_score", paper.getTotalScore() != null ? paper.getTotalScore().doubleValue() : 0.0);
+        examPaperPayload.put("question_count", questions.size());
+        examPaperPayload.put("variant", variant);
+        examPaperPayload.put("include_answer_space", includeAnswerSpace);
+        examPaperPayload.put("sections", sections);
+        examPaperPayload.put("questions", exportedQuestions);
+
+        AsyncTask task = new AsyncTask();
+        task.setTaskUuid(taskUuid);
+        task.setIdempotencyKey(idempotencyKey);
+        task.setUserId(currentUser.userId());
+        task.setKbId(paper.getKbId());
+        task.setTaskType("DOC_EXPORT");
+        task.setStatus("QUEUED");
+        task.setStageLabel("排队等待试卷 " + variantLabel + " " + format + " 排版导出");
+        task.setProgressPercent(5);
+        task.setPayloadJson(writeJson(Map.of(
+                "filename", filename,
+                "format", format,
+                "variant", variant,
+                "paperId", String.valueOf(paperId),
+                "questionCount", questions.size()
+        )));
+        asyncTaskMapper.insert(task);
+
+        AsyncTask savedTask = asyncTaskMapper.selectById(task.getId());
+        TaskDtos.TaskResponse initialResponse = toExportTaskResponse(savedTask != null ? savedTask : task, kbDisplay, filename);
+        if (taskSseHub != null) {
+            taskSseHub.publishTaskUpdate(currentUser.userId(), initialResponse);
+        }
+
+        Map<String, Object> dispatchBody = new LinkedHashMap<>();
+        dispatchBody.put("task_uuid", taskUuid);
+        dispatchBody.put("idempotency_key", idempotencyKey);
+        dispatchBody.put("kb_id", String.valueOf(paper.getKbId()));
+        dispatchBody.put("kb_name", kbDisplay);
+        dispatchBody.put("title", exportTitle);
+        dispatchBody.put("format", format);
+        dispatchBody.put("nodes", List.of());
+        dispatchBody.put("options", Map.of(
+                "template", "academic_handout",
+                "paper_size", "A4",
+                "orientation", "PORTRAIT",
+                "margin_preset", "NORMAL",
+                "font_family", "default",
+                "font_size_pt", 11,
+                "include_toc", false,
+                "include_header_footer", true,
+                "include_page_numbers", true,
+                "include_source_anchors", false
+        ));
+        dispatchBody.put("exam_paper", examPaperPayload);
+        dispatchBody.put("raw_bucket", minioStorageService.getRawBucket());
+        dispatchBody.put("exports_bucket", minioStorageService.getExportsBucket());
+
+        AsyncTask effectiveTask = savedTask != null ? savedTask : task;
+        Runnable dispatchAction = () -> {
+            try {
+                aiPythonClient.dispatchDocExportTask(dispatchBody);
+            } catch (Exception ex) {
+                log.warn("Failed to dispatch exam export task {}: {}", taskUuid, ex.getMessage());
+                effectiveTask.setStatus("FAILED");
+                effectiveTask.setStageLabel("试卷导出队列投递失败");
+                effectiveTask.setProgressPercent(0);
+                effectiveTask.setErrorMessage("投递试卷导出任务失败：" + ex.getMessage());
+                asyncTaskMapper.updateById(effectiveTask);
+                if (taskSseHub != null) {
+                    taskSseHub.publishTaskUpdate(currentUser.userId(), toExportTaskResponse(effectiveTask, kbDisplay, filename));
+                }
+            }
+        };
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatchAction.run();
+                }
+            });
+        } else {
+            dispatchAction.run();
+        }
+        return initialResponse;
+    }
+
+    public ExamDtos.PaperPreviewDetailResponse getPaperPreview(AuthenticatedUser currentUser, Long paperId) {
+        ExamPaper paper = requireOwnedPaper(currentUser, paperId);
+        List<Long> kbIdList = parsePaperKbIds(paper);
+        Map<Long, String> kbNames = resolveKbNames(kbIdList);
+        List<ExamPaperQuestion> questions = paperQuestionMapper.selectList(
+                new LambdaQueryWrapper<ExamPaperQuestion>()
+                        .eq(ExamPaperQuestion::getPaperId, paperId)
+                        .orderByAsc(ExamPaperQuestion::getSectionNo)
                         .orderByAsc(ExamPaperQuestion::getOrderNo)
                         .orderByAsc(ExamPaperQuestion::getId)
         );
         return new ExamDtos.PaperPreviewDetailResponse(
-                toPaperSummary(paper, kb != null ? kb.getName() : null),
+                toPaperSummary(paper, kbNames),
                 extractSelectedNodeIdsFromConfig(paper.getConfigJson()),
                 questions.stream().map(this::toPreviewQuestion).toList()
         );
@@ -349,8 +653,9 @@ public class ExamService {
             paper.setDurationMinutes(req.durationMinutes());
         }
         paperMapper.updateById(paper);
-        KnowledgeBase kb = knowledgeBaseMapper.selectById(paper.getKbId());
-        return toPaperSummary(paperMapper.selectById(paperId), kb != null ? kb.getName() : null);
+        ExamPaper updated = paperMapper.selectById(paperId);
+        Map<Long, String> kbNames = resolveKbNames(parsePaperKbIds(updated));
+        return toPaperSummary(updated, kbNames);
     }
 
     @Transactional
@@ -407,12 +712,13 @@ public class ExamService {
                 : question.getDifficulty();
         double score = req.score() != null ? roundScore(req.score()) : question.getScore().doubleValue();
 
+        List<Long> paperKbIds = parsePaperKbIds(paper);
         List<Long> nodeIds = parseIdList(extractSelectedNodeIdsFromConfig(paper.getConfigJson()));
-        List<KbNode> contextNodes = loadOwnedNodes(paper.getKbId(), nodeIds);
+        List<KbNode> contextNodes = loadOwnedNodes(paperKbIds, nodeIds);
         if (contextNodes.isEmpty()) {
             contextNodes = kbNodeMapper.selectList(
                     new LambdaQueryWrapper<KbNode>()
-                            .eq(KbNode::getKbId, paper.getKbId())
+                            .in(KbNode::getKbId, paperKbIds)
                             .orderByAsc(KbNode::getSortOrder)
                             .last("LIMIT 12")
             );
@@ -568,9 +874,10 @@ public class ExamService {
 
         paper.setStatus("PUBLISHED");
         paperMapper.updateById(paper);
-        KnowledgeBase kb = knowledgeBaseMapper.selectById(paper.getKbId());
+        ExamPaper published = paperMapper.selectById(paperId);
+        Map<Long, String> kbNames = resolveKbNames(parsePaperKbIds(published));
         return new ExamDtos.PublishPaperResponse(
-                toPaperSummary(paperMapper.selectById(paperId), kb != null ? kb.getName() : null),
+                toPaperSummary(published, kbNames),
                 newlyArchived,
                 totalLinked
         );
@@ -655,7 +962,10 @@ public class ExamService {
 
     private void recalculatePaperTotals(ExamPaper paper) {
         List<ExamPaperQuestion> remaining = paperQuestionMapper.selectList(
-                new LambdaQueryWrapper<ExamPaperQuestion>().eq(ExamPaperQuestion::getPaperId, paper.getId())
+                new LambdaQueryWrapper<ExamPaperQuestion>()
+                        .eq(ExamPaperQuestion::getPaperId, paper.getId())
+                        .orderByAsc(ExamPaperQuestion::getSectionNo)
+                        .orderByAsc(ExamPaperQuestion::getOrderNo)
         );
         BigDecimal sum = BigDecimal.ZERO;
         for (ExamPaperQuestion q : remaining) {
@@ -663,13 +973,18 @@ public class ExamService {
                 sum = sum.add(q.getScore());
             }
         }
+        Map<Integer, ExamDtos.PaperSectionDto> prevMap = new LinkedHashMap<>();
+        for (ExamDtos.PaperSectionDto sec : parseLayoutSections(paper.getLayoutJson())) {
+            prevMap.put(sec.sectionNo(), sec);
+        }
+        paper.setLayoutJson(writeJson(rebuildSectionSummary(remaining, prevMap)));
         paper.setTotalScore(sum.setScale(1, RoundingMode.HALF_UP));
         paper.setQuestionCount(remaining.size());
         paperMapper.updateById(paper);
     }
 
     private List<KbQuestionBank> pickFromQuestionBank(
-            Long kbId,
+            List<Long> kbIds,
             Long userId,
             String questionType,
             String difficulty,
@@ -679,7 +994,7 @@ public class ExamService {
     ) {
         List<KbQuestionBank> candidates = questionBankMapper.selectList(
                 new LambdaQueryWrapper<KbQuestionBank>()
-                        .eq(KbQuestionBank::getKbId, kbId)
+                        .in(KbQuestionBank::getKbId, kbIds)
                         .eq(KbQuestionBank::getQuestionType, questionType)
                         .eq(KbQuestionBank::getDifficulty, difficulty)
                         .orderByAsc(KbQuestionBank::getUsageCount)
@@ -739,6 +1054,7 @@ public class ExamService {
 
     private ExamPaperQuestion fromPythonGeneratedQuestion(JsonNode qn) {
         ExamPaperQuestion q = new ExamPaperQuestion();
+        q.setSectionNo(qn.path("section_no").asInt(1));
         q.setQuestionType(qn.path("question_type").asText("SINGLE_CHOICE"));
         q.setDifficulty(qn.path("difficulty").asText("MEDIUM"));
         q.setScore(BigDecimal.valueOf(roundScore(qn.path("score").asDouble(5.0))).setScale(1, RoundingMode.HALF_UP));
@@ -756,14 +1072,15 @@ public class ExamService {
         return q;
     }
 
-    private List<KbNode> loadOwnedNodes(Long kbId, List<Long> nodeIds) {
-        if (nodeIds.isEmpty()) {
-            return List.of();
+    private List<KbNode> loadOwnedNodes(List<Long> kbIds, List<Long> nodeIds) {
+        if (nodeIds.isEmpty() || kbIds.isEmpty()) {
+            return new ArrayList<>();
         }
+        Set<Long> allowedKbs = new HashSet<>(kbIds);
         List<KbNode> found = kbNodeMapper.selectBatchIds(nodeIds);
         List<KbNode> valid = new ArrayList<>();
         for (KbNode node : found) {
-            if (kbId.equals(node.getKbId())) {
+            if (allowedKbs.contains(node.getKbId())) {
                 valid.add(node);
             }
         }
@@ -836,11 +1153,20 @@ public class ExamService {
         return map;
     }
 
-    private ExamDtos.PaperSummaryResponse toPaperSummary(ExamPaper p, String kbName) {
+    private ExamDtos.PaperSummaryResponse toPaperSummary(ExamPaper p, Map<Long, String> kbNamesMap) {
+        List<Long> kbIdList = parsePaperKbIds(p);
+        List<String> kbIdStrs = kbIdList.stream().map(String::valueOf).toList();
+        List<String> kbNameList = kbIdList.stream()
+                .map(id -> kbNamesMap.getOrDefault(id, "课程知识库"))
+                .toList();
+        String primaryName = kbNameList.isEmpty() ? kbNamesMap.get(p.getKbId()) : String.join(" / ", kbNameList);
         return new ExamDtos.PaperSummaryResponse(
                 String.valueOf(p.getId()),
                 String.valueOf(p.getKbId()),
-                kbName,
+                primaryName,
+                kbIdStrs,
+                kbNameList,
+                p.getTemplateId() != null ? String.valueOf(p.getTemplateId()) : null,
                 p.getTitle(),
                 p.getDescription(),
                 p.getStatus(),
@@ -848,6 +1174,7 @@ public class ExamService {
                 p.getMultiChoicePolicy(),
                 p.getTotalScore() != null ? p.getTotalScore().doubleValue() : 0.0,
                 p.getQuestionCount() != null ? p.getQuestionCount() : 0,
+                parseLayoutSections(p.getLayoutJson()),
                 p.getOpenAt(),
                 p.getDeadlineAt(),
                 p.getDurationMinutes() != null ? p.getDurationMinutes() : 60,
@@ -864,6 +1191,7 @@ public class ExamService {
                 String.valueOf(q.getPaperId()),
                 q.getBankQuestionId() != null ? String.valueOf(q.getBankQuestionId()) : null,
                 q.getOrderNo() != null ? q.getOrderNo() : 1,
+                q.getSectionNo() != null ? q.getSectionNo() : 1,
                 q.getQuestionType(),
                 q.getDifficulty(),
                 q.getScore() != null ? q.getScore().doubleValue() : 0.0,
@@ -1053,5 +1381,138 @@ public class ExamService {
     private double roundScore(Double val) {
         if (val == null || Double.isNaN(val) || Double.isInfinite(val)) return 0.0;
         return Math.round(val * 10.0) / 10.0;
+    }
+
+    private List<Long> resolveRequestedKbIds(ExamDtos.GenerateExamRequest req) {
+        LinkedHashSet<Long> set = new LinkedHashSet<>();
+        if (req.kbIds() != null) {
+            for (String raw : req.kbIds()) {
+                Long id = parseOptionalId(raw);
+                if (id != null) set.add(id);
+            }
+        }
+        Long single = parseOptionalId(req.kbId());
+        if (single != null) {
+            if (set.isEmpty()) {
+                set.add(single);
+            } else {
+                set.add(single);
+            }
+        }
+        if (set.isEmpty()) {
+            throw BusinessException.badRequest(40079, "请至少选择一个关联课程知识库");
+        }
+        if (set.size() > 8) {
+            throw BusinessException.badRequest(40079, "单次联合组卷最多同时选择 8 个知识库");
+        }
+        return new ArrayList<>(set);
+    }
+
+    private List<Long> parsePaperKbIds(ExamPaper p) {
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        if (p.getKbIdsJson() != null && !p.getKbIdsJson().isBlank()) {
+            for (String s : parseStringList(p.getKbIdsJson())) {
+                Long id = parseOptionalId(s);
+                if (id != null) ids.add(id);
+            }
+        }
+        if (ids.isEmpty() && p.getKbId() != null) {
+            ids.add(p.getKbId());
+        }
+        return new ArrayList<>(ids);
+    }
+
+    private List<ExamDtos.PaperSectionDto> parseLayoutSections(String layoutJson) {
+        if (layoutJson == null || layoutJson.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(layoutJson, new TypeReference<>() {});
+        } catch (Exception ignored) {
+            return List.of();
+        }
+    }
+
+    private List<ExamDtos.PaperSectionDto> resolvePaperSections(ExamPaper paper, List<ExamPaperQuestion> questions) {
+        List<ExamDtos.PaperSectionDto> stored = parseLayoutSections(paper.getLayoutJson());
+        Map<Integer, ExamDtos.PaperSectionDto> map = new LinkedHashMap<>();
+        for (ExamDtos.PaperSectionDto sec : stored) {
+            map.put(sec.sectionNo(), sec);
+        }
+        return rebuildSectionSummary(questions, map);
+    }
+
+    private List<ExamDtos.PaperSectionDto> rebuildSectionSummary(
+            List<ExamPaperQuestion> questions,
+            Map<Integer, ExamDtos.PaperSectionDto> declared
+    ) {
+        Map<Integer, List<ExamPaperQuestion>> grouped = new LinkedHashMap<>();
+        for (ExamPaperQuestion q : questions) {
+            int secNo = (q.getSectionNo() != null && q.getSectionNo() >= 1) ? q.getSectionNo() : 1;
+            grouped.computeIfAbsent(secNo, k -> new ArrayList<>()).add(q);
+        }
+        List<ExamDtos.PaperSectionDto> out = new ArrayList<>();
+        for (Map.Entry<Integer, List<ExamPaperQuestion>> entry : grouped.entrySet()) {
+            int secNo = entry.getKey();
+            List<ExamPaperQuestion> list = entry.getValue();
+            double sum = list.stream()
+                    .mapToDouble(q -> q.getScore() != null ? q.getScore().doubleValue() : 0.0)
+                    .sum();
+            ExamDtos.PaperSectionDto meta = declared.get(secNo);
+            String qType = meta != null && meta.questionType() != null && !meta.questionType().isBlank()
+                    ? meta.questionType()
+                    : list.get(0).getQuestionType();
+            String title = meta != null && meta.title() != null && !meta.title().isBlank()
+                    ? meta.title()
+                    : defaultSectionTitle(secNo, qType);
+            String desc = meta != null && meta.description() != null ? meta.description() : "";
+            out.add(new ExamDtos.PaperSectionDto(
+                    secNo, title, desc, qType, roundScore(sum), list.size()
+            ));
+        }
+        return out;
+    }
+
+    private static String defaultSectionTitle(int sectionNo, String qType) {
+        String cn = (sectionNo >= 1 && sectionNo <= CN_SECTION_NUMS.length)
+                ? CN_SECTION_NUMS[sectionNo - 1]
+                : String.valueOf(sectionNo);
+        String label = switch (qType != null ? qType.toUpperCase(Locale.ROOT) : "") {
+            case "SINGLE_CHOICE" -> "单项选择题";
+            case "MULTI_CHOICE" -> "多项选择题";
+            case "TRUE_FALSE" -> "判断题";
+            case "FILL_BLANK" -> "填空题";
+            case "SHORT_ANSWER" -> "简答题";
+            case "CALCULATION" -> "计算与推导题";
+            case "COMPREHENSIVE" -> "综合分析题";
+            case "PROGRAMMING" -> "编程与算法设计题";
+            default -> "综合试题";
+        };
+        return cn + "、" + label;
+    }
+
+    private TaskDtos.TaskResponse toExportTaskResponse(AsyncTask task, String kbName, String filename) {
+        Map<String, Object> result = Collections.emptyMap();
+        if (task.getResultJson() != null && !task.getResultJson().isBlank()) {
+            try {
+                result = objectMapper.readValue(task.getResultJson(), new TypeReference<>() {});
+            } catch (Exception ignored) {
+                // ignore
+            }
+        }
+        return new TaskDtos.TaskResponse(
+                String.valueOf(task.getId()),
+                task.getTaskUuid(),
+                task.getKbId() != null ? String.valueOf(task.getKbId()) : null,
+                kbName,
+                null,
+                filename,
+                task.getTaskType(),
+                task.getStatus(),
+                task.getStageLabel(),
+                task.getProgressPercent() != null ? task.getProgressPercent() : 0,
+                result,
+                task.getErrorMessage(),
+                task.getCreatedAt(),
+                task.getUpdatedAt()
+        );
     }
 }

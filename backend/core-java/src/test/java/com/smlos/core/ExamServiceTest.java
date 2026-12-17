@@ -123,7 +123,7 @@ class ExamServiceTest {
         KnowledgeBase kb = new KnowledgeBase();
         kb.setId(500L);
         kb.setName("计算机网络");
-        when(knowledgeBaseMapper.selectById(500L)).thenReturn(kb);
+        when(knowledgeBaseMapper.selectBatchIds(any())).thenReturn(List.of(kb));
 
         ExamDtos.PublishPaperResponse resp = examService.publishPaper(alice, 800L);
         assertThat(resp.newlyArchivedToBankCount()).isEqualTo(1);
@@ -171,5 +171,74 @@ class ExamServiceTest {
                     assertThat(be.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
                     assertThat(be.getCode()).isEqualTo(40071);
                 });
+    }
+
+    @Test
+    void exportPaperBlocksTeacherVariantForWorkgroupStudentAndStripsAnswersForStudentVariant() {
+        com.smlos.core.mapper.AsyncTaskMapper taskMapper = org.mockito.Mockito.mock(com.smlos.core.mapper.AsyncTaskMapper.class);
+        com.smlos.core.service.MinioStorageService minio = org.mockito.Mockito.mock(com.smlos.core.service.MinioStorageService.class);
+        com.smlos.core.service.TaskSseHub sseHub = org.mockito.Mockito.mock(com.smlos.core.service.TaskSseHub.class);
+        com.smlos.core.mapper.WorkgroupMemberMapper memberMapper = org.mockito.Mockito.mock(com.smlos.core.mapper.WorkgroupMemberMapper.class);
+        examService.setExportDeps(taskMapper, minio, sseHub, memberMapper);
+
+        AuthenticatedUser student = new AuthenticatedUser(202L, "bob", "USER", 1L, "jti-2", Instant.now().plusSeconds(3600));
+        ExamPaper groupPaper = new ExamPaper();
+        groupPaper.setId(950L);
+        groupPaper.setUserId(101L);
+        groupPaper.setKbId(500L);
+        groupPaper.setTitle("期末统考卷");
+        groupPaper.setExamScope("GROUP");
+        groupPaper.setTargetGroupId(700L);
+        groupPaper.setDurationMinutes(90);
+        groupPaper.setTotalScore(java.math.BigDecimal.valueOf(20.0));
+        when(paperMapper.selectById(950L)).thenReturn(groupPaper);
+
+        com.smlos.core.entity.WorkgroupMember viewerMember = new com.smlos.core.entity.WorkgroupMember();
+        viewerMember.setGroupId(700L);
+        viewerMember.setUserId(202L);
+        viewerMember.setRole("VIEWER");
+        when(memberMapper.selectOne(any())).thenReturn(viewerMember);
+
+        // 1. 普通成员尝试导出教师答案版 -> 必须返回 403 (40345)
+        assertThatThrownBy(() -> examService.exportPaper(
+                student, 950L, new ExamDtos.ExportExamPaperRequest("PDF", "TEACHER", true)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(be.getCode()).isEqualTo(40345);
+                });
+
+        // 2. 普通成员导出学生版 -> 成功派发且 payload 物理不含答案/解析/得分点
+        ExamPaperQuestion progQ = new ExamPaperQuestion();
+        progQ.setId(1001L);
+        progQ.setPaperId(950L);
+        progQ.setOrderNo(1);
+        progQ.setSectionNo(1);
+        progQ.setQuestionType("PROGRAMMING");
+        progQ.setDifficulty("HARD");
+        progQ.setScore(java.math.BigDecimal.valueOf(20.0));
+        progQ.setStem("实现快速排序算法并分析复杂度");
+        progQ.setStandardAnswerJson("\"SECRET_REF_CODE_QUICKSORT\"");
+        progQ.setAnalysis("SECRET_ANALYSIS_TEXT");
+        progQ.setScoringRubricJson("[{\"point\":\"SECRET_RUBRIC\",\"score\":20}]");
+        when(paperQuestionMapper.selectList(any())).thenReturn(List.of(progQ));
+        when(knowledgeBaseMapper.selectBatchIds(any())).thenReturn(List.of());
+        when(minio.getRawBucket()).thenReturn("smlos-raw-files");
+        when(minio.getExportsBucket()).thenReturn("smlos-exports");
+        when(taskMapper.insert(any(com.smlos.core.entity.AsyncTask.class))).thenReturn(1);
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> dispatchCap =
+                org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        examService.exportPaper(student, 950L, new ExamDtos.ExportExamPaperRequest("DOCX", "STUDENT", true));
+        verify(aiPythonClient).dispatchDocExportTask(dispatchCap.capture());
+
+        String serialized = dispatchCap.getValue().toString();
+        assertThat(serialized).contains("实现快速排序算法");
+        assertThat(serialized).doesNotContain("SECRET_REF_CODE_QUICKSORT");
+        assertThat(serialized).doesNotContain("SECRET_ANALYSIS_TEXT");
+        assertThat(serialized).doesNotContain("SECRET_RUBRIC");
     }
 }

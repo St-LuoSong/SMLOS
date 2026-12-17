@@ -187,3 +187,91 @@ def test_slide_deck_custom_layouts_export_valid_pptx() -> None:
     assert "传统 RNN" in all_text
     assert "全序列并行计算" in all_text
     assert "总结与 Q&A" in all_text
+
+
+def test_exam_paper_student_and_teacher_export_docx_pdf_zero_leak() -> None:
+    from app.services.doc_export import export_exam_paper_bundle
+    from app.services.exam_gen import QUESTION_TYPES, SUBJECTIVE_TYPES, _partition_slot_batches
+
+    assert "PROGRAMMING" in QUESTION_TYPES and "PROGRAMMING" in SUBJECTIVE_TYPES
+    batches = _partition_slot_batches(
+        [{"slot": i, "section_no": 1, "question_type": "SINGLE_CHOICE", "difficulty": "MEDIUM", "score": 2.0} for i in range(1, 51)]
+    )
+    assert len(batches) == 5 and sum(len(b) for b in batches) == 50
+
+    sample_paper = {
+        "paper_id": "999",
+        "title": "数据结构与算法期末联合考试",
+        "description": "请独立作答，编程题按思路与复杂度评分。",
+        "kb_names": ["数据结构", "算法设计"],
+        "duration_minutes": 120,
+        "total_score": 30,
+        "variant": "STUDENT",
+        "include_answer_space": True,
+        "sections": [
+            {"sectionNo": 1, "title": "一、单项选择题", "questionType": "SINGLE_CHOICE"},
+            {"sectionNo": 2, "title": "二、编程与算法设计题", "questionType": "PROGRAMMING"},
+        ],
+        "questions": [
+            {
+                "order_no": 1,
+                "section_no": 1,
+                "question_type": "SINGLE_CHOICE",
+                "score": 10,
+                "stem": "红黑树查找的最坏时间复杂度是？",
+                "options": [{"key": "A", "text": "O(log n)"}, {"key": "B", "text": "O(n)"}],
+                "standard_answer": "SECRET_ANS_A_SHOULD_NOT_LEAK",
+                "analysis": "SECRET_ANALYSIS_SHOULD_NOT_LEAK",
+            },
+            {
+                "order_no": 2,
+                "section_no": 2,
+                "question_type": "PROGRAMMING",
+                "score": 20,
+                "stem": "编写二分查找函数并说明边界条件。",
+                "options": [],
+                "standard_answer": "def binary_search(arr, target): return SECRET_CODE",
+                "analysis": "时间复杂度 O(log n)",
+                "scoring_rubric": [{"point": "循环不变量正确", "score": 20}],
+            },
+        ],
+    }
+
+    # 1. 学生版 DOCX 与 PDF：即使 payload 误带答案，渲染层也必须二次剥离实现零泄露
+    stu_docx = export_exam_paper_bundle(
+        title="数据结构期末（学生版）",
+        kb_name="数据结构 / 算法设计",
+        exam_paper={**sample_paper, "variant": "STUDENT"},
+        export_format="DOCX",
+        options={},
+    )
+    assert stu_docx.filename.endswith(".docx")
+    with zipfile.ZipFile(io.BytesIO(stu_docx.content)) as zf:
+        xml = zf.read("word/document.xml").decode("utf-8")
+        assert "红黑树查找" in xml and "二分查找" in xml
+        assert "SECRET_ANS_A_SHOULD_NOT_LEAK" not in xml
+        assert "SECRET_ANALYSIS_SHOULD_NOT_LEAK" not in xml
+        assert "SECRET_CODE" not in xml
+
+    stu_pdf = export_exam_paper_bundle(
+        title="数据结构期末（学生版）",
+        kb_name="数据结构 / 算法设计",
+        exam_paper={**sample_paper, "variant": "STUDENT"},
+        export_format="PDF",
+        options={},
+    )
+    assert stu_pdf.filename.endswith(".pdf") and stu_pdf.content.startswith(b"%PDF-")
+
+    # 2. 教师版 DOCX：必须包含参考答案、代码与评分细则
+    tea_docx = export_exam_paper_bundle(
+        title="数据结构期末（教师版）",
+        kb_name="数据结构 / 算法设计",
+        exam_paper={**sample_paper, "variant": "TEACHER"},
+        export_format="DOCX",
+        options={},
+    )
+    with zipfile.ZipFile(io.BytesIO(tea_docx.content)) as zf:
+        xml = zf.read("word/document.xml").decode("utf-8")
+        assert "SECRET_ANS_A_SHOULD_NOT_LEAK" in xml
+        assert "SECRET_CODE" in xml
+        assert "循环不变量正确" in xml

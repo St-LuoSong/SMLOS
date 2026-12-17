@@ -26,6 +26,7 @@ public final class ExamAttemptDtos {
             String questionId,
             String bankQuestionId,
             int orderNo,
+            Integer sectionNo,
             String questionType,
             String difficulty,
             double score,
@@ -37,7 +38,27 @@ public final class ExamAttemptDtos {
             List<ExamDtos.RubricPointDto> scoringRubric,
             List<String> knowledgeNodeIds,
             List<ExamDtos.QuestionSourceAnchorDto> sourceAnchors
-    ) {}
+    ) {
+        public SnapshotQuestion(
+                String questionId,
+                String bankQuestionId,
+                int orderNo,
+                String questionType,
+                String difficulty,
+                double score,
+                String stem,
+                List<ExamDtos.QuestionOptionDto> options,
+                int blankCount,
+                Object standardAnswer,
+                String analysis,
+                List<ExamDtos.RubricPointDto> scoringRubric,
+                List<String> knowledgeNodeIds,
+                List<ExamDtos.QuestionSourceAnchorDto> sourceAnchors
+        ) {
+            this(questionId, bankQuestionId, orderNo, 1, questionType, difficulty, score, stem, options,
+                    blankCount, standardAnswer, analysis, scoringRubric, knowledgeNodeIds, sourceAnchors);
+        }
+    }
 
     public record PaperSnapshot(
             String paperId,
@@ -52,8 +73,28 @@ public final class ExamAttemptDtos {
             String examScope,
             String answerReleasePolicy,
             LocalDateTime capturedAt,
+            List<ExamDtos.PaperSectionDto> sections,
             List<SnapshotQuestion> questions
-    ) {}
+    ) {
+        public PaperSnapshot(
+                String paperId,
+                String kbId,
+                String title,
+                String description,
+                String generationMode,
+                String multiChoicePolicy,
+                int durationMinutes,
+                double totalScore,
+                int questionCount,
+                String examScope,
+                String answerReleasePolicy,
+                LocalDateTime capturedAt,
+                List<SnapshotQuestion> questions
+        ) {
+            this(paperId, kbId, title, description, generationMode, multiChoicePolicy, durationMinutes,
+                    totalScore, questionCount, examScope, answerReleasePolicy, capturedAt, List.of(), questions);
+        }
+    }
 
     /**
      * 考前/作答中下发的单题安全视图：仅包含作答所需字段，严格剔除答案、解析与评分标准。
@@ -61,6 +102,7 @@ public final class ExamAttemptDtos {
     public record TakingQuestionDto(
             String questionId,
             int orderNo,
+            int sectionNo,
             String questionType,
             String difficulty,
             double score,
@@ -97,6 +139,7 @@ public final class ExamAttemptDtos {
             double maxScore,
             String gradingStatus,
             boolean resumed,
+            List<ExamDtos.PaperSectionDto> sections,
             List<TakingQuestionDto> questions
     ) {}
 

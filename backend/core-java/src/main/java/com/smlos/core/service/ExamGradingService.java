@@ -48,7 +48,7 @@ public class ExamGradingService {
             "SINGLE_CHOICE", "MULTI_CHOICE", "TRUE_FALSE", "FILL_BLANK"
     );
     public static final Set<String> SUBJECTIVE_TYPES = Set.of(
-            "SHORT_ANSWER", "CALCULATION", "COMPREHENSIVE"
+            "SHORT_ANSWER", "CALCULATION", "COMPREHENSIVE", "PROGRAMMING"
     );
 
     private static final Set<String> TRUE_TOKENS = Set.of("TRUE", "T", "1", "正确", "对", "是", "√", "YES");

@@ -907,7 +907,7 @@ def render_docx_bytes(
 def _escape_typst_text(raw: str) -> str:
     """转义 Typst 正文特殊字符，防止任意用户笔记触发编译语法错误。"""
     out = raw.replace("\\", "\\\\")
-    for ch in ("#", "$", "*", "_", "@", "<", ">", "[", "]", "`", "~"):
+    for ch in ("#", "$", "*", "_", "@", "<", ">", "[", "]", "`", "~", "/"):
         out = out.replace(ch, "\\" + ch)
     return out
 
@@ -1783,3 +1783,184 @@ def export_knowledge_bundle(
     if fmt == "PPTX":
         return render_pptx_bytes(title, kb_name, nodes, options, custom_slides=custom_slides, image_cache=image_cache)
     raise ValueError(f"Unsupported export format: {export_format}")
+
+
+def _format_exam_answer_display(q_type: str, ans: Any) -> str:
+    if ans is None:
+        return "（略）"
+    if q_type == "TRUE_FALSE":
+        upper = str(ans).strip().upper()
+        return "正确 (√)" if upper in ("TRUE", "T", "1", "正确") else "错误 (×)"
+    if isinstance(ans, list):
+        sep = "、" if q_type == "MULTI_CHOICE" else " ； "
+        return sep.join(str(x).strip() for x in ans if str(x).strip()) or "（略）"
+    return str(ans).strip() or "（略）"
+
+
+def export_exam_paper_bundle(
+    *,
+    title: str,
+    kb_name: str,
+    exam_paper: dict[str, Any],
+    export_format: str,
+    options: dict[str, Any],
+) -> ExportArtifact:
+    """
+    TASK-023 / REQ-012 / ADR-019：导出排版规范的试卷 Word (DOCX) 或 PDF。
+    - STUDENT（学生版）：强制忽略任何答案/解析/评分标准字段，仅输出卷头、大题分区、题干与答题留白；
+    - TEACHER（教师答案版）：附加完整参考答案、详细解析与结构化得分点附录。
+    """
+    fmt = (export_format or "DOCX").strip().upper()
+    if fmt not in ("DOCX", "PDF"):
+        raise ValueError(f"试卷导出仅支持 DOCX 或 PDF，收到：{export_format}")
+
+    variant = str(exam_paper.get("variant") or "STUDENT").strip().upper()
+    is_teacher = variant == "TEACHER"
+    include_answer_space = bool(exam_paper.get("include_answer_space", True))
+    duration = int(exam_paper.get("duration_minutes") or 60)
+    total_score = exam_paper.get("total_score") or 0
+    kb_names = [str(x) for x in (exam_paper.get("kb_names") or []) if str(x).strip()]
+    subject_label = " / ".join(kb_names) if kb_names else (kb_name or "课程考试")
+    paper_desc = str(exam_paper.get("description") or "").strip()
+
+    raw_sections = list(exam_paper.get("sections") or [])
+    raw_questions = list(exam_paper.get("questions") or [])
+
+    qtype_cn = {
+        "SINGLE_CHOICE": "单选题",
+        "MULTI_CHOICE": "多选题",
+        "TRUE_FALSE": "判断题",
+        "FILL_BLANK": "填空题",
+        "SHORT_ANSWER": "简答题",
+        "CALCULATION": "计算题",
+        "COMPREHENSIVE": "综合分析题",
+        "PROGRAMMING": "编程题",
+    }
+
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for q in raw_questions:
+        sec_no = int(q.get("section_no") or 1)
+        grouped.setdefault(sec_no, []).append(q)
+
+    sec_meta: dict[int, dict[str, Any]] = {
+        int(s.get("sectionNo") or s.get("section_no") or idx): s
+        for idx, s in enumerate(raw_sections, start=1)
+    }
+
+    # 1. 构建标准试卷卷头与考务信息表节点
+    header_lines = [
+        f"> **考试科目**：{subject_label}　｜　**考试时长**：{duration} 分钟　｜　**卷面总分**：{total_score} 分　｜　**版本**：{'教师答案与解析版' if is_teacher else '学生作答版'}",
+        "",
+        "| 学院 / 专业 | 班级 | 姓名 | 学号 | 卷面得分 |",
+        "| :--- | :--- | :--- | :--- | :--- |",
+        "| 　 | 　 | 　 | 　 | 　 / " + str(total_score) + " |",
+    ]
+    if paper_desc:
+        header_lines.extend(["", f"**作答说明**：{paper_desc}"])
+
+    export_nodes: list[dict[str, Any]] = [
+        {
+            "node_id": "exam-header",
+            "level": 1,
+            "title": "试卷信息与考生栏",
+            "summary": "",
+            "content_markdown": "\n".join(header_lines),
+            "source_anchors": [],
+        }
+    ]
+
+    # 2. 按大题分区组织试题正文
+    for sec_no in sorted(grouped.keys()):
+        q_list = grouped[sec_no]
+        meta = sec_meta.get(sec_no) or {}
+        sec_title = str(meta.get("title") or f"第 {sec_no} 大题").strip()
+        sec_desc = str(meta.get("description") or "").strip()
+        sec_score = sum(float(q.get("score") or 0) for q in q_list)
+        sec_header = f"{sec_title}（共 {len(q_list)} 题，共 {sec_score:g} 分）"
+
+        body_parts: list[str] = []
+        if sec_desc:
+            body_parts.append(f"*{sec_desc}*\n")
+
+        for q in q_list:
+            ono = int(q.get("order_no") or 1)
+            qt = str(q.get("question_type") or "SINGLE_CHOICE").upper()
+            sc = q.get("score") or 0
+            stem = str(q.get("stem") or "").strip()
+            body_parts.append(f"**{ono}. [{qtype_cn.get(qt, qt)} · {sc} 分]** {stem}\n")
+
+            opts = q.get("options") or []
+            if isinstance(opts, list) and opts:
+                for opt in opts:
+                    if isinstance(opt, dict):
+                        body_parts.append(f"- **{opt.get('key', '')}.** {opt.get('text', '')}")
+                body_parts.append("")
+            elif qt == "TRUE_FALSE":
+                body_parts.append("- **A.** 正确 (√)　　　**B.** 错误 (×)\n")
+
+            if not is_teacher and include_answer_space:
+                if qt in ("SHORT_ANSWER", "CALCULATION", "COMPREHENSIVE", "PROGRAMMING"):
+                    blank_lines = 5 if qt in ("CALCULATION", "COMPREHENSIVE", "PROGRAMMING") else 3
+                    body_parts.append("> **答题区**：\n" + "\n".join(["> 　"] * blank_lines) + "\n")
+
+        export_nodes.append(
+            {
+                "node_id": f"exam-sec-{sec_no}",
+                "level": 1,
+                "title": sec_header,
+                "summary": "",
+                "content_markdown": "\n".join(body_parts),
+                "source_anchors": [],
+            }
+        )
+
+    # 3. 仅教师版附加完整参考答案、详细解析与得分点附录（学生版严禁包含）
+    if is_teacher:
+        ans_parts: list[str] = []
+        for q in raw_questions:
+            ono = int(q.get("order_no") or 1)
+            qt = str(q.get("question_type") or "SINGLE_CHOICE").upper()
+            ans_str = _format_exam_answer_display(qt, q.get("standard_answer"))
+            analysis = str(q.get("analysis") or "").strip()
+            ans_parts.append(f"### 第 {ono} 题（{qtype_cn.get(qt, qt)} · {q.get('score', 0)} 分）")
+            if qt == "PROGRAMMING" and "```" not in ans_str:
+                ans_parts.append(f"**参考实现**：\n\n```\n{ans_str}\n```\n")
+            else:
+                ans_parts.append(f"**标准答案**：{ans_str}\n")
+            if analysis:
+                ans_parts.append(f"**详细解析**：{analysis}\n")
+            rubric = q.get("scoring_rubric") or []
+            if isinstance(rubric, list) and rubric:
+                ans_parts.append("**评分细则**：")
+                for rp in rubric:
+                    if isinstance(rp, dict) and rp.get("point"):
+                        ans_parts.append(f"- {rp.get('point')}（{rp.get('score', 0)} 分）")
+                ans_parts.append("")
+
+        export_nodes.append(
+            {
+                "node_id": "exam-teacher-appendix",
+                "level": 1,
+                "title": "附录：参考答案、解析与评分细则（教师版）",
+                "summary": "",
+                "content_markdown": "\n".join(ans_parts),
+                "source_anchors": [],
+            }
+        )
+
+    effective_opts = {
+        **options,
+        "include_toc": False,
+        "include_source_anchors": False,
+    }
+    artifact = export_knowledge_bundle(
+        title=title,
+        kb_name=subject_label,
+        nodes=export_nodes,
+        export_format=fmt,
+        options=effective_opts,
+        hydrate_minio_images=False,
+    )
+    artifact.meta["exam_variant"] = variant
+    artifact.meta["paper_id"] = str(exam_paper.get("paper_id") or "")
+    return artifact
