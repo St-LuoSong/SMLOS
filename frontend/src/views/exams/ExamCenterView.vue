@@ -8,15 +8,21 @@ import {
   Clock,
   Database,
   Edit3,
+  Eye,
   FileCheck2,
   FileText,
   Layers,
+  LayoutTemplate,
   Play,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  UploadCloud,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
+import ExamTemplateConfirmDialog from '@/components/exams/ExamTemplateConfirmDialog.vue'
+import UseTemplateGenerateDialog from '@/components/exams/UseTemplateGenerateDialog.vue'
 import { extractApiError } from '@/services/http'
 import {
   DIFFICULTY_LABELS,
@@ -32,9 +38,16 @@ import {
   type DifficultyLevel,
   type GenerationMode,
   type MultiChoicePolicy,
+  type PaperPreviewDetail,
   type PaperSummaryItem,
   type QuestionType,
 } from '@/services/exams'
+import {
+  EXAM_TYPE_OPTIONS,
+  deleteExamTemplate,
+  fetchExamTemplates,
+  type ExamTemplateItem,
+} from '@/services/examTemplates'
 import {
   fetchKbOutline,
   fetchKnowledgeBases,
@@ -62,12 +75,14 @@ const themeStore = useThemeStore()
 const isDark = computed(() => themeStore.resolvedTheme === 'dark')
 
 // 页面页签与筛选
-const activeTab = ref<'papers' | 'bank' | 'attempts'>('papers')
+const activeTab = ref<'papers' | 'templates' | 'bank' | 'attempts'>('papers')
 const loadingPapers = ref(false)
+const loadingTemplates = ref(false)
 const loadingBank = ref(false)
 const loadingAttempts = ref(false)
 const startingPaperId = ref<string | null>(null)
 const papers = ref<PaperSummaryItem[]>([])
+const templates = ref<ExamTemplateItem[]>([])
 const bankQuestions = ref<BankQuestionItem[]>([])
 const attempts = ref<AttemptSummaryItem[]>([])
 const knowledgeBases = ref<KnowledgeBaseItem[]>([])
@@ -76,9 +91,17 @@ const chatProviders = ref<ProviderItem[]>([])
 const searchKeyword = ref('')
 const kbFilter = ref('')
 const statusFilter = ref<'ALL' | 'DRAFT' | 'PUBLISHED'>('ALL')
+const tplScopeFilter = ref<'ALL' | 'SYSTEM' | 'USER'>('ALL')
+const tplExamTypeFilter = ref<string>('ALL')
 const bankTypeFilter = ref<string>('ALL')
 const bankDiffFilter = ref<string>('ALL')
 const searchInputRef = ref<{ focus: () => void } | null>(null)
+
+// 试题模板识别 / 编辑弹窗 & 按模出卷弹窗
+const tplDialogVisible = ref(false)
+const tplDialogMode = ref<'upload' | 'create' | 'edit' | 'view'>('upload')
+const activeTemplate = ref<ExamTemplateItem | null>(null)
+const useTplDialogVisible = ref(false)
 
 // 智能组卷向导抽屉
 const wizardVisible = ref(false)
@@ -220,6 +243,86 @@ async function loadAttempts() {
     ElMessage.error(extractApiError(error, '加载答题记录失败'))
   } finally {
     loadingAttempts.value = false
+  }
+}
+
+async function loadTemplates() {
+  loadingTemplates.value = true
+  try {
+    templates.value = await fetchExamTemplates({
+      scope: tplScopeFilter.value,
+      examType: tplExamTypeFilter.value !== 'ALL' ? tplExamTypeFilter.value : undefined,
+      keyword: activeTab.value === 'templates' ? searchKeyword.value.trim() || undefined : undefined,
+    })
+  } catch (error) {
+    ElMessage.error(extractApiError(error, '加载试题模板库失败'))
+  } finally {
+    loadingTemplates.value = false
+  }
+}
+
+function openUploadTemplate() {
+  activeTemplate.value = null
+  tplDialogMode.value = 'upload'
+  tplDialogVisible.value = true
+}
+
+function openCreateTemplate() {
+  activeTemplate.value = null
+  tplDialogMode.value = 'create'
+  tplDialogVisible.value = true
+}
+
+function openViewOrEditTemplate(tpl: ExamTemplateItem) {
+  activeTemplate.value = tpl
+  tplDialogMode.value = tpl.canEdit ? 'edit' : 'view'
+  tplDialogVisible.value = true
+}
+
+function openUseTemplate(tpl: ExamTemplateItem) {
+  if (knowledgeBases.value.length === 0) {
+    ElMessage.warning('请先前往「我的知识库」创建课程知识库并上传课程资料')
+    return
+  }
+  activeTemplate.value = tpl
+  useTplDialogVisible.value = true
+}
+
+async function handleDeleteTemplate(tpl: ExamTemplateItem) {
+  try {
+    await ElMessageBox.confirm(`确认删除个人试题模板「${tpl.name}」吗？`, '删除模板', {
+      type: 'warning',
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+    })
+    await deleteExamTemplate(tpl.id)
+    ElMessage.success('已删除试题模板')
+    await loadTemplates()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(extractApiError(error, '删除试题模板失败'))
+    }
+  }
+}
+
+function handleTemplateSaved() {
+  activeTab.value = 'templates'
+  void loadTemplates()
+}
+
+async function handleGeneratedFromTemplate(detail: PaperPreviewDetail) {
+  void loadTemplates()
+  void loadPapers()
+  await router.push(`/exams/${detail.paper.id}/preview`)
+}
+
+function handleSearchTrigger() {
+  if (activeTab.value === 'papers') {
+    void loadPapers()
+  } else if (activeTab.value === 'templates') {
+    void loadTemplates()
+  } else if (activeTab.value === 'bank') {
+    void loadBank()
   }
 }
 
@@ -437,6 +540,10 @@ watch([bankTypeFilter, bankDiffFilter], () => {
   void loadBank()
 })
 
+watch([tplScopeFilter, tplExamTypeFilter], () => {
+  void loadTemplates()
+})
+
 watch(
   () => [...wizard.kbIds],
   (newIds) => {
@@ -448,7 +555,7 @@ watch(
 
 onMounted(async () => {
   await loadMeta()
-  await Promise.all([loadPapers(), loadBank(), loadAttempts()])
+  await Promise.all([loadPapers(), loadTemplates(), loadBank(), loadAttempts()])
   window.addEventListener('keydown', handleGlobalKeydown)
 })
 
@@ -513,6 +620,14 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="capsule-tab"
+            :class="{ 'is-active': activeTab === 'templates' }"
+            @click="activeTab = 'templates'"
+          >
+            试题模板库 ({{ templates.length }})
+          </button>
+          <button
+            type="button"
+            class="capsule-tab"
             :class="{ 'is-active': activeTab === 'bank' }"
             @click="activeTab = 'bank'"
           >
@@ -531,17 +646,29 @@ onBeforeUnmount(() => {
         <el-input
           ref="searchInputRef"
           v-model="searchKeyword"
-          :placeholder="activeTab === 'papers' ? '搜索试卷标题或说明...' : '搜索题干或解析关键词...'"
+          :placeholder="
+            activeTab === 'papers'
+              ? '搜索试卷标题或说明...'
+              : activeTab === 'templates'
+                ? '搜索模板名称、学科或试卷类型...'
+                : '搜索题干或解析关键词...'
+          "
           clearable
           class="search-input"
-          @keyup.enter="activeTab === 'papers' ? loadPapers() : loadBank()"
-          @clear="activeTab === 'papers' ? loadPapers() : loadBank()"
+          @keyup.enter="handleSearchTrigger"
+          @clear="handleSearchTrigger"
         >
           <template #prefix><Search :size="14" /></template>
           <template #suffix><kbd class="kbd-hint">Ctrl+K</kbd></template>
         </el-input>
 
-        <el-select v-model="kbFilter" placeholder="全部知识库" clearable style="width: 175px">
+        <el-select
+          v-if="activeTab !== 'templates'"
+          v-model="kbFilter"
+          placeholder="全部知识库"
+          clearable
+          style="width: 175px"
+        >
           <el-option v-for="kb in knowledgeBases" :key="kb.id" :label="kb.name" :value="kb.id" />
         </el-select>
 
@@ -550,6 +677,17 @@ onBeforeUnmount(() => {
             <el-option label="全部状态" value="ALL" />
             <el-option label="待审核草稿" value="DRAFT" />
             <el-option label="已审核发布" value="PUBLISHED" />
+          </el-select>
+        </template>
+        <template v-else-if="activeTab === 'templates'">
+          <el-select v-model="tplScopeFilter" style="width: 118px">
+            <el-option label="全部来源" value="ALL" />
+            <el-option label="系统内置" value="SYSTEM" />
+            <el-option label="我的模板" value="USER" />
+          </el-select>
+          <el-select v-model="tplExamTypeFilter" style="width: 136px">
+            <el-option label="全部试卷类型" value="ALL" />
+            <el-option v-for="et in EXAM_TYPE_OPTIONS" :key="et" :label="et" :value="et" />
           </el-select>
         </template>
         <template v-else>
@@ -564,10 +702,16 @@ onBeforeUnmount(() => {
         </template>
       </div>
 
-      <button type="button" class="primary-gradient-btn" @click="openWizard">
-        <Sparkles :size="15" />
-        <span>AI 智能组卷</span>
-      </button>
+      <div class="toolbar-actions">
+        <button type="button" class="secondary-action-btn" @click="openUploadTemplate">
+          <UploadCloud :size="15" />
+          <span>上传试卷模板</span>
+        </button>
+        <button type="button" class="primary-gradient-btn" @click="openWizard">
+          <Sparkles :size="15" />
+          <span>AI 智能组卷</span>
+        </button>
+      </div>
     </section>
 
     <!-- Tab 1: 我的试卷列表 -->
@@ -667,7 +811,96 @@ onBeforeUnmount(() => {
       </section>
     </template>
 
-    <!-- Tab 2: 知识库级沉淀题库 -->
+    <!-- Tab 2: 试题模板库 -->
+    <template v-else-if="activeTab === 'templates'">
+      <section class="tpl-banner-bar">
+        <div class="tpl-banner-text">
+          <LayoutTemplate :size="17" class="ic-indigo" />
+          <span>支持上传历年真题 / 空白样卷（PDF / DOCX / MD）智能识别大题与分值，一键关联多课程知识库按模出卷</span>
+        </div>
+        <div class="tpl-banner-ops">
+          <button type="button" class="tpl-ghost-btn" @click="openCreateTemplate">
+            <Plus :size="14" /> 手动新建模板
+          </button>
+          <button type="button" class="tpl-accent-btn" @click="openUploadTemplate">
+            <UploadCloud :size="14" /> 上传样卷识别
+          </button>
+        </div>
+      </section>
+
+      <section v-if="!loadingTemplates && templates.length === 0" class="empty-hero">
+        <div class="empty-orb"><LayoutTemplate :size="26" /></div>
+        <h3>暂无匹配的试题模板</h3>
+        <p>上传一份历年真题或空白样卷，系统将自动提取大题顺序、题型与分值结构沉淀至模板库。</p>
+        <button type="button" class="primary-gradient-btn is-lg" @click="openUploadTemplate">
+          <UploadCloud :size="16" />
+          <span>立即上传样卷识别</span>
+        </button>
+      </section>
+
+      <section v-else v-loading="loadingTemplates" class="tpl-grid">
+        <article v-for="tpl in templates" :key="tpl.id" class="tpl-card">
+          <div class="tpl-card-head">
+            <div class="tpl-pills">
+              <span class="tpl-scope-pill" :class="tpl.scope === 'SYSTEM' ? 'is-sys' : 'is-user'">
+                {{ tpl.scope === 'SYSTEM' ? '系统内置' : '个人模板' }}
+              </span>
+              <span class="tpl-type-pill">{{ tpl.examType }}</span>
+              <span v-if="tpl.subjectTag" class="tpl-subj-pill">#{{ tpl.subjectTag }}</span>
+              <span v-if="tpl.sourceFileExt" class="tpl-src-pill" :title="tpl.sourceFilename || ''">
+                <DocTypeIcon :ext="tpl.sourceFileExt" :size="13" />
+                <span>原卷</span>
+              </span>
+            </div>
+            <div class="tpl-head-icons">
+              <button
+                type="button"
+                class="icon-ghost-btn"
+                :title="tpl.canEdit ? '编辑模板' : '查看结构详情'"
+                @click="openViewOrEditTemplate(tpl)"
+              >
+                <Edit3 v-if="tpl.canEdit" :size="14" />
+                <Eye v-else :size="14" />
+              </button>
+              <button
+                v-if="tpl.canDelete"
+                type="button"
+                class="icon-ghost-btn is-danger"
+                title="删除个人模板"
+                @click="handleDeleteTemplate(tpl)"
+              >
+                <Trash2 :size="14" />
+              </button>
+            </div>
+          </div>
+
+          <h3 class="tpl-title" @click="openViewOrEditTemplate(tpl)">{{ tpl.name }}</h3>
+          <p v-if="tpl.description" class="tpl-desc">{{ tpl.description }}</p>
+
+          <div class="tpl-sections-preview">
+            <span v-for="sec in tpl.sections" :key="sec.sectionNo" class="tpl-sec-tag">
+              {{ sec.title }} · {{ sec.questionCount }}×{{ sec.scorePerQuestion }}分
+            </span>
+          </div>
+
+          <div class="tpl-card-footer">
+            <div class="tpl-meta-line">
+              <span>{{ tpl.sections.length }} 大题</span>
+              <span>{{ tpl.totalQuestionCount }} 题</span>
+              <span>{{ tpl.totalScore }} 分</span>
+              <span><Clock :size="12" /> {{ tpl.durationMinutes }}m</span>
+              <span v-if="tpl.usageCount > 0">已用 {{ tpl.usageCount }} 次</span>
+            </div>
+            <button type="button" class="tpl-use-btn" @click="openUseTemplate(tpl)">
+              <Sparkles :size="13" />
+              <span>使用此模板组卷</span>
+            </button>
+          </div>
+        </article>
+      </section>
+    </template>
+
+    <!-- Tab 3: 知识库级沉淀题库 -->
     <template v-else-if="activeTab === 'bank'">
       <section v-loading="loadingBank" class="bank-panel">
         <div v-if="bankQuestions.length === 0" class="bank-empty">
@@ -1088,6 +1321,27 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </el-drawer>
+
+    <!-- 样卷上传识别 / 左右分栏确认 / 模板编辑弹窗 -->
+    <ExamTemplateConfirmDialog
+      v-model:visible="tplDialogVisible"
+      :mode="tplDialogMode"
+      :template="activeTemplate"
+      :chat-providers="chatProviders"
+      :is-dark="isDark"
+      @saved="handleTemplateSaved"
+      @use-template="openUseTemplate"
+    />
+
+    <!-- 使用模板联合多知识库组卷弹窗 -->
+    <UseTemplateGenerateDialog
+      v-model:visible="useTplDialogVisible"
+      :template="activeTemplate"
+      :knowledge-bases="knowledgeBases"
+      :chat-providers="chatProviders"
+      :is-dark="isDark"
+      @generated="handleGeneratedFromTemplate"
+    />
   </div>
 </template>
 
@@ -2215,6 +2469,273 @@ onBeforeUnmount(() => {
 
   .spec-row {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* 试题模板库样式（TASK-024） */
+.toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.secondary-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 15px;
+  border-radius: 12px;
+  border: 1px solid rgba(99, 102, 241, 0.34);
+  background: rgba(99, 102, 241, 0.08);
+  color: var(--color-primary, #4f46e5);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+.secondary-action-btn:hover {
+  background: rgba(99, 102, 241, 0.15);
+  transform: translateY(-1px);
+}
+.tpl-banner-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  background: linear-gradient(120deg, var(--color-surface) 55%, rgba(99, 102, 241, 0.09) 100%);
+}
+.tpl-banner-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+.tpl-banner-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.tpl-ghost-btn,
+.tpl-accent-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 13px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tpl-ghost-btn {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+.tpl-accent-btn {
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+}
+.is-dark .tpl-accent-btn,
+.is-dark .secondary-action-btn {
+  color: #a5b4fc;
+}
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.tpl-card {
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.tpl-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(99, 102, 241, 0.35);
+  box-shadow: 0 10px 24px rgba(79, 70, 229, 0.08);
+}
+.tpl-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tpl-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tpl-scope-pill,
+.tpl-type-pill,
+.tpl-subj-pill,
+.tpl-src-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tpl-scope-pill.is-sys {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+.tpl-scope-pill.is-user {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+.is-dark .tpl-scope-pill.is-sys {
+  color: #6ee7b7;
+}
+.is-dark .tpl-scope-pill.is-user {
+  color: #a5b4fc;
+}
+.tpl-type-pill {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--color-text-secondary);
+}
+.tpl-subj-pill {
+  background: rgba(139, 92, 246, 0.1);
+  color: #7c3aed;
+}
+.is-dark .tpl-subj-pill {
+  color: #c4b5fd;
+}
+.tpl-src-pill {
+  background: rgba(59, 130, 246, 0.1);
+  color: #2563eb;
+}
+.is-dark .tpl-src-pill {
+  color: #93c5fd;
+}
+.tpl-head-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.icon-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.icon-ghost-btn:hover {
+  border-color: var(--color-border);
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--color-text-primary);
+}
+.icon-ghost-btn.is-danger:hover {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.3);
+  background: rgba(239, 68, 68, 0.08);
+}
+.tpl-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  line-height: 1.4;
+}
+.tpl-title:hover {
+  color: var(--color-primary, #4f46e5);
+}
+.tpl-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tpl-sections-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tpl-sec-tag {
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.tpl-card-footer {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.tpl-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tpl-meta-line span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.tpl-use-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: none;
+  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.24);
+  transition: transform 0.15s ease;
+}
+.tpl-use-btn:hover {
+  transform: translateY(-1px);
+}
+@media (max-width: 1024px) {
+  .tpl-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

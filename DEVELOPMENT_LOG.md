@@ -57,7 +57,7 @@
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-023` | 智能组卷核心引擎五项扩展 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `DONE` | Flyway V12、多知识库 `kbIds`、`PROGRAMMING` AI 静态批改、50 题分批生成、大题分区与学生/教师版 Word & PDF 导出（Java 86/86、Python 39/39、前端 0 错构建、实机 7/7 全过） |
-| `TASK-024` | 样卷上传 AI 结构识别、试题模板库与联合按模出卷 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `TODO` | `exam_template`、MinIO `exam-templates/` 隔离、左右分栏确认与按模出卷 |
+| `TASK-024` | 样卷上传 AI 结构识别、试题模板库与联合按模出卷 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `DONE` | **M6 收口达成**：Flyway V13、4 套系统预置卷、MinIO `exam-templates/` 隔离、左右分栏确认与多库按模出卷（Java 88/88、Python 43/43、前端 0 错构建、实机 7/7 全过） |
 
 ### V2 演进规划 · M7：英语学习中心（P1，解耦独立赛道，支持并行提前推进）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
@@ -73,6 +73,27 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-17
+
+- **`TASK-024` 完成：样卷上传 AI 结构识别、试题模板库与联合按模出卷（`REQ-012` / `ADR-019`，M6 收口达成）**
+  - **数据库与 Java 主后端（`backend/core-java/`）**：
+    - 新增 Flyway `V13__exam_template_schema.sql`、`ExamTemplate`、`ExamTemplateMapper`、`ExamTemplateDtos`、`SystemExamTemplateSeeder`（幂等预置 4 套高校常见 `SYSTEM` 试卷模板 `20001L`~`20004L`：理工科期末闭卷 100 分、计算机机试编程 100 分、考研 408 风格 150 分、章节随堂快测 50 分）。
+    - 新增 `ExamTemplateService` 与 `ExamTemplateController`（`/api/v1/exam-templates/**`）：
+      1. 样卷上传（`.pdf` / `.docx` / `.md`，≤ 20MB）严格隔离存于 MinIO `exam-templates/{userId}/{uuid}.{ext}`，不写入 `kb_source_file` 或 Qdrant；
+      2. 提供草稿与已存样卷鉴权在线预览流（`draft-preview` / `{id}/source-preview`，`X-Content-Type-Options: nosniff`，跨用户/路径穿越严格返回 `403`）；
+      3. 私有模板与系统内置模板全接口强鉴权（跨用户读写删与改删 `SYSTEM` 模板返回 `403`）；
+      4. `POST /api/v1/exam-templates/{id}/generate` 将模板有序大题、题型、题量、单题分值、难度偏好（`TEMPLATE_DEFAULT` / `FOUNDATION` / `STANDARD` / `CHALLENGE`）及可选风格样题 1:1 映射至 `ExamService.generatePaper`，生成试卷大题结构与模板 100% 匹配并自增模板 `usage_count`。
+    - 新增 `ExamTemplateServiceTest`（2 项权限隔离与按模映射单测）。
+  - **Python 样卷结构识别服务（`backend/ai-python/`）**：
+    - 新增 `app/services/exam_template_scan.py` 与 `POST /internal/v1/exam/recognize-template`（受 `X-Internal-Token` 保护，强制校验 `exam-templates/` 前缀）：复用轻量文档解析器提取文本，结合确定性规则预扫描（支持 8 类题型含 `PROGRAMMING`、卷头考生栏与总分一致性核验）与 LiteLLM 结构化精修，未配置模型或调用异常时自动降级规则解析结果。
+    - 顺带在实机联调中发现并修复 `recognize_exam_template_from_minio` 访问 `ParsedSegment.section_title` 的属性名错误；新增 `tests/test_exam_template_scan.py`（4 项单测，覆盖规则解析、总分不匹配预警、AI 精修与真实 Markdown 解析）。
+  - **前端分栏确认编辑器与试题模板库（`frontend/`）**：
+    - 新增 `services/examTemplates.ts`、`components/exams/ExamTemplateConfirmDialog.vue`（上传拖拽区 + 左右独立滚动分栏确认编辑器：左栏直接复用 `PdfPreviewPane` / `DocxHtmlPreviewPane` / Markdown 原卷预览，右栏支持总分实时核验条、有序 8 类大题增删移动、可选 1~2 道风格样题、卷头栏位与排版配置，以及系统模板「复制为我的模板」）与 `components/exams/UseTemplateGenerateDialog.vue`（多知识库联合选择 + 难度偏好分段卡 + 一键按模组卷）。
+    - 升级 `ExamCenterView.vue`：顶部新增「上传试卷模板」快捷入口与「试题模板库」第 4 个胶囊 Tab（系统/个人与试卷类型筛选、`<DocTypeIcon />` 原卷徽章、单行不换行底栏与「使用此模板组卷」一键闭环）。
+  - **全栈三端与实机 E2E 验收**：
+    - `pytest backend/ai-python/tests -q`：**43 / 43 通过**（`4.25s`）；
+    - `mvn -f backend/core-java/pom.xml package -DskipITs`（JDK 21）：**88 / 88 通过**；
+    - `npm --prefix frontend run build`（严格 `vue-tsc -p tsconfig.app.json --noEmit && vite build`）：**0 错误通过**（`43.63s`）；
+    - `verify_task024_e2e.py`（隔离拉起 `ai-python :18094` + `core-java :18093` 直连本地 MySQL 8.4 + Valkey + MinIO）：**7 / 7 断言全过**（`18s`，验证 Flyway `V13`、4 套系统模板预置、样卷上传 MinIO 隔离扫描与 100 分核验、草稿与已存原卷预览 `200/nosniff` 及跨用户 `403`、私有/系统模板 `403` 防护、跨双知识库按模出卷 100% 匹配大题/题型/分值及删除清理）。
 
 - **`TASK-023` 完成：智能组卷核心引擎五项扩展（`REQ-012` / `ADR-019`）**
   - **数据库与 Java 主后端（`backend/core-java/`）**：
