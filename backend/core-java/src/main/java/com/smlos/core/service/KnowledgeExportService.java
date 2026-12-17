@@ -199,6 +199,9 @@ public class KnowledgeExportService {
 
         Map<String, Object> optionsMap = buildOptionsMap(request != null ? request.options() : null);
         List<Map<String, Object>> customSlidesList = serializeCustomSlides(request != null ? request.customSlides() : null);
+        if ("PPTX".equals(format) && (customSlidesList == null || customSlidesList.isEmpty())) {
+            customSlidesList = extractSlidesFromSlideDeckNodes(kbId, request != null ? request.nodeIds() : null);
+        }
 
         Map<String, Object> taskPayload = new LinkedHashMap<>();
         taskPayload.put("filename", title + "." + ext);
@@ -398,7 +401,80 @@ public class KnowledgeExportService {
             m.put("formula", s.formula() != null ? s.formula().trim() : "");
             m.put("image_url", s.imageUrl() != null ? s.imageUrl().trim() : "");
             m.put("speaker_notes", s.speakerNotes() != null ? s.speakerNotes().trim() : "");
+            if (s.layout() != null && !s.layout().isBlank()) {
+                m.put("layout", s.layout().trim());
+            }
+            if (s.leftTitle() != null && !s.leftTitle().isBlank()) {
+                m.put("left_title", s.leftTitle().trim());
+            }
+            if (s.leftBullets() != null && !s.leftBullets().isEmpty()) {
+                m.put("left_bullets", s.leftBullets());
+            }
+            if (s.rightTitle() != null && !s.rightTitle().isBlank()) {
+                m.put("right_title", s.rightTitle().trim());
+            }
+            if (s.rightBullets() != null && !s.rightBullets().isEmpty()) {
+                m.put("right_bullets", s.rightBullets());
+            }
             out.add(m);
+        }
+        return out;
+    }
+
+    private List<Map<String, Object>> extractSlidesFromSlideDeckNodes(Long kbId, List<Long> requestedIds) {
+        if (requestedIds == null || requestedIds.isEmpty()) return null;
+        List<KbNode> nodes = kbNodeMapper.selectList(
+                new LambdaQueryWrapper<KbNode>()
+                        .eq(KbNode::getKbId, kbId)
+                        .in(KbNode::getId, requestedIds)
+                        .eq(KbNode::getDocFormat, "SLIDE_DECK")
+                        .orderByAsc(KbNode::getSortOrder)
+                        .orderByAsc(KbNode::getId)
+        );
+        if (nodes.isEmpty()) return null;
+        List<Map<String, Object>> slides = new ArrayList<>();
+        int idx = 1;
+        for (KbNode node : nodes) {
+            if (node.getContentJson() == null || node.getContentJson().isBlank()) continue;
+            try {
+                JsonNode root = objectMapper.readTree(node.getContentJson());
+                JsonNode arr = root.path("slides");
+                if (!arr.isArray()) continue;
+                for (JsonNode s : arr) {
+                    String sTitle = s.path("title").asText("").trim();
+                    if (sTitle.isBlank()) continue;
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("slide_no", idx++);
+                    m.put("layout", s.path("layout").asText("bullets"));
+                    m.put("title", sTitle);
+                    m.put("subtitle", s.path("subtitle").asText("").trim());
+                    m.put("bullets", readStringList(s.path("bullets")));
+                    m.put("formula", s.path("formula").asText("").trim());
+                    m.put("image_url", s.path("imageUrl").asText(s.path("image_url").asText("")).trim());
+                    m.put("speaker_notes", s.path("speakerNotes").asText(s.path("speaker_notes").asText("")).trim());
+                    String leftTitle = s.path("leftTitle").asText(s.path("left_title").asText("")).trim();
+                    String rightTitle = s.path("rightTitle").asText(s.path("right_title").asText("")).trim();
+                    List<String> leftBullets = readStringList(s.has("leftBullets") ? s.path("leftBullets") : s.path("left_bullets"));
+                    List<String> rightBullets = readStringList(s.has("rightBullets") ? s.path("rightBullets") : s.path("right_bullets"));
+                    if (!leftTitle.isBlank()) m.put("left_title", leftTitle);
+                    if (!leftBullets.isEmpty()) m.put("left_bullets", leftBullets);
+                    if (!rightTitle.isBlank()) m.put("right_title", rightTitle);
+                    if (!rightBullets.isEmpty()) m.put("right_bullets", rightBullets);
+                    slides.add(m);
+                }
+            } catch (Exception ex) {
+                log.warn("Failed to parse SLIDE_DECK json for node {}: {}", node.getId(), ex.getMessage());
+            }
+        }
+        return slides.isEmpty() ? null : slides;
+    }
+
+    private List<String> readStringList(JsonNode arr) {
+        if (arr == null || !arr.isArray()) return List.of();
+        List<String> out = new ArrayList<>();
+        for (JsonNode item : arr) {
+            String text = item.asText("").trim();
+            if (!text.isBlank()) out.add(text);
         }
         return out;
     }

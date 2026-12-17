@@ -30,8 +30,25 @@ public final class KnowledgeExportDtos {
             List<String> bullets,
             String formula,
             String imageUrl,
-            String speakerNotes
-    ) {}
+            String speakerNotes,
+            String layout,
+            String leftTitle,
+            List<String> leftBullets,
+            String rightTitle,
+            List<String> rightBullets
+    ) {
+        public PptxSlideOutlineDto(
+                Integer slideNo,
+                String title,
+                String subtitle,
+                List<String> bullets,
+                String formula,
+                String imageUrl,
+                String speakerNotes
+        ) {
+            this(slideNo, title, subtitle, bullets, formula, imageUrl, speakerNotes, null, null, null, null, null);
+        }
+    }
 
     public record PptxOutlineRequest(
             @Size(max = 240, message = "演示标题不能超过 240 字")

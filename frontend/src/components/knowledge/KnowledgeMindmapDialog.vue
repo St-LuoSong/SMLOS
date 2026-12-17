@@ -25,12 +25,15 @@ const props = defineProps<{
   visible: boolean
   doc: AggregatedDoc | null
   isDark: boolean
+  canSaveAsNative?: boolean
+  savingAsNative?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:visible', val: boolean): void
   (e: 'jump-section', sectionId: string): void
   (e: 'ask-ai-mindmap'): void
+  (e: 'save-as-native'): void
 }>()
 
 const collapsedIds = ref<Record<string, boolean>>({})
@@ -113,6 +116,16 @@ async function copyMarkdownOutline() {
           <button type="button" class="mm-ghost-btn" @click="copyMarkdownOutline">
             <Copy :size="13" />
             <span>复制 Markdown 大纲</span>
+          </button>
+          <button
+            v-if="canSaveAsNative && doc"
+            type="button"
+            class="mm-ghost-btn"
+            :disabled="savingAsNative"
+            @click="emit('save-as-native')"
+          >
+            <GitBranch :size="13" />
+            <span>{{ savingAsNative ? '保存中...' : '存为可编辑导图文档' }}</span>
           </button>
           <button type="button" class="mm-ai-btn" @click="emit('ask-ai-mindmap')">
             <Sparkles :size="13" />

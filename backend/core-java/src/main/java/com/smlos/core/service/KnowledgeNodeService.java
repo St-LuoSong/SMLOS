@@ -4,8 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smlos.core.common.BusinessException;
+import com.smlos.core.config.SystemDocTemplateSeeder;
 import com.smlos.core.dto.KnowledgeBaseDtos;
 import com.smlos.core.dto.KnowledgeNodeDtos;
+import com.smlos.core.entity.KbDocTemplate;
 import com.smlos.core.entity.KbNode;
 import com.smlos.core.entity.KnowledgeBase;
 import com.smlos.core.mapper.KbNodeMapper;
@@ -48,8 +50,15 @@ public class KnowledgeNodeService {
     @Autowired(required = false)
     private KbPermissionService kbPermissionService;
 
+    @Autowired(required = false)
+    private DocTemplateService docTemplateService;
+
     void setKbPermissionService(KbPermissionService kbPermissionService) {
         this.kbPermissionService = kbPermissionService;
+    }
+
+    void setDocTemplateService(DocTemplateService docTemplateService) {
+        this.docTemplateService = docTemplateService;
     }
 
     public KnowledgeNodeService(
@@ -87,14 +96,49 @@ public class KnowledgeNodeService {
                 .max(Integer::compareTo)
                 .orElse(0) + 1;
 
-        KbNode node = KbNode.newRichText(currentUser.userId());
+        String resolvedFormat = DocTemplateService.normalizeDocFormat(request.docFormat());
+        String templateJson = null;
+        String templateMd = null;
+        if (request.templateId() != null) {
+            if (docTemplateService == null) {
+                throw BusinessException.internalError("模板服务未初始化");
+            }
+            KbDocTemplate tpl = docTemplateService.requireReadableTemplate(currentUser, request.templateId());
+            resolvedFormat = DocTemplateService.normalizeDocFormat(tpl.getDocFormat());
+            templateJson = tpl.getContentJson();
+            templateMd = tpl.getContentMarkdown();
+        }
+
+        KbNode node = KbNode.newNative(currentUser.userId(), resolvedFormat);
         node.setKbId(kbId);
         node.setParentId(parentId);
         node.setNodeType(normalizeNodeType(request.nodeType(), parentId == 0L ? "CHAPTER" : "CONCEPT"));
         node.setTitle(request.title().trim());
         node.setSummary(trimToNull(request.summary()));
+
         String md = trimToNull(request.contentMarkdown());
-        node.setContentMarkdown(md != null ? md : node.getSummary());
+        if (md != null) {
+            node.setContentMarkdown(md);
+        } else if (templateMd != null && !templateMd.isBlank()) {
+            node.setContentMarkdown(templateMd);
+        } else {
+            node.setContentMarkdown(node.getSummary());
+        }
+
+        if (request.contentJson() != null) {
+            node.setContentJson(serializeOptionalJson(request.contentJson()));
+        } else if (templateJson != null && !templateJson.isBlank()) {
+            node.setContentJson(templateJson);
+        } else if ("SPREADSHEET".equals(resolvedFormat)) {
+            node.setContentJson(SystemDocTemplateSeeder.createBlankWorkbookJson(objectMapper, node.getTitle()));
+        } else if ("SLIDE_DECK".equals(resolvedFormat)) {
+            node.setContentJson(SystemDocTemplateSeeder.createBlankSlideDeckJson(objectMapper, node.getTitle()));
+        } else if ("MINDMAP".equals(resolvedFormat)) {
+            node.setContentJson(SystemDocTemplateSeeder.createBlankMindmapJson(objectMapper, node.getTitle()));
+        } else if ("FLOWCHART".equals(resolvedFormat)) {
+            node.setContentJson(SystemDocTemplateSeeder.createBlankFlowchartJson(objectMapper, node.getTitle()));
+        }
+
         node.setSourceFileRemoved(0);
         node.setSortOrder(nextOrder);
         node.setVersion(1);
@@ -798,6 +842,19 @@ public class KnowledgeNodeService {
             return objectMapper.writeValueAsString(obj);
         } catch (Exception ex) {
             return "[]";
+        }
+    }
+
+    private String serializeOptionalJson(Object raw) {
+        if (raw == null) return null;
+        if (raw instanceof String s) {
+            String t = s.trim();
+            return t.isEmpty() ? null : t;
+        }
+        try {
+            return objectMapper.writeValueAsString(raw);
+        } catch (Exception ex) {
+            throw BusinessException.badRequest(40039, "文档结构 JSON 序列化失败");
         }
     }
 }

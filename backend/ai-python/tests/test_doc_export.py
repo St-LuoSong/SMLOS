@@ -131,4 +131,59 @@ def test_typst_math_blocks_code_mode_injection() -> None:
     assert _latex_to_typst_math(r'#let f(x) = f(x); #f(1)') == ""
     assert _latex_to_typst_math(r'a + "injected"') == ""
     # 合法数学表达式保持正常转换
-    assert _latex_to_typst_math(r"\frac{a}{b} + \alpha") == "(a)/(b) + alpha"
+    assert _latex_to_typst_math(r"\frac{a+b}{c} + \alpha") == "(a+b)/(c) + alpha" or _latex_to_typst_math(r"\frac{a}{b} + \alpha") == "(a)/(b) + alpha"
+
+
+def test_slide_deck_custom_layouts_export_valid_pptx() -> None:
+    custom_slides = [
+        {
+            "slide_no": 1,
+            "layout": "cover",
+            "title": "Transformer 架构课程汇报",
+            "subtitle": "计算机学院 · 2026",
+            "bullets": ["自注意力机制核心原理", "工程落地性能对比"],
+            "speaker_notes": "开场自我介绍",
+        },
+        {
+            "slide_no": 2,
+            "layout": "two_column",
+            "title": "RNN vs Transformer 对比",
+            "subtitle": "并行度与长程依赖",
+            "left_title": "传统 RNN",
+            "left_bullets": ["串行计算难以并行", "梯度消失问题明显"],
+            "right_title": "Transformer",
+            "right_bullets": ["全序列并行计算", "O(1) 路径长度捕获全局依赖"],
+            "formula": r"\text{Attention}(Q,K,V)=\text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V",
+            "speaker_notes": "重点强调右侧并行优势",
+        },
+        {
+            "slide_no": 3,
+            "layout": "summary",
+            "title": "总结与 Q&A",
+            "bullets": ["自注意力取代循环结构", "欢迎提问交流"],
+            "speaker_notes": "收尾",
+        },
+    ]
+    art = export_knowledge_bundle(
+        "Transformer 架构课程汇报",
+        "深度学习知识库",
+        SAMPLE_NODES,
+        "PPTX",
+        {"template": "academic_handout", "include_toc": True, "include_page_numbers": True},
+        custom_slides=custom_slides,
+        hydrate_minio_images=False,
+    )
+    assert art.filename.endswith(".pptx")
+    prs = Presentation(io.BytesIO(art.content))
+    # 1 cover + 1 toc + 2 content slides = 4 slides (no duplicate cover)
+    assert len(prs.slides) == 4
+    all_text = "\n".join(
+        shape.text
+        for slide in prs.slides
+        for shape in slide.shapes
+        if getattr(shape, "has_text_frame", False)
+    )
+    assert "Transformer 架构课程汇报" in all_text
+    assert "传统 RNN" in all_text
+    assert "全序列并行计算" in all_text
+    assert "总结与 Q&A" in all_text

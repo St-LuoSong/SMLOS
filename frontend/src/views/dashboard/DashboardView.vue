@@ -34,7 +34,7 @@ import {
   type LearningDiagnosisPayload,
 } from '@/services/dashboard'
 import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/services/knowledge'
-import { fetchCoreHealth, type CoreHealthPayload } from '@/services/system'
+import { fetchCoreHealth, type CoreHealthPayload, type DependencyHealth } from '@/services/system'
 import {
   fetchAsyncTasks,
   subscribeTaskStream,
@@ -55,6 +55,9 @@ const diagnosis = ref<LearningDiagnosisPayload | null>(null)
 const topKbs = ref<KnowledgeBaseItem[]>([])
 const recentTasks = ref<AsyncTaskItem[]>([])
 const healthData = ref<CoreHealthPayload | null>(null)
+const healthDependencies = computed<Record<string, DependencyHealth>>(
+  () => healthData.value?.dependencies ?? {},
+)
 const showSystemProbe = ref(false)
 
 const mainChartRef = ref<HTMLElement | null>(null)
@@ -980,7 +983,7 @@ onBeforeUnmount(() => {
             Java Core: {{ healthData?.status || 'CHECKING' }}
           </span>
           <span
-            v-for="(dep, key) in healthData?.dependencies || {}"
+            v-for="(dep, key) in healthDependencies"
             :key="key"
             class="ip-chip"
           >

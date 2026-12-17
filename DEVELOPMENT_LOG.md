@@ -50,8 +50,8 @@
 ### V2 演进规划 · M5：原生多形态自建文档引擎与学习场景模板库（P0 / P1）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-021` | 模板库基础设施、文本型独立化与纯表格型（Univer）引擎 | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | Flyway V11 `kb_doc_template`、Univer Sheets Core 非响应式挂载、保存同步 Qdrant |
-| `TASK-022` | 双图形引擎（思维导图 + 流程图）与卡片式轻演示文稿（SlideDeck） | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | `simple-mind-map` + `@vue-flow/core` + 卡片 PPT + `python-pptx` 导出与全模板补齐 |
+| `TASK-021` | 模板库基础设施、文本型独立化与纯表格型（Univer）引擎 | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `DONE` | Flyway V11 `kb_doc_template` + 9 套系统预置模板、Univer Sheets Core 懒加载非响应式挂载、.xlsx 导入导出与 Qdrant 同步（Java 84/84、前端 0 错构建、实机 7/7 全过） |
+| `TASK-022` | 双图形引擎（思维导图 + 流程图）与卡片式轻演示文稿（SlideDeck） | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `DONE` | 18 套全形态预置模板、`simple-mind-map` + `@vue-flow/core` + 卡片 PPT + `python-pptx` 多版式导出（Java 85/85、Python 38/38、前端 0 错构建、实机 7/7 全过） |
 
 ### V2 演进规划 · M6：智能组卷系统模板化升级与引擎五项扩展（P1）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
@@ -72,7 +72,47 @@
 
 ## 2. 已完成任务记录（Changelog）
 
+### 2026-12-17
+
+- **`TASK-022` 完成：双图形引擎（思维导图 + 流程图）、卡片式轻演示文稿与全量 18 套系统模板（`REQ-008` / `REQ-009` / `ADR-016`，M5 收口达成）**
+  - **后端全模板补齐与 `SLIDE_DECK` 真 `.pptx` 导出链路（`backend/core-java/` & `backend/ai-python/`）**：
+    - `SystemDocTemplateSeeder` 幂等补齐 9 套 `SYSTEM` 场景模板（`10010L`~`10018L`：3 套 `SLIDE_DECK`、3 套 `MINDMAP`、3 套 `FLOWCHART`），系统内置模板总计达到 **18 套**并覆盖全部 5 类原生文档形态；新增 `createBlankSlideDeckJson` / `createBlankMindmapJson` / `createBlankFlowchartJson` 供 `KnowledgeNodeService.createNode` 空白创建自动补齐合法初始 JSON。
+    - 扩展 `KnowledgeExportDtos.PptxSlideOutlineDto` 与 `KnowledgeExportService`：导出 `PPTX` 且未显式传入 `customSlides` 时自动解析 `SLIDE_DECK` 节点的 `contentJson.slides`；升级 `ai-python` `doc_export.py` `render_pptx_bytes` 支持 `cover`（避免双封面）、`two_column`（左右双栏对比卡片）与 `summary` 版式并保留 LaTeX 公式与演讲备注。
+    - 新增后端单测：`KnowledgeNodeServiceTest`（空白 3 形态 JSON 校验）与 `test_doc_export.py`（`test_slide_deck_custom_layouts_export_valid_pptx` 真 `.pptx` 反读校验）。
+  - **前端三套懒加载原生引擎与全链路集成（`frontend/`）**：
+    - 安装并核验 MIT 协议依赖：`simple-mind-map@0.14.0-fix.3`、`@vue-flow/core@1.48.2`、`@vue-flow/background@1.3.2`、`@vue-flow/controls@1.1.3`；新增 `utils/nativeDocConverters.ts` 实现三类文档标准化、Markdown/AI 大纲转脑图树、纯文本抽取（供保存自动增量同步 Qdrant RAG）与 `.pptx` 导出映射。
+    - 新增三套按需懒加载编辑器（主入口 `index-*.js` 保持 `1,180.85 kB` 几乎零增长，三套引擎独立拆包）：
+      - `MindmapEditor.vue`（非响应式实例 + `destroy()` 防泄漏、5 种布局、Tab/Enter/Delete 快捷操作、Markdown/AI 大纲一键导入、SVG/MD 导出、409 乐观锁/版本回滚/另存个人模板/Viewer 只读门控）；
+      - `FlowchartEditor.vue`（6 种语义节点、拖拽连线与属性编辑面板、网格整理、JSON 导出、协同乐观锁与版本历史）；
+      - `SlideDeckEditor.vue`（16:9 实时预览舞台、5 种版式卡片、4 套视觉主题、KaTeX 公式、全屏键盘演示与一键派发后端 `python-pptx` 生成下载真 `.pptx`）。
+    - 升级 `NewNativeDocDialog.vue` 开放全部 5 类形态与 18 套模板；升级 `DualTrackWorkbench.vue` 统一异步分发 5 类原生编辑器并更新图标徽章；升级 `KnowledgeMindmapDialog.vue` 与 `KnowledgeDetailView.vue` 打通「文档结构思维导图 → 一键存为可编辑原生 `MINDMAP` 文档并立即打开」闭环。
+  - **全栈三端与实机 E2E 验收**：
+    - `mvn -f backend/core-java/pom.xml package -DskipITs`（JDK 21）：**85 / 85 通过**（`17.52s`）；
+    - `pytest backend/ai-python/tests -q`：**38 / 38 通过**（`6.93s`）；
+    - `npm --prefix frontend run build`（严格 `vue-tsc -p tsconfig.app.json --noEmit && vite build`）：**0 错误通过**（`29.48s`）；
+    - `verify_task022_e2e.py`（隔离 `:18091` 直连真实 MySQL 8.4 + Valkey + MinIO）：**7 / 7 断言全部通过**（`17s`，验证 18 套模板分布、3 类新形态模板/空白建节点、保存 + 409 乐观锁 + 版本回滚、私有/系统模板 `403` 防护及 `SLIDE_DECK` `.pptx` 导出编排与跨用户 `403` 隔离）。
+
+- **热修：修复 PDF 缩略图懒加载崩溃、启用严格 `vue-tsc` 并全量清零前端历史 TS 告警（`TASK-019`）**
+  - **根因定位**：`dc85152` 在 `PdfPreviewPane.vue` 缩略图 `<canvas>` 的 `aspectRatio` 绑定中误引用了未定义变量 `defaultPageSize`（实际声明为 `basePageDims`），导致 PDF 元数据加载完成进入首次渲染时立即抛出 `TypeError`，阻断整棵预览组件挂载与页面渲染；同时因 `frontend/tsconfig.json` 采用 `"files": []` 的项目引用结构，原 `vue-tsc --noEmit` 未传 `-p tsconfig.app.json` 实际跳过源码检查。
+  - **修复与清理**：修正 `PdfPreviewPane.vue` 缩略图 `aspectRatio`、任务取消、视口优先渲染与局部滚动同步；补全 `frontend/package.json` 的 `build`/`type-check` 为 `vue-tsc -p tsconfig.app.json --noEmit`；顺带修复 `TiptapNodeEditor.vue` 图片编辑保存字段名不匹配 Bug（`src`/`widthPercent`）、`KnowledgeExportDialog.vue` `sourceAnchors` 映射、`WorkgroupView.vue` `PaperSummaryItem`、`DashboardView.vue` 健康探针类型、`ProviderCenterView.vue` 未使用导入，并清理 `KnowledgeDetailView.vue` 在 M4 2-Tab 重构后遗留的 738 行死代码。
+  - **验证结果**：`npm --prefix frontend run build`（`vue-tsc -p tsconfig.app.json --noEmit && vite build`）全量 **0 错误通过**（`29.63s`）。
+
 ### 2026-12-13
+
+- **`TASK-021` 完成：文档模板库基础设施、文本型独立化与纯表格型（Univer）引擎接入（`REQ-008` / `REQ-009` / `ADR-016`）**
+  - **后端模板库与多形态创建闭环（`backend/core-java/`）**：
+    - 新增 Flyway `V11__kb_doc_template_schema.sql`、`KbDocTemplate`、`KbDocTemplateMapper`、`DocTemplateDtos`、`DocTemplateService` 与 `DocTemplateController`（`/api/v1/doc-templates/**`）：支持按格式/分类/关键词查询 `SYSTEM` 与本人 `USER` 模板、个人另存模板及私有/系统模板 `403` 防护。
+    - 新增幂等引导组件 `SystemDocTemplateSeeder`，自动初始化 9 套课程学习场景 `SYSTEM` 模板：5 套 `RICH_TEXT`（康奈尔笔记、期末复习提纲、学术论文精读、理工科实验报告、错题深度复盘单）与 4 套 `SPREADSHEET`（核心公式速查表、概念对比矩阵、含 `AVERAGE`/`MAX`/`ABS` 公式的实验数据统计表、艾宾浩斯复习打卡追踪表）。
+    - 扩展 `KbNode.newNative`、`CreateNodeRequest`、`KnowledgeNodeService.createNode` 与 `NodeDocumentResponse`（透出 `docFormat` 与 `createdBy`），支持创建空白 `RICH_TEXT`/`SPREADSHEET` 或一键按 `templateId` 实例化原生文档，复用 `KnowledgeDocumentService.saveNodeDocument` 的乐观锁、版本快照与 Qdrant 增量同步链路。
+    - 新增 `DocTemplateServiceTest`（3 项）并扩展 `KnowledgeNodeServiceTest`。
+  - **前端新建模板中心与 Univer 纯表格引擎（`frontend/`）**：
+    - 引入 Apache-2.0 的 `@univerjs/presets` 与 `@univerjs/preset-sheets-core`（1.6.3），严格遵循动态 `import()` 懒加载、非响应式普通变量托管实例、`onBeforeUnmount`/切换节点自动 `dispose()` 防泄漏以及日/夜间双主题 `toggleDarkMode` 同步，入口主 JS 体积几乎零增长（`1,180.36 kB` / gzip `391.48 kB`）。
+    - 新增 `utils/univerSpreadsheet.ts`（Univer 快照转 GFM Markdown 供 Qdrant 检索 + 复用 MIT `exceljs` 实现标准 `.xlsx` 导入导出）、`components/knowledge/UniverSpreadsheetEditor.vue`（多 Sheet/公式编辑、409 乐观锁冲突弹窗、版本历史回滚、只读门控与另存为个人模板）与 `components/knowledge/NewNativeDocDialog.vue`（「新建原生自编文档与模板中心」弹窗）。
+    - 升级 `DualTrackWorkbench.vue` 按 `docFormat` 自动分发 `TiptapNodeEditor` / 异步 `UniverSpreadsheetEditor`，左侧目录清晰区分「文本文档」与「纯表格」图标徽章。
+  - **全栈与实机端到端验证**：
+    - `mvn -f backend/core-java/pom.xml package -DskipITs`：**84 / 84 通过**（`15.09s`）；
+    - `npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）：**0 错误通过**（`33.77s`）；
+    - `verify_task021_e2e.py`（隔离 `:18090` 直连真实 MySQL 8.4 + Valkey）：**7 / 7 断言全部通过**（`19s`，覆盖 Flyway `V11`、9 套内置模板、按模板建 `SPREADSHEET` 校验公式 JSON、`v1→v2` 保存 + `409` 乐观锁冲突 + 版本快照、个人模板 CRUD 与跨用户/系统 `403` 防护）。
 
 - **`TASK-020` 完成：工作组原件变更审批流、精细 RBAC 闭环与全局左侧导航栏折叠修复（`REQ-010` / `ADR-017`，M4 收口达成）**
   - **数据库与后端审批流（`backend/core-java/`）**：
