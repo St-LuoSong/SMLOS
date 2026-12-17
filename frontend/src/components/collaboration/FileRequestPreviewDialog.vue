@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, Download, FileText, Loader2, X } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import DocxHtmlPreviewPane from '@/components/knowledge/preview/DocxHtmlPreviewPane.vue'
 import PdfPreviewPane from '@/components/knowledge/preview/PdfPreviewPane.vue'
 import SpreadsheetPreviewPane from '@/components/knowledge/preview/SpreadsheetPreviewPane.vue'
+
+const PptxPreviewPane = defineAsyncComponent(
+  () => import('@/components/knowledge/preview/PptxPreviewPane.vue'),
+)
 import { extractApiError } from '@/services/http'
 import { fetchFileRequestPreviewBlob, type FileChangeRequestItem } from '@/services/workgroup'
 import { renderSafeMarkdown } from '@/utils/markdown'
@@ -29,9 +34,10 @@ const textContent = ref('')
 const reviewComment = ref('')
 
 const ext = computed(() => (props.request?.fileExt || '').toLowerCase())
-const previewKind = computed<'pdf' | 'docx' | 'sheet' | 'image' | 'markdown' | 'text' | 'download'>(() => {
+const previewKind = computed<'pdf' | 'docx' | 'pptx' | 'sheet' | 'image' | 'markdown' | 'text' | 'download'>(() => {
   if (ext.value === 'pdf') return 'pdf'
   if (ext.value === 'docx') return 'docx'
+  if (ext.value === 'pptx') return 'pptx'
   if (ext.value === 'xlsx' || ext.value === 'csv') return 'sheet'
   if (['png', 'jpg', 'jpeg', 'webp'].includes(ext.value)) return 'image'
   if (ext.value === 'md') return 'markdown'
@@ -117,6 +123,7 @@ onBeforeUnmount(() => {
           <el-tag :type="request.requestType === 'ADD' ? 'primary' : 'danger'" size="small">
             {{ request.requestType === 'ADD' ? '待审上传原件' : '待审删除原件' }}
           </el-tag>
+          <DocTypeIcon :ext="ext" :size="18" />
           <span class="frp-filename">{{ request.originalFilename }}</span>
           <span class="frp-meta">目标库：{{ request.kbName }} · 提交人：{{ request.requesterName }}</span>
         </div>
@@ -144,6 +151,13 @@ onBeforeUnmount(() => {
         <DocxHtmlPreviewPane
           v-else-if="previewKind === 'docx'"
           :blob="previewBlob"
+          :filename="request.originalFilename"
+          :is-dark="isDark"
+        />
+        <PptxPreviewPane
+          v-else-if="previewKind === 'pptx'"
+          :blob="previewBlob"
+          render-source="pptx"
           :filename="request.originalFilename"
           :is-dark="isDark"
         />

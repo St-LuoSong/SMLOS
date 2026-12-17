@@ -74,6 +74,15 @@
 
 ### 2026-12-17
 
+- **全格式因地制宜原貌预览、全局自定义文档图标与目录侧边栏右键菜单升级（`TASK-019` / `TASK-022` 体验精修）**
+  - **PPTX 16:9 放映式专属预览与自动降级（`PptxPreviewPane.vue`、`SourcePreviewWorkbench.vue`、`FileRequestPreviewDialog.vue`）**：
+    - 引入合规开源库 `pptx-preview@1.0.7`（ISC）与 `jszip@3.10.2`（MIT 双协议），完全按需懒加载拆包（`pptx-preview.es-*.js` / `jszip.min-*.js`，主入口体积仅增 `0.16 kB`）。
+    - 新增 `PptxPreviewPane.vue` 16:9 横屏单页放映器（左右大翻页箭头、键盘 `←`/`→`/`Space` 切页、底部胶片缩略条、全页卡片总览、演讲者备注栏、全屏放映模式与本页讲解/摘录/批注）；后端开启 LibreOffice 时无缝用 PDF 源 16:9 放映，**未开启 LibreOffice 返回 503 时自动降级纯前端原生 `.pptx` 高保真渲染**，彻底解决 `.pptx` 报错“无法在线渲染”问题。
+    - 增强 `DocxHtmlPreviewPane.vue` 自动提取 H1–H3 标题目录与浮动目录跳转栏；精简 `SourcePreviewWorkbench.vue` 顶部右上侧操作栏，仅外露 `分屏笔记` / `AI 助教` / `批注` 3 个核心高频按钮，将全屏沉浸、下载原件与重载预览收纳进 `···` 菜单。
+  - **全局统一自定义文档图标（`DocTypeIcon.vue`）**：将 `icon/` 下的 9 枚自定义 PNG 图标规范引入 `frontend/src/assets/doc-icons/`，封装全局 `<DocTypeIcon />` 组件并全站替换至双轨目录树、资料管理表、模板新建弹窗、异步任务列表、工作组审核队列与预览弹窗、导出格式卡及 4 套原生文档编辑器徽章。
+  - **知识库目录侧边栏右键上下文菜单（`DualTrackWorkbench.vue`）**：移除列表行内常驻垃圾桶图标释出文件名空间，悬停浮现 `···` 兼顾触控板，绑定右键玻璃态上下文菜单（智能防视口溢出、`Esc`/点空白关闭），按原件/自编文档与 RBAC 角色动态提供预览、AI 提问、生成导图、下载、重索引、Vision 还原、行内重命名（直连 `updateKbNode` 落库）、导出与删除/申请删除。
+  - **验证结果**：`npm --prefix frontend run build`（严格 `vue-tsc -p tsconfig.app.json --noEmit && vite build`）**0 错误通过**（`33.70s`）。
+
 - **`TASK-022` 完成：双图形引擎（思维导图 + 流程图）、卡片式轻演示文稿与全量 18 套系统模板（`REQ-008` / `REQ-009` / `ADR-016`，M5 收口达成）**
   - **后端全模板补齐与 `SLIDE_DECK` 真 `.pptx` 导出链路（`backend/core-java/` & `backend/ai-python/`）**：
     - `SystemDocTemplateSeeder` 幂等补齐 9 套 `SYSTEM` 场景模板（`10010L`~`10018L`：3 套 `SLIDE_DECK`、3 套 `MINDMAP`、3 套 `FLOWCHART`），系统内置模板总计达到 **18 套**并覆盖全部 5 类原生文档形态；新增 `createBlankSlideDeckJson` / `createBlankMindmapJson` / `createBlankFlowchartJson` 供 `KnowledgeNodeService.createNode` 空白创建自动补齐合法初始 JSON。

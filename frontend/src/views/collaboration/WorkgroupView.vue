@@ -26,6 +26,7 @@ import {
   Users,
   X,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import FileRequestPreviewDialog from '@/components/collaboration/FileRequestPreviewDialog.vue'
 import { startOrResumeAttempt } from '@/services/attempts'
 import { fetchExamPapers, type PaperSummaryItem } from '@/services/exams'
@@ -1048,6 +1049,7 @@ onMounted(() => {
                     <el-tag :type="REQ_STATUS_LABELS[req.status]?.type || 'info'" size="small">
                       {{ REQ_STATUS_LABELS[req.status]?.text || req.status }}
                     </el-tag>
+                    <DocTypeIcon :ext="req.fileExt" :filename="req.originalFilename" :size="17" />
                     <span class="wg-req-filename">{{ req.originalFilename }}</span>
                     <span class="wg-req-size">
                       {{ req.fileExt.toUpperCase() }} · {{ formatFileSize(req.fileSizeBytes) }}

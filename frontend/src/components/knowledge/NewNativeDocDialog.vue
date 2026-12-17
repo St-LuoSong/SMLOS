@@ -3,15 +3,10 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   FilePlus2,
-  FileSpreadsheet,
-  GitBranch,
-  NotebookPen,
-  Presentation,
   Search,
-  Sparkles,
   Trash2,
-  Workflow,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { extractApiError } from '@/services/http'
 import {
   createKbNode,
@@ -243,7 +238,7 @@ watch(
             :class="{ 'is-active': selectedFormat === 'RICH_TEXT' }"
             @click="chooseFormat('RICH_TEXT')"
           >
-            <NotebookPen :size="15" />
+            <DocTypeIcon doc-format="RICH_TEXT" :size="17" />
             <span>文本型</span>
           </button>
           <button
@@ -252,7 +247,7 @@ watch(
             :class="{ 'is-active': selectedFormat === 'SPREADSHEET' }"
             @click="chooseFormat('SPREADSHEET')"
           >
-            <FileSpreadsheet :size="15" />
+            <DocTypeIcon doc-format="SPREADSHEET" :size="17" />
             <span>纯表格</span>
           </button>
           <button
@@ -261,7 +256,7 @@ watch(
             :class="{ 'is-active': selectedFormat === 'MINDMAP' }"
             @click="chooseFormat('MINDMAP')"
           >
-            <GitBranch :size="15" />
+            <DocTypeIcon doc-format="MINDMAP" :size="17" />
             <span>思维导图</span>
           </button>
           <button
@@ -270,7 +265,7 @@ watch(
             :class="{ 'is-active': selectedFormat === 'FLOWCHART' }"
             @click="chooseFormat('FLOWCHART')"
           >
-            <Workflow :size="15" />
+            <DocTypeIcon doc-format="FLOWCHART" :size="17" />
             <span>流程图</span>
           </button>
           <button
@@ -279,7 +274,7 @@ watch(
             :class="{ 'is-active': selectedFormat === 'SLIDE_DECK' }"
             @click="chooseFormat('SLIDE_DECK')"
           >
-            <Presentation :size="15" />
+            <DocTypeIcon doc-format="SLIDE_DECK" :size="17" />
             <span>演示文稿</span>
           </button>
         </div>
@@ -351,11 +346,7 @@ watch(
         >
           <div class="nnd-card-head">
             <span class="nnd-card-icon" :class="`is-${tpl.docFormat.toLowerCase()}`">
-              <FileSpreadsheet v-if="tpl.docFormat === 'SPREADSHEET'" :size="16" />
-              <GitBranch v-else-if="tpl.docFormat === 'MINDMAP'" :size="16" />
-              <Workflow v-else-if="tpl.docFormat === 'FLOWCHART'" :size="16" />
-              <Presentation v-else-if="tpl.docFormat === 'SLIDE_DECK'" :size="16" />
-              <Sparkles v-else :size="16" />
+              <DocTypeIcon :doc-format="tpl.docFormat" :size="18" />
             </span>
             <span class="nnd-card-badge">{{ tpl.category }}</span>
             <span v-if="tpl.scope === 'USER'" class="nnd-user-tag">个人</span>

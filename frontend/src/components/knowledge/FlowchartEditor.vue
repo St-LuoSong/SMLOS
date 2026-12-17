@@ -27,8 +27,8 @@ import {
   RotateCcw,
   Save,
   Trash2,
-  Workflow,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { extractApiError } from '@/services/http'
 import {
   createUserDocTemplate,
@@ -454,7 +454,7 @@ onBeforeUnmount(() => {
     <header class="fc-toolbar">
       <div class="fc-tb-left">
         <span class="fc-badge">
-          <Workflow :size="13" />
+          <DocTypeIcon doc-format="FLOWCHART" :size="15" />
           <span>自由流程图</span>
         </span>
         <span class="fc-ver">v{{ docVersion }}</span>

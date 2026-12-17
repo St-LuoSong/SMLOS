@@ -6,12 +6,8 @@ import {
   AlertCircle,
   Clock,
   Download,
-  FileSpreadsheet,
-  FileText,
-  Image as ImageIcon,
   Lightbulb,
   MessageSquareText,
-  Presentation,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -20,6 +16,7 @@ import {
   Trash2,
   TrendingUp,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { extractApiError } from '@/services/http'
 import { downloadExportedTaskFile } from '@/services/knowledge'
 import {
@@ -118,32 +115,6 @@ watch(totalPages, (tp) => {
 function formatTime(raw: string | null): string {
   if (!raw) return '—'
   return raw.replace('T', ' ').slice(0, 16)
-}
-
-function getFileVisual(filename: string | null): {
-  tone: 'pdf' | 'word' | 'ppt' | 'excel' | 'img' | 'doc'
-  icon: unknown
-} {
-  const lower = (filename || '').toLowerCase()
-  if (lower.endsWith('.pdf')) return { tone: 'pdf', icon: FileText }
-  if (lower.endsWith('.doc') || lower.endsWith('.docx') || lower.endsWith('.rtf')) {
-    return { tone: 'word', icon: FileText }
-  }
-  if (lower.endsWith('.ppt') || lower.endsWith('.pptx')) {
-    return { tone: 'ppt', icon: Presentation }
-  }
-  if (lower.endsWith('.xls') || lower.endsWith('.xlsx') || lower.endsWith('.csv')) {
-    return { tone: 'excel', icon: FileSpreadsheet }
-  }
-  if (
-    lower.endsWith('.png') ||
-    lower.endsWith('.jpg') ||
-    lower.endsWith('.jpeg') ||
-    lower.endsWith('.webp')
-  ) {
-    return { tone: 'img', icon: ImageIcon }
-  }
-  return { tone: 'doc', icon: FileText }
 }
 
 function statusPillMeta(status: AsyncTaskItem['status']): {
@@ -563,9 +534,7 @@ onBeforeUnmount(() => {
         <el-table-column label="文档与所属知识库" min-width="235">
           <template #default="{ row }">
             <div class="doc-row-cell">
-              <span class="doc-type-badge" :class="`is-${getFileVisual(row.filename).tone}`">
-                <component :is="getFileVisual(row.filename).icon" :size="16" />
-              </span>
+              <DocTypeIcon :filename="row.filename" :size="24" />
               <div class="doc-text-col">
                 <div class="doc-filename" :title="row.filename || row.taskUuid">
                   {{ row.filename || row.taskUuid }}
