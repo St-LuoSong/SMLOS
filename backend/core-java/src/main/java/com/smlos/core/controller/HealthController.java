@@ -74,7 +74,7 @@ public class HealthController {
         payload.put("brandName", dbBrand);
         payload.put("registrationMode", registrationMode);
         payload.put("defaultTheme", "system");
-        payload.put("version", "0.1.0-M1");
+        payload.put("version", "v2.0.0");
         return ApiResponse.ok(payload);
     }
 

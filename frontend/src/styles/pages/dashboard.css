@@ -68,6 +68,9 @@
 .title-ico.is-amber {
   color: #f59e0b;
 }
+.title-ico.is-emerald {
+  color: #10b981;
+}
 
 .card-more-btn {
   border: none;
@@ -350,11 +353,11 @@
 }
 
 /* ============================================================================
- * Row 2: 4 Horizontal Quick Action Cards
+ * Row 2: 5 Horizontal Quick Action Cards (含英语学习中心)
  * ============================================================================ */
 .dash-row-2 {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -389,6 +392,9 @@
 .quick-action-card.tone-cyan {
   background: linear-gradient(135deg, rgba(6, 182, 212, 0.12) 0%, transparent 65%), var(--color-surface);
 }
+.quick-action-card.tone-amber {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.12) 0%, transparent 65%), var(--color-surface);
+}
 
 .dash-page.is-dark .quick-action-card.tone-blue {
   background: linear-gradient(135deg, rgba(59, 130, 246, 0.18) 0%, rgba(17, 24, 39, 0.9) 70%);
@@ -401,6 +407,9 @@
 }
 .dash-page.is-dark .quick-action-card.tone-cyan {
   background: linear-gradient(135deg, rgba(6, 182, 212, 0.18) 0%, rgba(17, 24, 39, 0.9) 70%);
+}
+.dash-page.is-dark .quick-action-card.tone-amber {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18) 0%, rgba(17, 24, 39, 0.9) 70%);
 }
 
 .quick-action-card:hover {
@@ -435,6 +444,10 @@
 .tone-cyan .qa-icon-box {
   background: linear-gradient(135deg, #06b6d4, #3b82f6);
   box-shadow: 0 6px 16px rgba(6, 182, 212, 0.36);
+}
+.tone-amber .qa-icon-box {
+  background: linear-gradient(135deg, #f59e0b, #ec4899);
+  box-shadow: 0 6px 16px rgba(245, 158, 11, 0.34);
 }
 
 .qa-copy {
@@ -1324,9 +1337,240 @@
 }
 
 /* ============================================================================
+ * Row 2.5: 英语学习中心 Bento 专属板块
+ * ============================================================================ */
+.english-spotlight-card {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  background: linear-gradient(120deg, var(--color-surface) 58%, rgba(16, 185, 129, 0.08) 100%);
+  border-color: rgba(16, 185, 129, 0.22);
+}
+
+.dash-page.is-dark .english-spotlight-card {
+  background: linear-gradient(120deg, rgba(17, 24, 39, 0.92) 52%, rgba(16, 185, 129, 0.14) 100%);
+  border-color: rgba(52, 211, 153, 0.22);
+}
+
+.eng-spot-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1.3;
+  min-width: 0;
+}
+
+.eng-spot-ring {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ring-svg.is-emerald {
+  filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.32));
+}
+
+.ring-center-val.is-sm {
+  font-size: 13px;
+}
+
+.eng-spot-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.eng-spot-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.eng-spot-book-pill,
+.eng-spot-algo-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.eng-spot-book-pill {
+  background: rgba(99, 102, 241, 0.12);
+  color: #5b5bf6;
+}
+
+.eng-spot-algo-pill {
+  background: rgba(16, 185, 129, 0.13);
+  color: #059669;
+}
+
+.dash-page.is-dark .eng-spot-book-pill {
+  color: #a5b4fc;
+}
+
+.dash-page.is-dark .eng-spot-algo-pill {
+  color: #6ee7b7;
+}
+
+.eng-spot-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.eng-spot-book-prog {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.eng-spot-prog-txt {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.eng-spot-prog-track {
+  flex: 1;
+  max-width: 180px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.eng-spot-prog-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #6366f1);
+}
+
+.eng-spot-metrics {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-shrink: 0;
+}
+
+.esm-box,
+.esm-week {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.esm-label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.esm-val {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.esm-val.is-amber {
+  color: #f59e0b;
+}
+
+.esm-val.is-green {
+  color: #10b981;
+}
+
+.esm-val.is-indigo {
+  color: #6366f1;
+}
+
+.dash-page.is-dark .esm-val.is-indigo {
+  color: #a5b4fc;
+}
+
+.esm-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.esm-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--color-text-muted);
+}
+
+.esm-dot.lv-1 {
+  background: rgba(99, 102, 241, 0.26);
+  color: #4f46e5;
+}
+
+.esm-dot.lv-2,
+.esm-dot.lv-3,
+.esm-dot.lv-4 {
+  background: linear-gradient(135deg, #5b5bf6, #10b981);
+  color: #ffffff;
+}
+
+.eng-spot-actions {
+  flex-shrink: 0;
+}
+
+.eng-spot-pri-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #10b981, #5b5bf6);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(16, 185, 129, 0.25);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.eng-spot-pri-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(91, 91, 246, 0.3);
+}
+
+/* ============================================================================
  * 响应式适配
  * ============================================================================ */
 @media (max-width: 1220px) {
+  .english-spotlight-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .eng-spot-metrics {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
   .hero-banner {
     grid-column: span 12;
   }

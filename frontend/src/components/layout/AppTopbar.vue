@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -12,6 +12,7 @@ import {
   FileCheck2,
   FolderKanban,
   Home,
+  Languages,
   ListChecks,
   Loader2,
   LogOut,
@@ -30,6 +31,11 @@ import { useAuthStore } from '@/stores/auth'
 import { updateUserPreferences } from '@/services/auth'
 import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/services/knowledge'
 import { fetchAsyncTasks, subscribeTaskStream, type AsyncTaskItem } from '@/services/tasks'
+import {
+  fetchVocabOverview,
+  searchVocabDictionary,
+  type VocabWordItem,
+} from '@/services/vocab'
 
 const route = useRoute()
 const router = useRouter()
@@ -50,9 +56,12 @@ const themeOptions: { value: ThemeMode; label: string }[] = [
   { value: 'dark', label: '夜间深色' },
 ]
 
-// 实时任务通知（100% 来自后端 /api/v1/tasks + SSE）
+// 实时任务通知（100% 来自后端 /api/v1/tasks + SSE）与英语到期提醒
 const recentTasks = ref<AsyncTaskItem[]>([])
+const vocabDueCount = ref(0)
+const vocabTodayCount = ref(0)
 let unsubscribeTaskStream: (() => void) | null = null
+let wordSearchTimer: ReturnType<typeof setTimeout> | null = null
 
 const alertTaskCount = computed(() =>
   recentTasks.value.filter(
@@ -63,7 +72,17 @@ const alertTaskCount = computed(() =>
 async function refreshNotifications() {
   if (!authStore.isAuthenticated) return
   try {
-    recentTasks.value = await fetchAsyncTasks({ limit: 8 })
+    const [tasksRes, vocabRes] = await Promise.allSettled([
+      fetchAsyncTasks({ limit: 8 }),
+      fetchVocabOverview(),
+    ])
+    if (tasksRes.status === 'fulfilled') {
+      recentTasks.value = tasksRes.value
+    }
+    if (vocabRes.status === 'fulfilled') {
+      vocabDueCount.value = vocabRes.value.stats.dueReviewCount || 0
+      vocabTodayCount.value = vocabRes.value.stats.todayReviewedCount || 0
+    }
   } catch {
     // 忽略未登录或瞬时网络抖动
   }
@@ -74,23 +93,25 @@ const searchVisible = ref(false)
 const searchKeyword = ref('')
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchKbs = ref<KnowledgeBaseItem[]>([])
+const searchWords = ref<VocabWordItem[]>([])
 const loadingSearch = ref(false)
 
 const quickPages = [
-  { label: '首页 · 学习仪表盘', desc: '全局学习数据、知识库与趋势总览', to: '/', icon: Home },
-  { label: '我的知识库', desc: '管理课程资料、上传文档与在线编辑', to: '/knowledge', icon: BookOpen },
+  { label: '首页 · 学习仪表盘', desc: '全局学习数据、知识库、英语进度与趋势总览', to: '/', icon: Home },
+  { label: '我的知识库', desc: '管理课程资料、原件互动预览与原生多形态文档', to: '/knowledge', icon: BookOpen },
   { label: '解析与异步任务', desc: '追踪文档解析、向量化与导出进度', to: '/tasks', icon: ListChecks },
-  { label: '智能组卷', desc: '基于知识库 AI 自动命题与在线考试', to: '/exams', icon: FileCheck2 },
+  { label: '智能组卷与模板库', desc: '样卷结构识别、多知识库联合命题与双版导出', to: '/exams', icon: FileCheck2 },
   { label: '错题本', desc: '复盘历史错题与 AI 解析强化训练', to: '/mistakes', icon: FolderKanban },
   { label: 'AI 学习助手', desc: '带溯源引用的课程 RAG 问答对话', to: '/assistant', icon: Bot },
-  { label: '我的工作组', desc: '团队共享知识库、成员权限与组内统考', to: '/collaboration', icon: Users },
+  { label: '英语学习中心', desc: 'ECDICT 四六级/考研背词、知识库提词、SM-2 与 AI 助学', to: '/english', icon: Languages },
+  { label: '我的工作组', desc: '团队共享知识库、原件审批流与组内统考', to: '/collaboration', icon: Users },
   { label: 'AI 模型配置', desc: '配置对话、向量与视觉解析大模型', to: '/settings/providers', icon: Cpu },
   { label: '个人中心', desc: '账号安全、外观偏好与使用统计', to: '/settings/profile', icon: UserCog },
 ]
 
 const filteredPages = computed(() => {
   const kw = searchKeyword.value.trim().toLowerCase()
-  if (!kw) return quickPages.slice(0, 5)
+  if (!kw) return quickPages.slice(0, 7)
   return quickPages.filter(
     (p) => p.label.toLowerCase().includes(kw) || p.desc.toLowerCase().includes(kw),
   )
@@ -113,6 +134,7 @@ const filteredKbs = computed(() => {
 async function openGlobalSearch() {
   searchVisible.value = true
   searchKeyword.value = ''
+  searchWords.value = []
   void nextTick(() => {
     searchInputRef.value?.focus()
   })
@@ -127,6 +149,22 @@ async function openGlobalSearch() {
     }
   }
 }
+
+watch(searchKeyword, (val) => {
+  if (wordSearchTimer) clearTimeout(wordSearchTimer)
+  const kw = val.trim()
+  if (!searchVisible.value || kw.length < 2 || !authStore.isAuthenticated) {
+    searchWords.value = []
+    return
+  }
+  wordSearchTimer = setTimeout(async () => {
+    try {
+      searchWords.value = await searchVocabDictionary(kw, 4)
+    } catch {
+      searchWords.value = []
+    }
+  }, 240)
+})
 
 function jumpTo(path: string) {
   searchVisible.value = false
@@ -184,6 +222,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeydown)
   unsubscribeTaskStream?.()
+  if (wordSearchTimer) clearTimeout(wordSearchTimer)
 })
 </script>
 
@@ -198,12 +237,25 @@ onBeforeUnmount(() => {
 
       <button type="button" class="global-search-pill" @click="openGlobalSearch">
         <Search :size="14" class="gsp-icon" />
-        <span class="gsp-placeholder">搜索知识库、试题、对话...</span>
+        <span class="gsp-placeholder">搜索知识库、试题、英语单词、对话...</span>
         <kbd class="gsp-kbd">Ctrl + K</kbd>
       </button>
     </div>
 
     <div class="topbar-right">
+      <button
+        type="button"
+        class="vocab-quick-pill"
+        :class="{ 'is-active': route.path.startsWith('/english') }"
+        title="进入英语学习中心"
+        @click="router.push('/english')"
+      >
+        <Languages :size="14" />
+        <span class="vqp-label">英语背词</span>
+        <span v-if="vocabDueCount > 0" class="vqp-badge is-due">{{ vocabDueCount }} 待复习</span>
+        <span v-else-if="vocabTodayCount > 0" class="vqp-badge is-done">今日 {{ vocabTodayCount }}</span>
+      </button>
+
       <span class="version-pill">{{ appStore.version }}</span>
 
       <!-- 实时任务通知铃铛 -->
@@ -341,13 +393,31 @@ onBeforeUnmount(() => {
             v-model="searchKeyword"
             type="text"
             class="cmdk-input"
-            placeholder="输入关键词快速跳转知识库、功能模块..."
+            placeholder="输入关键词快速跳转知识库、功能模块或查英语单词..."
             @keydown.esc="searchVisible = false"
           />
           <kbd class="cmdk-esc" @click="searchVisible = false">ESC</kbd>
         </div>
 
         <div class="cmdk-body smlos-thin-scroll" v-loading="loadingSearch">
+          <div v-if="searchWords.length > 0" class="cmdk-section">
+            <div class="cmdk-section-title">ECDICT 英语词典速查</div>
+            <button
+              v-for="w in searchWords"
+              :key="w.wordId"
+              type="button"
+              class="cmdk-item"
+              @click="jumpTo('/english')"
+            >
+              <Languages :size="15" class="cmdk-item-ico is-vocab" />
+              <div class="cmdk-item-text">
+                <strong>{{ w.word }} <small v-if="w.phonetic">/{{ w.phonetic }}/</small></strong>
+                <span>{{ w.translation.replace(/\n/g, ' ； ') }}</span>
+              </div>
+              <ArrowRight :size="14" class="cmdk-go" />
+            </button>
+          </div>
+
           <div v-if="filteredKbs.length > 0" class="cmdk-section">
             <div class="cmdk-section-title">课程知识库</div>
             <button
@@ -385,10 +455,10 @@ onBeforeUnmount(() => {
           </div>
 
           <div
-            v-if="filteredKbs.length === 0 && filteredPages.length === 0"
+            v-if="filteredKbs.length === 0 && filteredPages.length === 0 && searchWords.length === 0"
             class="cmdk-empty"
           >
-            未找到匹配「{{ searchKeyword }}」的知识库或页面
+            未找到匹配「{{ searchKeyword }}」的知识库、单词或页面
           </div>
         </div>
       </div>
@@ -493,6 +563,63 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
+}
+
+.vocab-quick-pill {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  background: rgba(99, 102, 241, 0.08);
+  color: var(--color-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.16s ease;
+}
+
+.vocab-quick-pill:hover,
+.vocab-quick-pill.is-active {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(99, 102, 241, 0.5);
+}
+
+.topbar.is-dark .vocab-quick-pill {
+  color: #a5b4fc;
+}
+
+.vqp-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.vqp-badge.is-due {
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+}
+
+.vqp-badge.is-done {
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+}
+
+.topbar.is-dark .vqp-badge.is-due {
+  color: #fcd34d;
+}
+
+.topbar.is-dark .vqp-badge.is-done {
+  color: #6ee7b7;
+}
+
+.cmdk-item-ico.is-vocab {
+  color: #10b981;
 }
 
 .version-pill {

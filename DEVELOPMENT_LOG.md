@@ -68,11 +68,23 @@
 ### V2 演进规划 · M8：V2 全链路回归与生产升级（P0 收口）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-027` | 全角色 RBAC 越权 E2E、2C 3.5G 云端压测与生产平滑升级 | `REQ-007`~`012` | `all` | `TODO` | 多角色权限矩阵实测、LibreOffice 单并发内存监控与云端灰度升级 |
+| `TASK-027` | 全角色 RBAC 越权 E2E、2C 3.5G 云端压测与生产平滑升级 | `REQ-007`~`012` | `all` | `IN_PROGRESS` | 6 角色全模块 RBAC E2E 回归 7/7 全过（30+ 403 断言）并推送 GitHub；待执行云端 2C 3.5G 迁移与压测 |
 
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-17
+
+- **首页 Dashboard 英语学习板块、顶部导航栏升级与全角色 RBAC 越权 E2E 回归（`TASK-027` 阶段 1）**
+  - **首页学习仪表盘升级（`DashboardView.vue`、`dashboard.css`）**：
+    - Row 2 快捷操作扩展为 5 列自适应网格，新增「英语学习中心」渐变入口；
+    - 新增真实联动的 **「英语学习与词汇记忆」Bento 板块**（并发拉取 `/api/v1/vocab/overview` 与 `/api/v1/vocab/analytics`，展示今日进度环、当前在学词库与 `SM-2`/`固定阶梯` 徽章、全库进度条、到期复习/全局已掌握/连续打卡及近 7 天打卡微点阵，一键直达背词台）；
+    - Hero Banner 连续学习徽章同步融合英语连续打卡天数。
+  - **顶部导航栏与版本同步（`AppTopbar.vue`、`app.ts`、`HealthController.java`）**：
+    - 同步系统版本标识为 `v2.0.0`；右侧新增轻量「英语背词」快捷胶囊（实时显示到期复习或今日已学角标）；
+    - `Ctrl + K` 全局搜索面板新增「英语学习中心」导航与防抖实时 **ECDICT 14,930 词典速查**，并同步更新搜索框占位文案。
+  - **全栈构建与 6 角色 RBAC 越权 E2E 回归（`verify_task027_rbac_e2e.py`）**：
+    - `pytest` **46 / 46**、`mvn package -DskipITs`（JDK 21）**93 / 93**、`npm --prefix frontend run build`（严格 `vue-tsc`）**0 错误**；
+    - 隔离拉起 `ai-python (:18100)` + `core-java (:18099)` 直连真实 MySQL 8.4 + Valkey + MinIO，注册 6 类真实账号（`KB Original Owner` / `Workgroup Owner` / `Workgroup Admin` / `Workgroup Editor` / `Workgroup Viewer` / `Outsider`）贯穿 M4~M7 全部接口：**7 / 7 组（30+ 项 `403` 越权断言）100% 通过（19s）**，零越权漏洞。
 
 - **`TASK-026` 完成：英语学习中心双栏 Bento UI 重构、AI 主动助学、学习数据看板与二期 SM-2 动态调度平滑升级（`REQ-011` / `ADR-018`，M7 收口达成）**
   - **二期 SM-2 动态调度与后端 AI/看板接口（`backend/core-java/` & `backend/ai-python/`）**：

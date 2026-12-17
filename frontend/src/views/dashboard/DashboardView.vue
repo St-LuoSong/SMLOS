@@ -17,6 +17,8 @@ import {
   Cpu,
   FileText,
   Flame,
+  GraduationCap,
+  Languages,
   Loader2,
   MessageSquare,
   Plus,
@@ -40,6 +42,12 @@ import {
   subscribeTaskStream,
   type AsyncTaskItem,
 } from '@/services/tasks'
+import {
+  fetchVocabAnalytics,
+  fetchVocabOverview,
+  type VocabAnalyticsData,
+  type VocabOverview,
+} from '@/services/vocab'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 
@@ -54,6 +62,8 @@ const loading = ref(false)
 const diagnosis = ref<LearningDiagnosisPayload | null>(null)
 const topKbs = ref<KnowledgeBaseItem[]>([])
 const recentTasks = ref<AsyncTaskItem[]>([])
+const vocabOverview = ref<VocabOverview | null>(null)
+const vocabAnalytics = ref<VocabAnalyticsData | null>(null)
 const healthData = ref<CoreHealthPayload | null>(null)
 const healthDependencies = computed<Record<string, DependencyHealth>>(
   () => healthData.value?.dependencies ?? {},
@@ -90,6 +100,22 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 31
 const accuracyRingOffset = computed(() => {
   const pct = Math.max(0, Math.min(100, kpi.value?.averageAccuracyPercent ?? 0))
   return RING_CIRCUMFERENCE * (1 - pct / 100)
+})
+
+const combinedStreakDays = computed(() =>
+  Math.max(kpi.value?.studyStreakDays ?? 0, vocabAnalytics.value?.streakDays ?? 0),
+)
+
+const vocabRingOffset = computed(() => {
+  const target = Math.max(1, vocabOverview.value?.preference.dailyNewLimit ?? 20)
+  const done = vocabOverview.value?.stats.todayReviewedCount ?? 0
+  const pct = Math.min(1, done / target)
+  return RING_CIRCUMFERENCE * (1 - pct)
+})
+
+const vocabWeekStrip = computed(() => {
+  const days = vocabAnalytics.value?.heatmapDays || []
+  return days.slice(-7)
 })
 
 // 迷你柱状图高度（优先使用真实近期答题数，无数据时展示平稳基线）
@@ -141,6 +167,14 @@ const quickActions = computed(() => [
     tone: 'cyan',
     icon: Bot,
     onClick: () => void router.push('/assistant'),
+  },
+  {
+    key: 'english',
+    title: '英语学习中心',
+    sub: '四六级/考研背词与 AI 助学',
+    tone: 'amber',
+    icon: Languages,
+    onClick: () => void router.push('/english'),
   },
 ])
 
@@ -249,16 +283,20 @@ const answeredSub = computed(() =>
 async function loadAll() {
   loading.value = true
   try {
-    const [diag, kbs, tasks, health] = await Promise.allSettled([
+    const [diag, kbs, tasks, health, vOv, vAn] = await Promise.allSettled([
       fetchLearningDiagnosis(daysRange.value),
       fetchKnowledgeBases({ archived: 'active', sortBy: 'lastModifiedAt' }),
       fetchAsyncTasks({ limit: 8 }),
       fetchCoreHealth(),
+      fetchVocabOverview(),
+      fetchVocabAnalytics(),
     ])
     if (diag.status === 'fulfilled') diagnosis.value = diag.value
     if (kbs.status === 'fulfilled') topKbs.value = kbs.value.slice(0, 3)
     if (tasks.status === 'fulfilled') recentTasks.value = tasks.value
     if (health.status === 'fulfilled') healthData.value = health.value
+    if (vOv.status === 'fulfilled') vocabOverview.value = vOv.value
+    if (vAn.status === 'fulfilled') vocabAnalytics.value = vAn.value
     void nextTick(() => renderMainChart())
   } finally {
     loading.value = false
@@ -583,8 +621,8 @@ onBeforeUnmount(() => {
               </span>
               <span class="hero-glass-pill is-streak">
                 <Flame :size="13" />
-                <span v-if="(kpi?.studyStreakDays ?? 0) > 0">
-                  已连续学习 {{ kpi?.studyStreakDays }} 天
+                <span v-if="combinedStreakDays > 0">
+                  已连续学习 {{ combinedStreakDays }} 天
                 </span>
                 <span v-else>今日开启学习打卡</span>
               </span>
@@ -673,7 +711,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- Row 2: 4 Horizontal Quick Action Cards -->
+    <!-- Row 2: 5 Horizontal Quick Action Cards -->
     <section class="dash-row-2">
       <button
         v-for="act in quickActions"
@@ -692,6 +730,104 @@ onBeforeUnmount(() => {
         </span>
         <ChevronRight :size="16" class="qa-arrow" />
       </button>
+    </section>
+
+    <!-- Row 2.5: 英语学习与词汇记忆 Bento 专属板块（实时联动 /api/v1/vocab） -->
+    <section class="dash-card english-spotlight-card">
+      <div class="eng-spot-left">
+        <div class="eng-spot-ring">
+          <svg viewBox="0 0 76 76" class="ring-svg is-emerald">
+            <defs>
+              <linearGradient id="engRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#10b981" />
+                <stop offset="100%" stop-color="#6366f1" />
+              </linearGradient>
+            </defs>
+            <circle cx="38" cy="38" r="31" class="ring-track" />
+            <circle
+              cx="38"
+              cy="38"
+              r="31"
+              class="ring-progress"
+              stroke="url(#engRingGrad)"
+              :stroke-dasharray="RING_CIRCUMFERENCE"
+              :stroke-dashoffset="vocabRingOffset"
+            />
+          </svg>
+          <span class="ring-center-val is-sm">
+            {{ vocabOverview?.stats.todayReviewedCount ?? 0 }}/{{ vocabOverview?.preference.dailyNewLimit ?? 20 }}
+          </span>
+        </div>
+
+        <div class="eng-spot-info">
+          <div class="eng-spot-title-row">
+            <h3 class="card-title">
+              <Languages :size="16" class="title-ico is-emerald" />
+              <span>英语学习中心</span>
+            </h3>
+            <span class="eng-spot-book-pill">
+              {{ vocabOverview?.activeBook?.name || 'CET-4 大学英语四级核心' }}
+            </span>
+            <span class="eng-spot-algo-pill">
+              {{ vocabOverview?.preference.schedulerAlgo === 'SM2' ? 'SM-2 动态调度' : '艾宾浩斯固定阶梯' }}
+            </span>
+          </div>
+          <p class="eng-spot-sub">
+            内置 {{ (vocabOverview?.stats.totalDictWords ?? 14930).toLocaleString() }} 词 MIT 权威考试词库 · 支持自助背词 / 默写 / 听写、知识库一键提词与 AI 助记微故事
+          </p>
+          <div class="eng-spot-book-prog">
+            <span class="eng-spot-prog-txt">
+              当前词库进度 {{ vocabOverview?.activeBook?.progressPercent ?? 0 }}%
+              （{{ vocabOverview?.activeBook?.masteredCount ?? 0 }} / {{ (vocabOverview?.activeBook?.wordCount ?? 0).toLocaleString() }} 词）
+            </span>
+            <span class="eng-spot-prog-track">
+              <span
+                class="eng-spot-prog-fill"
+                :style="{ width: `${vocabOverview?.activeBook?.progressPercent ?? 0}%` }"
+              />
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="eng-spot-metrics">
+        <div class="esm-box">
+          <span class="esm-label">到期复习</span>
+          <strong class="esm-val" :class="{ 'is-amber': (vocabOverview?.stats.dueReviewCount ?? 0) > 0 }">
+            {{ vocabOverview?.stats.dueReviewCount ?? 0 }}
+          </strong>
+        </div>
+        <div class="esm-box">
+          <span class="esm-label">全局已掌握</span>
+          <strong class="esm-val is-green">{{ vocabOverview?.stats.totalMasteredCount ?? 0 }}</strong>
+        </div>
+        <div class="esm-box">
+          <span class="esm-label">英语连续打卡</span>
+          <strong class="esm-val is-indigo">{{ vocabAnalytics?.streakDays ?? 0 }} 天</strong>
+        </div>
+        <div v-if="vocabWeekStrip.length > 0" class="esm-week">
+          <span class="esm-label">近 7 天打卡</span>
+          <div class="esm-dots">
+            <span
+              v-for="day in vocabWeekStrip"
+              :key="day.date"
+              class="esm-dot"
+              :class="`lv-${day.level}`"
+              :title="`${day.date}（${day.weekdayLabel}）：学习 ${day.count} 词`"
+            >
+              {{ day.weekdayLabel.replace('周', '') }}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="eng-spot-actions">
+        <button type="button" class="eng-spot-pri-btn" @click="router.push('/english')">
+          <GraduationCap :size="15" />
+          <span>进入背词台</span>
+          <ArrowRight :size="14" />
+        </button>
+      </div>
     </section>
 
     <!-- Row 3: Main Workspace Modules (5 cols + 4 cols + 3 cols) -->

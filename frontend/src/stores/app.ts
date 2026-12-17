@@ -15,7 +15,7 @@ function readSidebarCollapsed(): boolean {
 export const useAppStore = defineStore('app', () => {
   const brandName = ref('SMLOS 智学助手')
   const registrationMode = ref('OPEN')
-  const version = ref('0.1.0-M0')
+  const version = ref('v2.0.0')
   const sidebarCollapsed = ref(readSidebarCollapsed())
 
   function toggleSidebar() {
