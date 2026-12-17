@@ -12,6 +12,7 @@ import {
   FileCode2,
   FileSpreadsheet,
   FileText,
+  GitBranch,
   Image as ImageIcon,
   MoreHorizontal,
   Plus,
@@ -30,6 +31,7 @@ import VisionEnhanceDialog from '@/components/knowledge/VisionEnhanceDialog.vue'
 import { createChatSession } from '@/services/chat'
 import { extractApiError } from '@/services/http'
 import {
+  createKbNode,
   deleteKbSourceFile,
   downloadKbSourceFile,
   fetchKbFileChunks,
@@ -51,6 +53,10 @@ import {
 } from '@/services/tasks'
 import { submitDeleteFileRequest, submitUploadFileRequest } from '@/services/workgroup'
 import { useThemeStore } from '@/stores/theme'
+import {
+  aggregatedDocToMindmapJson,
+  extractMindmapMarkdown,
+} from '@/utils/nativeDocConverters'
 import {
   aggregateKbDocuments,
   applyFullChunksToDoc,
@@ -86,6 +92,9 @@ const activeTab = ref<'dual' | 'files'>('dual')
 const previewJumpFileId = ref<string | null>(null)
 const previewJumpPage = ref<number | null>(null)
 const previewJumpSeq = ref(0)
+const jumpNativeNoteId = ref<string | null>(null)
+const jumpNativeNoteSeq = ref(0)
+const savingMindmapAsNative = ref(false)
 const selectedManageFileIds = ref<string[]>([])
 const batchDeletingManaged = ref(false)
 const exportDialogVisible = ref(false)
@@ -118,8 +127,38 @@ function openKbExportDialog() {
 function handleHeroMoreCommand(cmd: string) {
   if (cmd === 'export') {
     openKbExportDialog()
+  } else if (cmd === 'mindmap') {
+    mindmapVisible.value = true
   } else if (cmd === 'refresh') {
     void loadData()
+  }
+}
+
+async function handleSaveMindmapAsNativeDoc() {
+  const doc = activeDoc.value
+  if (!doc || !canEditKb.value || savingMindmapAsNative.value) return
+  savingMindmapAsNative.value = true
+  try {
+    const mindJson = aggregatedDocToMindmapJson(doc)
+    const title = `${doc.filename.replace(/\.[^.]+$/, '')} · 思维导图`
+    const created = await createKbNode(kbId.value, {
+      parentId: '0',
+      nodeType: 'NOTE_DOC',
+      title,
+      docFormat: 'MINDMAP',
+      contentJson: mindJson as unknown as Record<string, unknown>,
+      contentMarkdown: extractMindmapMarkdown(mindJson, title),
+    })
+    mindmapVisible.value = false
+    await loadData()
+    jumpNativeNoteId.value = created.id
+    jumpNativeNoteSeq.value++
+    activeTab.value = 'dual'
+    ElMessage.success(`已存为原生可编辑思维导图「${created.title}」`)
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '保存为原生思维导图失败'))
+  } finally {
+    savingMindmapAsNative.value = false
   }
 }
 
@@ -840,6 +879,12 @@ onBeforeUnmount(() => {
                     <span>整合导出（DOCX / PDF / PPTX / MD）</span>
                   </span>
                 </el-dropdown-item>
+                <el-dropdown-item command="mindmap">
+                  <span class="kb-dd-item">
+                    <GitBranch :size="14" />
+                    <span>文档结构思维导图（支持转存编辑）</span>
+                  </span>
+                </el-dropdown-item>
                 <el-dropdown-item command="refresh" divided>
                   <span class="kb-dd-item">
                     <RefreshCw :size="14" />
@@ -935,6 +980,8 @@ onBeforeUnmount(() => {
         :initial-file-id="previewJumpFileId"
         :initial-page="previewJumpPage"
         :jump-seq="previewJumpSeq"
+        :initial-note-id="jumpNativeNoteId"
+        :note-jump-seq="jumpNativeNoteSeq"
         @refresh="loadData"
         @open-upload="activeTab = 'files'"
         @open-export="openKbExportDialog()"
@@ -1170,8 +1217,11 @@ onBeforeUnmount(() => {
       v-model:visible="mindmapVisible"
       :doc="activeDoc"
       :is-dark="isDark"
+      :can-save-as-native="canEditKb"
+      :saving-as-native="savingMindmapAsNative"
       @jump-section="jumpToSection($event)"
       @ask-ai-mindmap="handleAskAiMindmap"
+      @save-as-native="handleSaveMindmapAsNativeDoc"
     />
 
     <!-- 沉浸式专注阅读模式全屏层 -->

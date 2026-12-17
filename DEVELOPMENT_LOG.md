@@ -51,7 +51,7 @@
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-021` | 模板库基础设施、文本型独立化与纯表格型（Univer）引擎 | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `DONE` | Flyway V11 `kb_doc_template` + 9 套系统预置模板、Univer Sheets Core 懒加载非响应式挂载、.xlsx 导入导出与 Qdrant 同步（Java 84/84、前端 0 错构建、实机 7/7 全过） |
-| `TASK-022` | 双图形引擎（思维导图 + 流程图）与卡片式轻演示文稿（SlideDeck） | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `TODO` | `simple-mind-map` + `@vue-flow/core` + 卡片 PPT + `python-pptx` 导出与全模板补齐 |
+| `TASK-022` | 双图形引擎（思维导图 + 流程图）与卡片式轻演示文稿（SlideDeck） | `REQ-008` / `REQ-009` | `frontend` / `core-java` / `ai-python` | `DONE` | 18 套全形态预置模板、`simple-mind-map` + `@vue-flow/core` + 卡片 PPT + `python-pptx` 多版式导出（Java 85/85、Python 38/38、前端 0 错构建、实机 7/7 全过） |
 
 ### V2 演进规划 · M6：智能组卷系统模板化升级与引擎五项扩展（P1）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
@@ -73,6 +73,24 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-17
+
+- **`TASK-022` 完成：双图形引擎（思维导图 + 流程图）、卡片式轻演示文稿与全量 18 套系统模板（`REQ-008` / `REQ-009` / `ADR-016`，M5 收口达成）**
+  - **后端全模板补齐与 `SLIDE_DECK` 真 `.pptx` 导出链路（`backend/core-java/` & `backend/ai-python/`）**：
+    - `SystemDocTemplateSeeder` 幂等补齐 9 套 `SYSTEM` 场景模板（`10010L`~`10018L`：3 套 `SLIDE_DECK`、3 套 `MINDMAP`、3 套 `FLOWCHART`），系统内置模板总计达到 **18 套**并覆盖全部 5 类原生文档形态；新增 `createBlankSlideDeckJson` / `createBlankMindmapJson` / `createBlankFlowchartJson` 供 `KnowledgeNodeService.createNode` 空白创建自动补齐合法初始 JSON。
+    - 扩展 `KnowledgeExportDtos.PptxSlideOutlineDto` 与 `KnowledgeExportService`：导出 `PPTX` 且未显式传入 `customSlides` 时自动解析 `SLIDE_DECK` 节点的 `contentJson.slides`；升级 `ai-python` `doc_export.py` `render_pptx_bytes` 支持 `cover`（避免双封面）、`two_column`（左右双栏对比卡片）与 `summary` 版式并保留 LaTeX 公式与演讲备注。
+    - 新增后端单测：`KnowledgeNodeServiceTest`（空白 3 形态 JSON 校验）与 `test_doc_export.py`（`test_slide_deck_custom_layouts_export_valid_pptx` 真 `.pptx` 反读校验）。
+  - **前端三套懒加载原生引擎与全链路集成（`frontend/`）**：
+    - 安装并核验 MIT 协议依赖：`simple-mind-map@0.14.0-fix.3`、`@vue-flow/core@1.48.2`、`@vue-flow/background@1.3.2`、`@vue-flow/controls@1.1.3`；新增 `utils/nativeDocConverters.ts` 实现三类文档标准化、Markdown/AI 大纲转脑图树、纯文本抽取（供保存自动增量同步 Qdrant RAG）与 `.pptx` 导出映射。
+    - 新增三套按需懒加载编辑器（主入口 `index-*.js` 保持 `1,180.85 kB` 几乎零增长，三套引擎独立拆包）：
+      - `MindmapEditor.vue`（非响应式实例 + `destroy()` 防泄漏、5 种布局、Tab/Enter/Delete 快捷操作、Markdown/AI 大纲一键导入、SVG/MD 导出、409 乐观锁/版本回滚/另存个人模板/Viewer 只读门控）；
+      - `FlowchartEditor.vue`（6 种语义节点、拖拽连线与属性编辑面板、网格整理、JSON 导出、协同乐观锁与版本历史）；
+      - `SlideDeckEditor.vue`（16:9 实时预览舞台、5 种版式卡片、4 套视觉主题、KaTeX 公式、全屏键盘演示与一键派发后端 `python-pptx` 生成下载真 `.pptx`）。
+    - 升级 `NewNativeDocDialog.vue` 开放全部 5 类形态与 18 套模板；升级 `DualTrackWorkbench.vue` 统一异步分发 5 类原生编辑器并更新图标徽章；升级 `KnowledgeMindmapDialog.vue` 与 `KnowledgeDetailView.vue` 打通「文档结构思维导图 → 一键存为可编辑原生 `MINDMAP` 文档并立即打开」闭环。
+  - **全栈三端与实机 E2E 验收**：
+    - `mvn -f backend/core-java/pom.xml package -DskipITs`（JDK 21）：**85 / 85 通过**（`17.52s`）；
+    - `pytest backend/ai-python/tests -q`：**38 / 38 通过**（`6.93s`）；
+    - `npm --prefix frontend run build`（严格 `vue-tsc -p tsconfig.app.json --noEmit && vite build`）：**0 错误通过**（`29.48s`）；
+    - `verify_task022_e2e.py`（隔离 `:18091` 直连真实 MySQL 8.4 + Valkey + MinIO）：**7 / 7 断言全部通过**（`17s`，验证 18 套模板分布、3 类新形态模板/空白建节点、保存 + 409 乐观锁 + 版本回滚、私有/系统模板 `403` 防护及 `SLIDE_DECK` `.pptx` 导出编排与跨用户 `403` 隔离）。
 
 - **热修：修复 PDF 缩略图懒加载崩溃、启用严格 `vue-tsc` 并全量清零前端历史 TS 告警（`TASK-019`）**
   - **根因定位**：`dc85152` 在 `PdfPreviewPane.vue` 缩略图 `<canvas>` 的 `aspectRatio` 绑定中误引用了未定义变量 `defaultPageSize`（实际声明为 `basePageDims`），导致 PDF 元数据加载完成进入首次渲染时立即抛出 `TypeError`，阻断整棵预览组件挂载与页面渲染；同时因 `frontend/tsconfig.json` 采用 `"files": []` 的项目引用结构，原 `vue-tsc --noEmit` 未传 `-p tsconfig.app.json` 实际跳过源码检查。

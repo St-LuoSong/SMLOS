@@ -228,6 +228,36 @@ class KnowledgeNodeServiceTest {
         assertThat(cap.getValue().getContentMarkdown()).contains("实验数据记录表");
     }
 
+    @Test
+    void createBlankMindmapFlowchartAndSlideDeckPopulatesValidDefaultJson() {
+        when(knowledgeBaseMapper.selectById(301L)).thenReturn(kb);
+        when(kbNodeMapper.selectList(any())).thenReturn(List.of());
+        when(knowledgeBaseService.parseSourceAnchors(any())).thenReturn(List.of());
+        ArgumentCaptor<KbNode> cap = ArgumentCaptor.forClass(KbNode.class);
+        long[] idSeq = {600L};
+        doAnswer(inv -> {
+            KbNode n = inv.getArgument(0);
+            n.setId(++idSeq[0]);
+            return 1;
+        }).when(kbNodeMapper).insert(cap.capture());
+        when(kbNodeMapper.selectById(any())).thenReturn(null);
+
+        for (String fmt : List.of("MINDMAP", "FLOWCHART", "SLIDE_DECK")) {
+            var resp = nodeService.createNode(
+                    alice,
+                    301L,
+                    new KnowledgeNodeDtos.CreateNodeRequest(0L, "NOTE_DOC", "新建" + fmt, null, null, fmt, null, null)
+            );
+            assertThat(resp.docFormat()).isEqualTo(fmt);
+            assertThat(resp.assetOrigin()).isEqualTo("NATIVE");
+        }
+        List<KbNode> inserted = cap.getAllValues();
+        assertThat(inserted).hasSize(3);
+        assertThat(inserted.get(0).getContentJson()).contains("logicalStructure").contains("root");
+        assertThat(inserted.get(1).getContentJson()).contains("\"nodes\"").contains("\"edges\"");
+        assertThat(inserted.get(2).getContentJson()).contains("\"slides\"").contains("16:9");
+    }
+
     private KbNode makeNode(Long id, Long parentId, String title, int version) {
         KbNode n = KbNode.newRichText(101L);
         n.setId(id);

@@ -1504,7 +1504,14 @@ def render_pptx_bytes(
     tx_r, tx_g, tx_b = _hex_to_rgb_tuple(tpl.text_hex)
     tint_r, tint_g, tint_b = _hex_to_rgb_tuple(tpl.bg_tint_hex)
 
-    # 1. 封面页
+    # 1. 封面页（若首张自定义卡片本身即为 cover 版式则直接以该卡片渲染封面，避免双封面）
+    first_is_custom_cover = (
+        bool(slides_data)
+        and str(slides_data[0].get("layout") or "").strip().lower() == "cover"
+    )
+    cover_item = slides_data[0] if first_is_custom_cover else None
+    content_slides = slides_data[1:] if first_is_custom_cover else slides_data
+
     cover = prs.slides.add_slide(blank_layout)
     bg = cover.background
     fill = bg.fill
@@ -1516,11 +1523,11 @@ def render_pptx_bytes(
     accent_bar.fill.fore_color.rgb = PptxRGB(ac_r, ac_g, ac_b)
     accent_bar.line.fill.background()
 
-    tb = cover.shapes.add_textbox(PptxInches(0.8), PptxInches(1.95), PptxInches(11.6), PptxInches(2.4))
+    tb = cover.shapes.add_textbox(PptxInches(0.8), PptxInches(1.95), PptxInches(11.6), PptxInches(2.8))
     tf = tb.text_frame
     tf.word_wrap = True
     p = tf.paragraphs[0]
-    p.text = title
+    p.text = str(cover_item.get("title") or title) if cover_item else title
     p.font.name = font_family
     p.font.size = PptxPt(40)
     p.font.bold = True
@@ -1528,13 +1535,28 @@ def render_pptx_bytes(
 
     sub_p = tf.add_paragraph()
     sub_p.space_before = PptxPt(18)
-    sub_p.text = f"课程知识库：{kb_name}   |   模板：{tpl.name}   |   {datetime.now().strftime('%Y-%m-%d')}"
+    cover_sub = str(cover_item.get("subtitle") or "").strip() if cover_item else ""
+    sub_p.text = cover_sub or f"课程知识库：{kb_name}   |   模板：{tpl.name}   |   {datetime.now().strftime('%Y-%m-%d')}"
     sub_p.font.name = font_family
     sub_p.font.size = PptxPt(16)
     sub_p.font.color.rgb = PptxRGB(226, 232, 240) if tpl.slide_dark_cover else PptxRGB(100, 116, 139)
 
+    if cover_item:
+        cover_bullets = [str(b).strip() for b in (cover_item.get("bullets") or []) if str(b).strip()]
+        if cover_bullets:
+            for cb in cover_bullets[:3]:
+                cbp = tf.add_paragraph()
+                cbp.space_before = PptxPt(10)
+                cbp.text = f"•  {cb}"
+                cbp.font.name = font_family
+                cbp.font.size = PptxPt(14)
+                cbp.font.color.rgb = PptxRGB(203, 213, 225) if tpl.slide_dark_cover else PptxRGB(71, 85, 105)
+        cover_notes = str(cover_item.get("speaker_notes") or "").strip()
+        if cover_notes:
+            cover.notes_slide.notes_text_frame.text = cover_notes
+
     # 2. 目录页（可选）
-    if include_toc and slides_data:
+    if include_toc and content_slides:
         toc_slide = prs.slides.add_slide(blank_layout)
         toc_slide.background.fill.solid()
         toc_slide.background.fill.fore_color.rgb = PptxRGB(bg_r, bg_g, bg_b)
@@ -1554,7 +1576,7 @@ def render_pptx_bytes(
         list_box = toc_slide.shapes.add_textbox(PptxInches(0.9), PptxInches(1.5), PptxInches(11.4), PptxInches(5.3))
         ltf = list_box.text_frame
         ltf.word_wrap = True
-        for idx, sitem in enumerate(slides_data[:12], start=1):
+        for idx, sitem in enumerate(content_slides[:12], start=1):
             lp = ltf.paragraphs[0] if idx == 1 else ltf.add_paragraph()
             lp.text = f"{idx:02d}.  {sitem.get('title') or f'主题 {idx}'}"
             lp.space_after = PptxPt(10)
@@ -1563,11 +1585,12 @@ def render_pptx_bytes(
             lp.font.color.rgb = PptxRGB(tx_r, tx_g, tx_b)
 
     # 3. 内容页
-    total_content = len(slides_data)
-    for idx, sitem in enumerate(slides_data, start=1):
+    total_content = len(content_slides)
+    for idx, sitem in enumerate(content_slides, start=1):
         slide = prs.slides.add_slide(blank_layout)
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = PptxRGB(bg_r, bg_g, bg_b)
+        layout_kind = str(sitem.get("layout") or "bullets").strip().lower()
 
         # 顶部主色条
         bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, PptxInches(0), PptxInches(0), PptxInches(13.333), PptxInches(0.14))
@@ -1598,47 +1621,86 @@ def render_pptx_bytes(
         img_url = str(sitem.get("image_url") or "")
         img_bytes = images.get(img_url) if img_url else None
         content_width = PptxInches(7.1) if img_bytes else PptxInches(11.8)
-
-        # 要点卡片容器
         formula = str(sitem.get("formula") or "").strip()
-        bullets_height = PptxInches(3.7) if formula else PptxInches(4.9)
+        left_bullets = [str(b).strip() for b in (sitem.get("left_bullets") or []) if str(b).strip()]
+        right_bullets = [str(b).strip() for b in (sitem.get("right_bullets") or []) if str(b).strip()]
 
-        b_card = slide.shapes.add_shape(
-            MSO_SHAPE.ROUNDED_RECTANGLE,
-            PptxInches(0.75),
-            PptxInches(1.65),
-            content_width,
-            bullets_height,
-        )
-        b_card.fill.solid()
-        b_card.fill.fore_color.rgb = PptxRGB(255, 255, 255)
-        b_card.line.color.rgb = PptxRGB(226, 232, 240)
-
-        btf = b_card.text_frame
-        btf.word_wrap = True
-        btf.margin_left = PptxInches(0.32)
-        btf.margin_right = PptxInches(0.32)
-        btf.margin_top = PptxInches(0.26)
-        bullets = sitem.get("bullets") or ["核心要点梳理"]
-        for bi, btext in enumerate(bullets[:6]):
-            bp = btf.paragraphs[0] if bi == 0 else btf.add_paragraph()
-            bp.text = f"▸  {btext}"
-            bp.space_after = PptxPt(12)
-            bp.font.name = font_family
-            bp.font.size = PptxPt(16 if len(bullets) <= 4 else 14.5)
-            bp.font.color.rgb = PptxRGB(tx_r, tx_g, tx_b)
-
-        # 若包含图片则右侧内嵌图片
-        if img_bytes:
-            try:
-                slide.shapes.add_picture(
-                    io.BytesIO(img_bytes),
-                    PptxInches(8.15),
-                    PptxInches(1.7),
-                    width=PptxInches(4.4),
+        if layout_kind == "two_column" and (left_bullets or right_bullets):
+            col_height = PptxInches(3.7) if formula else PptxInches(4.9)
+            col_specs = [
+                (PptxInches(0.75), str(sitem.get("left_title") or "左侧对比"), left_bullets or ["补充左侧要点"], False),
+                (PptxInches(6.8), str(sitem.get("right_title") or "右侧对比"), right_bullets or ["补充右侧要点"], True),
+            ]
+            for left_x, col_title, col_items, is_accent_col in col_specs:
+                col_card = slide.shapes.add_shape(
+                    MSO_SHAPE.ROUNDED_RECTANGLE,
+                    left_x,
+                    PptxInches(1.65),
+                    PptxInches(5.75),
+                    col_height,
                 )
-            except Exception:
-                pass
+                col_card.fill.solid()
+                col_card.fill.fore_color.rgb = PptxRGB(tint_r, tint_g, tint_b) if is_accent_col else PptxRGB(255, 255, 255)
+                col_card.line.color.rgb = PptxRGB(ac_r, ac_g, ac_b) if is_accent_col else PptxRGB(226, 232, 240)
+                ctf = col_card.text_frame
+                ctf.word_wrap = True
+                ctf.margin_left = PptxInches(0.28)
+                ctf.margin_right = PptxInches(0.28)
+                ctf.margin_top = PptxInches(0.24)
+                ctp = ctf.paragraphs[0]
+                ctp.text = col_title
+                ctp.font.name = font_family
+                ctp.font.size = PptxPt(18)
+                ctp.font.bold = True
+                ctp.font.color.rgb = PptxRGB(pr_r, pr_g, pr_b)
+                ctp.space_after = PptxPt(10)
+                for btext in col_items[:6]:
+                    bp = ctf.add_paragraph()
+                    bp.text = f"▸  {btext}"
+                    bp.space_after = PptxPt(9)
+                    bp.font.name = font_family
+                    bp.font.size = PptxPt(14.5)
+                    bp.font.color.rgb = PptxRGB(tx_r, tx_g, tx_b)
+        else:
+            # 要点卡片容器
+            bullets_height = PptxInches(3.7) if formula else PptxInches(4.9)
+
+            b_card = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                PptxInches(0.75),
+                PptxInches(1.65),
+                content_width,
+                bullets_height,
+            )
+            b_card.fill.solid()
+            b_card.fill.fore_color.rgb = PptxRGB(tint_r, tint_g, tint_b) if layout_kind == "summary" else PptxRGB(255, 255, 255)
+            b_card.line.color.rgb = PptxRGB(ac_r, ac_g, ac_b) if layout_kind == "summary" else PptxRGB(226, 232, 240)
+
+            btf = b_card.text_frame
+            btf.word_wrap = True
+            btf.margin_left = PptxInches(0.32)
+            btf.margin_right = PptxInches(0.32)
+            btf.margin_top = PptxInches(0.26)
+            bullets = sitem.get("bullets") or ["核心要点梳理"]
+            for bi, btext in enumerate(bullets[:6]):
+                bp = btf.paragraphs[0] if bi == 0 else btf.add_paragraph()
+                bp.text = f"▸  {btext}"
+                bp.space_after = PptxPt(12)
+                bp.font.name = font_family
+                bp.font.size = PptxPt(16 if len(bullets) <= 4 else 14.5)
+                bp.font.color.rgb = PptxRGB(tx_r, tx_g, tx_b)
+
+            # 若包含图片则右侧内嵌图片
+            if img_bytes:
+                try:
+                    slide.shapes.add_picture(
+                        io.BytesIO(img_bytes),
+                        PptxInches(8.15),
+                        PptxInches(1.7),
+                        width=PptxInches(4.4),
+                    )
+                except Exception:
+                    pass
 
         # 若包含公式则展示高亮公式卡片并在演讲备注中保留完整 LaTeX 源码（REQ-003 2.6）
         if formula:

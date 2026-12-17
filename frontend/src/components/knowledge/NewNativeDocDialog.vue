@@ -4,10 +4,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   FilePlus2,
   FileSpreadsheet,
+  GitBranch,
   NotebookPen,
+  Presentation,
   Search,
   Sparkles,
   Trash2,
+  Workflow,
 } from 'lucide-vue-next'
 import { extractApiError } from '@/services/http'
 import {
@@ -17,8 +20,9 @@ import {
   type DocTemplateItem,
   type KbNodeItem,
 } from '@/services/knowledge'
+import type { NativeDocFormat } from '@/utils/nativeDocConverters'
 
-type CreatableFormat = 'RICH_TEXT' | 'SPREADSHEET'
+type CreatableFormat = NativeDocFormat
 
 const props = defineProps<{
   visible: boolean
@@ -122,12 +126,64 @@ async function handleDeleteTemplate(tpl: DocTemplateItem) {
   }
 }
 
+const FORMAT_META: Record<
+  CreatableFormat,
+  {
+    label: string
+    blankTitle: string
+    blankDesc: string
+    defaultName: string
+    createdLabel: string
+    placeholder: string
+  }
+> = {
+  RICH_TEXT: {
+    label: '文本型（富文本）',
+    blankTitle: '空白富文本文档',
+    blankDesc: '自由排版课程笔记，支持字体字号、表格、MathLive 数学公式、代码块、图片编辑与划词摘录。',
+    defaultName: '新建课程学习笔记',
+    createdLabel: '自编文本文档',
+    placeholder: '输入文档名称（留空默认采用所选模板名）...',
+  },
+  SPREADSHEET: {
+    label: '纯表格型（类 Excel）',
+    blankTitle: '空白电子表格',
+    blankDesc: '从干净的多 Sheet 电子表格画布开始，支持函数公式、冻结窗格、.xlsx 导入导出与 Qdrant 检索同步。',
+    defaultName: '新建课程数据表',
+    createdLabel: '纯表格文档',
+    placeholder: '输入表格文档名称（留空默认采用所选模板名）...',
+  },
+  MINDMAP: {
+    label: '思维导图',
+    blankTitle: '空白思维导图',
+    blankDesc: '基于 simple-mind-map 的可交互树状脑图，支持 5 种布局、Tab/Enter 快捷扩枝、大纲导入与 SVG/MD 导出。',
+    defaultName: '新建课程思维导图',
+    createdLabel: '思维导图文档',
+    placeholder: '输入思维导图名称（留空默认采用所选模板名）...',
+  },
+  FLOWCHART: {
+    label: '自由流程图',
+    blankTitle: '空白自由流程图',
+    blankDesc: '基于 Vue Flow 的节点与有向拓扑画布，适合绘制算法流程、网络架构与解题决策树，自动同步 RAG。',
+    defaultName: '新建架构流程图',
+    createdLabel: '自由流程图文档',
+    placeholder: '输入流程图名称（留空默认采用所选模板名）...',
+  },
+  SLIDE_DECK: {
+    label: '演示文稿（卡片 PPT）',
+    blankTitle: '空白卡片演示文稿',
+    blankDesc: '16:9 结构化卡片幻灯片，支持封面/要点/双栏对比/公式卡片、全屏键盘演示与一键导出真 .pptx。',
+    defaultName: '新建课程演示文稿',
+    createdLabel: '卡片演示文稿',
+    placeholder: '输入演示文稿名称（留空默认采用所选模板名）...',
+  },
+}
+
+const activeFormatMeta = computed(() => FORMAT_META[selectedFormat.value])
+
 async function handleCreate() {
-  const fallbackTitle = selectedTemplate.value
-    ? selectedTemplate.value.name
-    : selectedFormat.value === 'SPREADSHEET'
-      ? '新建课程数据表'
-      : '新建课程学习笔记'
+  const meta = activeFormatMeta.value
+  const fallbackTitle = selectedTemplate.value ? selectedTemplate.value.name : meta.defaultName
   const finalTitle = docTitle.value.trim() || fallbackTitle
 
   creating.value = true
@@ -143,11 +199,7 @@ async function handleCreate() {
           ? `# ${finalTitle}\n\n`
           : undefined,
     })
-    ElMessage.success(
-      selectedFormat.value === 'SPREADSHEET'
-        ? `已创建纯表格文档「${created.title}」`
-        : `已创建自编文本文档「${created.title}」`,
-    )
+    ElMessage.success(`已创建${meta.createdLabel}「${created.title}」`)
     emit('update:visible', false)
     emit('created', created)
   } catch (err) {
@@ -192,7 +244,7 @@ watch(
             @click="chooseFormat('RICH_TEXT')"
           >
             <NotebookPen :size="15" />
-            <span>文本型（类 Word 富文本）</span>
+            <span>文本型</span>
           </button>
           <button
             type="button"
@@ -201,7 +253,34 @@ watch(
             @click="chooseFormat('SPREADSHEET')"
           >
             <FileSpreadsheet :size="15" />
-            <span>纯表格型（类 Excel 电子表格）</span>
+            <span>纯表格</span>
+          </button>
+          <button
+            type="button"
+            class="nnd-fmt-btn is-mindmap"
+            :class="{ 'is-active': selectedFormat === 'MINDMAP' }"
+            @click="chooseFormat('MINDMAP')"
+          >
+            <GitBranch :size="15" />
+            <span>思维导图</span>
+          </button>
+          <button
+            type="button"
+            class="nnd-fmt-btn is-flowchart"
+            :class="{ 'is-active': selectedFormat === 'FLOWCHART' }"
+            @click="chooseFormat('FLOWCHART')"
+          >
+            <Workflow :size="15" />
+            <span>流程图</span>
+          </button>
+          <button
+            type="button"
+            class="nnd-fmt-btn is-slides"
+            :class="{ 'is-active': selectedFormat === 'SLIDE_DECK' }"
+            @click="chooseFormat('SLIDE_DECK')"
+          >
+            <Presentation :size="15" />
+            <span>演示文稿</span>
           </button>
         </div>
 
@@ -210,11 +289,7 @@ watch(
             v-model="docTitle"
             maxlength="200"
             clearable
-            :placeholder="
-              selectedFormat === 'SPREADSHEET'
-                ? '输入表格文档名称（留空默认采用所选模板名）...'
-                : '输入文档名称（留空默认采用所选模板名）...'
-            "
+            :placeholder="activeFormatMeta.placeholder"
             @keydown.enter="handleCreate"
           />
         </div>
@@ -262,14 +337,8 @@ watch(
             </span>
             <span class="nnd-card-badge">空白起步</span>
           </div>
-          <h4>{{ selectedFormat === 'SPREADSHEET' ? '空白电子表格' : '空白富文本文档' }}</h4>
-          <p class="nnd-card-desc">
-            {{
-              selectedFormat === 'SPREADSHEET'
-                ? '从干净的多 Sheet 电子表格画布开始，支持函数公式、冻结窗格、.xlsx 导入导出与 Qdrant 检索同步。'
-                : '自由排版课程笔记，支持字体字号、表格、MathLive 数学公式、代码块、图片编辑与划词摘录。'
-            }}
-          </p>
+          <h4>{{ activeFormatMeta.blankTitle }}</h4>
+          <p class="nnd-card-desc">{{ activeFormatMeta.blankDesc }}</p>
         </div>
 
         <!-- 预置 & 个人模板卡 -->
@@ -281,8 +350,11 @@ watch(
           @click="selectTemplate(tpl)"
         >
           <div class="nnd-card-head">
-            <span class="nnd-card-icon" :class="tpl.docFormat === 'SPREADSHEET' ? 'is-sheet' : 'is-text'">
+            <span class="nnd-card-icon" :class="`is-${tpl.docFormat.toLowerCase()}`">
               <FileSpreadsheet v-if="tpl.docFormat === 'SPREADSHEET'" :size="16" />
+              <GitBranch v-else-if="tpl.docFormat === 'MINDMAP'" :size="16" />
+              <Workflow v-else-if="tpl.docFormat === 'FLOWCHART'" :size="16" />
+              <Presentation v-else-if="tpl.docFormat === 'SLIDE_DECK'" :size="16" />
               <Sparkles v-else :size="16" />
             </span>
             <span class="nnd-card-badge">{{ tpl.category }}</span>
@@ -371,6 +443,21 @@ watch(
 .nnd-fmt-btn.is-sheet.is-active {
   background: linear-gradient(135deg, #059669, #10b981);
   box-shadow: 0 4px 12px rgba(16, 185, 129, 0.26);
+}
+
+.nnd-fmt-btn.is-mindmap.is-active {
+  background: linear-gradient(135deg, #7c3aed, #a855f7);
+  box-shadow: 0 4px 12px rgba(139, 92, 246, 0.26);
+}
+
+.nnd-fmt-btn.is-flowchart.is-active {
+  background: linear-gradient(135deg, #0284c7, #38bdf8);
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.26);
+}
+
+.nnd-fmt-btn.is-slides.is-active {
+  background: linear-gradient(135deg, #ea580c, #f97316);
+  box-shadow: 0 4px 12px rgba(249, 115, 22, 0.26);
 }
 
 .nnd-filter-bar {

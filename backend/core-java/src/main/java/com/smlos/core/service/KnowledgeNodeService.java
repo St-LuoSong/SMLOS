@@ -131,6 +131,12 @@ public class KnowledgeNodeService {
             node.setContentJson(templateJson);
         } else if ("SPREADSHEET".equals(resolvedFormat)) {
             node.setContentJson(SystemDocTemplateSeeder.createBlankWorkbookJson(objectMapper, node.getTitle()));
+        } else if ("SLIDE_DECK".equals(resolvedFormat)) {
+            node.setContentJson(SystemDocTemplateSeeder.createBlankSlideDeckJson(objectMapper, node.getTitle()));
+        } else if ("MINDMAP".equals(resolvedFormat)) {
+            node.setContentJson(SystemDocTemplateSeeder.createBlankMindmapJson(objectMapper, node.getTitle()));
+        } else if ("FLOWCHART".equals(resolvedFormat)) {
+            node.setContentJson(SystemDocTemplateSeeder.createBlankFlowchartJson(objectMapper, node.getTitle()));
         }
 
         node.setSourceFileRemoved(0);

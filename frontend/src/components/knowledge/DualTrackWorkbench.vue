@@ -10,6 +10,7 @@ import {
   FileCode2,
   FileSpreadsheet,
   FileText,
+  GitBranch,
   Globe2,
   Highlighter,
   Image as ImageIcon,
@@ -25,6 +26,7 @@ import {
   Sparkles,
   Trash2,
   UploadCloud,
+  Workflow,
 } from 'lucide-vue-next'
 import NewNativeDocDialog from '@/components/knowledge/NewNativeDocDialog.vue'
 import PageAiTutorPane from '@/components/knowledge/preview/PageAiTutorPane.vue'
@@ -33,9 +35,19 @@ import SourcePreviewWorkbench, {
   type CompanionTab,
 } from '@/components/knowledge/preview/SourcePreviewWorkbench.vue'
 import TiptapNodeEditor from '@/components/knowledge/TiptapNodeEditor.vue'
+import type { NativeDocFormat } from '@/utils/nativeDocConverters'
 
 const UniverSpreadsheetEditor = defineAsyncComponent(
   () => import('@/components/knowledge/UniverSpreadsheetEditor.vue'),
+)
+const MindmapEditor = defineAsyncComponent(
+  () => import('@/components/knowledge/MindmapEditor.vue'),
+)
+const FlowchartEditor = defineAsyncComponent(
+  () => import('@/components/knowledge/FlowchartEditor.vue'),
+)
+const SlideDeckEditor = defineAsyncComponent(
+  () => import('@/components/knowledge/SlideDeckEditor.vue'),
 )
 import { extractApiError } from '@/services/http'
 import {
@@ -82,6 +94,8 @@ const props = defineProps<{
   initialFileId?: string | null
   initialPage?: number | null
   jumpSeq?: number
+  initialNoteId?: string | null
+  noteJumpSeq?: number
 }>()
 
 const emit = defineEmits<{
@@ -114,7 +128,37 @@ const targetPage = ref<number | null>(null)
 const highlightPulseSeq = ref(0)
 const creatingNote = ref(false)
 const newDocDialogVisible = ref(false)
-const newDocDefaultFormat = ref<'RICH_TEXT' | 'SPREADSHEET'>('RICH_TEXT')
+const newDocDefaultFormat = ref<NativeDocFormat>('RICH_TEXT')
+
+function formatShortLabel(fmt: string): string {
+  switch (fmt) {
+    case 'SPREADSHEET':
+      return '纯表格'
+    case 'MINDMAP':
+      return '思维导图'
+    case 'FLOWCHART':
+      return '流程图'
+    case 'SLIDE_DECK':
+      return '演示文稿'
+    default:
+      return '文本文档'
+  }
+}
+
+function formatFullLabel(fmt: string): string {
+  switch (fmt) {
+    case 'SPREADSHEET':
+      return '纯表格文档'
+    case 'MINDMAP':
+      return '思维导图文档'
+    case 'FLOWCHART':
+      return '自由流程图文档'
+    case 'SLIDE_DECK':
+      return '卡片演示文稿'
+    default:
+      return '自编文本文档'
+  }
+}
 
 // PDF 内置书签大纲 & 自编文档 H1/H2/H3 双向大纲
 const pdfOutlineByFile = ref<Record<string, PdfOutlineNode[]>>({})
@@ -481,7 +525,7 @@ function handleAskAiFromPreview(payload: {
   tutorIncomingPrompt.value = { seq: Date.now(), text, mode: payload.mode }
 }
 
-function openNewNativeDocDialog(defaultFormat: 'RICH_TEXT' | 'SPREADSHEET' = 'RICH_TEXT') {
+function openNewNativeDocDialog(defaultFormat: NativeDocFormat = 'RICH_TEXT') {
   if (!props.canEdit) {
     ElMessage.warning('您当前为只读权限，无法新建自编文档')
     return
@@ -492,7 +536,7 @@ function openNewNativeDocDialog(defaultFormat: 'RICH_TEXT' | 'SPREADSHEET' = 'RI
 
 function handleNativeDocCreated(created: KbNodeItem) {
   activeNoteId.value = created.id
-  if (created.docFormat === 'SPREADSHEET') {
+  if (created.docFormat && created.docFormat !== 'RICH_TEXT') {
     companionOpen.value = false
     activeTrack.value = 'note'
   } else if (!companionOpen.value) {
@@ -540,8 +584,8 @@ async function ensureNoteReadyForInsertion(filename: string): Promise<boolean> {
     ElMessage.warning('当前账号为只读权限，无法写入笔记')
     return false
   }
-  if (!activeNoteId.value || activeNote.value?.docFormat === 'SPREADSHEET') {
-    const richNote = nativeNotes.value.find((n) => n.docFormat !== 'SPREADSHEET')
+  if (!activeNoteId.value || (activeNote.value?.docFormat && activeNote.value.docFormat !== 'RICH_TEXT')) {
+    const richNote = nativeNotes.value.find((n) => !n.docFormat || n.docFormat === 'RICH_TEXT')
     if (richNote) {
       activeNoteId.value = richNote.id
     } else {
@@ -675,6 +719,17 @@ watch(
     syncInitialSelection()
   },
   { immediate: true },
+)
+
+watch(
+  () => [props.initialNoteId, props.noteJumpSeq] as const,
+  ([noteId]) => {
+    if (noteId) {
+      activeNoteId.value = noteId
+      companionOpen.value = false
+      activeTrack.value = 'note'
+    }
+  },
 )
 
 watch(
@@ -868,11 +923,26 @@ watch(
                   :size="14"
                   class="dtw-item-icon is-sheet"
                 />
+                <GitBranch
+                  v-else-if="note.docFormat === 'MINDMAP'"
+                  :size="14"
+                  class="dtw-item-icon is-mindmap"
+                />
+                <Workflow
+                  v-else-if="note.docFormat === 'FLOWCHART'"
+                  :size="14"
+                  class="dtw-item-icon is-flowchart"
+                />
+                <Presentation
+                  v-else-if="note.docFormat === 'SLIDE_DECK'"
+                  :size="14"
+                  class="dtw-item-icon is-slides"
+                />
                 <NotebookPen v-else :size="14" class="dtw-item-icon is-native" />
                 <div class="dtw-item-main">
                   <div class="dtw-item-name" :title="note.title">{{ note.title }}</div>
                   <div class="dtw-item-meta">
-                    <span>{{ note.docFormat === 'SPREADSHEET' ? '纯表格' : '文本文档' }}</span>
+                    <span>{{ formatShortLabel(note.docFormat) }}</span>
                     <span>·</span>
                     <span>v{{ note.version }}</span>
                   </div>
@@ -1074,6 +1144,36 @@ watch(
             <div class="dtw-comp-editor-host">
               <UniverSpreadsheetEditor
                 v-if="activeNote && activeNote.docFormat === 'SPREADSHEET'"
+                :key="activeNote.id"
+                :kb-id="kbId"
+                :node-id="activeNote.id"
+                :is-dark="isDark"
+                :can-edit="canEdit"
+                :compact="true"
+                @saved="emit('refresh')"
+              />
+              <MindmapEditor
+                v-else-if="activeNote && activeNote.docFormat === 'MINDMAP'"
+                :key="activeNote.id"
+                :kb-id="kbId"
+                :node-id="activeNote.id"
+                :is-dark="isDark"
+                :can-edit="canEdit"
+                :compact="true"
+                @saved="emit('refresh')"
+              />
+              <FlowchartEditor
+                v-else-if="activeNote && activeNote.docFormat === 'FLOWCHART'"
+                :key="activeNote.id"
+                :kb-id="kbId"
+                :node-id="activeNote.id"
+                :is-dark="isDark"
+                :can-edit="canEdit"
+                :compact="true"
+                @saved="emit('refresh')"
+              />
+              <SlideDeckEditor
+                v-else-if="activeNote && activeNote.docFormat === 'SLIDE_DECK'"
                 :key="activeNote.id"
                 :kb-id="kbId"
                 :node-id="activeNote.id"
@@ -1294,9 +1394,9 @@ watch(
               </button>
               <span
                 class="dtw-native-badge"
-                :class="{ 'is-sheet': activeNote.docFormat === 'SPREADSHEET' }"
+                :class="`is-${(activeNote.docFormat || 'rich_text').toLowerCase()}`"
               >
-                {{ activeNote.docFormat === 'SPREADSHEET' ? '纯表格文档' : '自编文本文档' }}
+                {{ formatFullLabel(activeNote.docFormat) }}
               </span>
               <strong>{{ activeNote.title }}</strong>
             </div>
@@ -1315,7 +1415,7 @@ watch(
                 <span>分屏对照《{{ activeFile.originalFilename }}》</span>
               </button>
               <button
-                v-if="activeNote.docFormat !== 'SPREADSHEET'"
+                v-if="activeNote.docFormat === 'RICH_TEXT' || !activeNote.docFormat"
                 type="button"
                 class="dtw-mini-btn"
                 @click="emit('open-export')"
@@ -1328,6 +1428,33 @@ watch(
           <div class="dtw-comp-editor-host">
             <UniverSpreadsheetEditor
               v-if="activeNote.docFormat === 'SPREADSHEET'"
+              :key="activeNote.id"
+              :kb-id="kbId"
+              :node-id="activeNote.id"
+              :is-dark="isDark"
+              :can-edit="canEdit"
+              @saved="emit('refresh')"
+            />
+            <MindmapEditor
+              v-else-if="activeNote.docFormat === 'MINDMAP'"
+              :key="activeNote.id"
+              :kb-id="kbId"
+              :node-id="activeNote.id"
+              :is-dark="isDark"
+              :can-edit="canEdit"
+              @saved="emit('refresh')"
+            />
+            <FlowchartEditor
+              v-else-if="activeNote.docFormat === 'FLOWCHART'"
+              :key="activeNote.id"
+              :kb-id="kbId"
+              :node-id="activeNote.id"
+              :is-dark="isDark"
+              :can-edit="canEdit"
+              @saved="emit('refresh')"
+            />
+            <SlideDeckEditor
+              v-else-if="activeNote.docFormat === 'SLIDE_DECK'"
               :key="activeNote.id"
               :kb-id="kbId"
               :node-id="activeNote.id"
@@ -1582,9 +1709,25 @@ watch(
 .dtw-item-icon.is-source { color: #6366f1; }
 .dtw-item-icon.is-native { color: #6366f1; }
 .dtw-item-icon.is-sheet { color: #10b981; }
-.dtw-native-badge.is-sheet {
+.dtw-item-icon.is-mindmap { color: #8b5cf6; }
+.dtw-item-icon.is-flowchart { color: #0ea5e9; }
+.dtw-item-icon.is-slides { color: #f97316; }
+.dtw-native-badge.is-sheet,
+.dtw-native-badge.is-spreadsheet {
   background: rgba(16, 185, 129, 0.14);
   color: #059669;
+}
+.dtw-native-badge.is-mindmap {
+  background: rgba(139, 92, 246, 0.14);
+  color: #7c3aed;
+}
+.dtw-native-badge.is-flowchart {
+  background: rgba(14, 165, 233, 0.14);
+  color: #0284c7;
+}
+.dtw-native-badge.is-slide_deck {
+  background: rgba(249, 115, 22, 0.14);
+  color: #ea580c;
 }
 
 .dtw-item-main { min-width: 0; flex: 1; }

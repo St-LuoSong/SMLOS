@@ -865,11 +865,16 @@ export interface ExportOptionsPayload {
 
 export interface PptxSlideOutlineItem {
   slideNo?: number
+  layout?: 'cover' | 'bullets' | 'two_column' | 'formula' | 'summary' | string
   title: string
   subtitle: string
   bullets: string[]
   formula: string
   imageUrl?: string
+  leftTitle?: string
+  leftBullets?: string[]
+  rightTitle?: string
+  rightBullets?: string[]
   speakerNotes: string
 }
 
