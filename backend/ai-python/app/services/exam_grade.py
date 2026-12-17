@@ -331,12 +331,17 @@ async def _call_litellm_grade_single(
     q_type = str(item.get("question_type") or "SHORT_ANSWER").upper()
     max_score = float(item.get("max_score") or 5.0)
     is_fill_blank = q_type == "FILL_BLANK"
+    is_programming = q_type == "PROGRAMMING"
 
     system_prompt = (
         "你是 SMLOS 智能课程平台的严谨阅卷专家。"
         "你必须严格依据题目分值与结构化得分点逐项给分，不得凭空加分或偏离标准答案。"
-        "若学生回答表述与标准答案语义等价（如规范同义词、等价数学表达式或步骤等价），应合理给分；"
-        "若存在模糊边界或难以确信之处，请如实降低 confidence（<0.72）并置 needs_manual_review 为 true。"
+        + (
+            "本题为编程题：你仅执行静态代码评审（不运行代码），请重点评估学生的算法思路正确性、核心代码逻辑、边界条件与异常处理、时间/空间复杂度以及关键语法语义；允许采用与参考代码不同但等价的编程语言或实现方式。"
+            if is_programming
+            else "若学生回答表述与标准答案语义等价（如规范同义词、等价数学表达式或步骤等价），应合理给分；"
+        )
+        + "若存在模糊边界或难以确信之处，请如实降低 confidence（<0.72）并置 needs_manual_review 为 true。"
         "请只输出严格合法的 JSON 对象，不要包含 Markdown 以外的多余解释。"
     )
 
@@ -346,8 +351,9 @@ async def _call_litellm_grade_single(
 
     rubric_json = json.dumps(rubric, ensure_ascii=False)
     std_json = json.dumps(item.get("standard_answer"), ensure_ascii=False)
+    kind_desc = "填空题（语义等价复核）" if is_fill_blank else ("编程题（静态代码按点评审，不执行代码）" if is_programming else "主观/计算/综合题")
 
-    user_prompt = f"""请批改以下{'填空题（语义等价复核）' if is_fill_blank else '主观/计算/综合题'}，并严格返回 JSON：
+    user_prompt = f"""请批改以下{kind_desc}，并严格返回 JSON：
 
 - 题型：{q_type}
 - 满分：{max_score}

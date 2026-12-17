@@ -2,6 +2,7 @@ import { http, type ApiEnvelope } from './http'
 import type {
   DifficultyLevel,
   MultiChoicePolicy,
+  PaperSectionItem,
   QuestionOptionItem,
   QuestionSourceAnchor,
   QuestionType,
@@ -16,6 +17,7 @@ export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'GRADING' | 'GRADED'
 export interface TakingQuestionItem {
   questionId: string
   orderNo: number
+  sectionNo?: number
   questionType: QuestionType
   difficulty: DifficultyLevel
   score: number
@@ -49,6 +51,7 @@ export interface TakingAttemptDetail {
   maxScore: number
   gradingStatus: string
   resumed: boolean
+  sections?: PaperSectionItem[]
   questions: TakingQuestionItem[]
 }
 

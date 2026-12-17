@@ -92,6 +92,7 @@ const allQuestionTypes: QuestionType[] = [
   'SHORT_ANSWER',
   'CALCULATION',
   'COMPREHENSIVE',
+  'PROGRAMMING',
 ]
 
 function difficultyTone(diff: DifficultyLevel): 'success' | 'primary' | 'warning' | 'danger' {

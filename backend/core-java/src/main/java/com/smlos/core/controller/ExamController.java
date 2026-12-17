@@ -2,6 +2,7 @@ package com.smlos.core.controller;
 
 import com.smlos.core.common.ApiResponse;
 import com.smlos.core.dto.ExamDtos;
+import com.smlos.core.dto.TaskDtos;
 import com.smlos.core.security.AuthenticatedUser;
 import com.smlos.core.security.SecurityContextHelper;
 import com.smlos.core.service.ExamService;
@@ -97,6 +98,15 @@ public class ExamController {
     public ApiResponse<ExamDtos.PublishPaperResponse> publishPaper(@PathVariable Long paperId) {
         AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
         return ApiResponse.ok(examService.publishPaper(currentUser, paperId));
+    }
+
+    @PostMapping("/exams/{paperId}/export")
+    public ApiResponse<TaskDtos.TaskResponse> exportPaper(
+            @PathVariable Long paperId,
+            @RequestBody(required = false) ExamDtos.ExportExamPaperRequest request
+    ) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(examService.exportPaper(currentUser, paperId, request));
     }
 
     @DeleteMapping("/exams/{paperId}")

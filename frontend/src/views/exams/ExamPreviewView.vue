@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -8,6 +8,7 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
+  Download,
   Edit3,
   FileText,
   Play,
@@ -17,12 +18,14 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { extractApiError } from '@/services/http'
 import {
   DIFFICULTY_LABELS,
   GENERATION_MODE_LABELS,
   QUESTION_TYPE_LABELS,
   deleteExamQuestion,
+  exportExamPaper,
   fetchPaperPreview,
   formatStandardAnswer,
   publishExamPaper,
@@ -37,6 +40,8 @@ import {
   type RubricPointItem,
 } from '@/services/exams'
 import { startOrResumeAttempt } from '@/services/attempts'
+import { downloadExportedTaskFile } from '@/services/knowledge'
+import { subscribeTaskStream } from '@/services/tasks'
 import { useThemeStore } from '@/stores/theme'
 import { renderSafeMarkdown } from '@/utils/markdown'
 
@@ -50,7 +55,33 @@ const loading = ref(false)
 const detail = ref<PaperPreviewDetail | null>(null)
 const publishing = ref(false)
 const startingAttempt = ref(false)
+const exportingPaper = ref(false)
+let unsubscribeExport: (() => void) | null = null
 const activeQuestionId = ref<string | null>(null)
+
+const sectionedQuestions = computed(() => {
+  if (!detail.value) return []
+  const secMeta = new Map((detail.value.paper.sections || []).map((s) => [s.sectionNo, s]))
+  const grouped = new Map<number, PreviewQuestionItem[]>()
+  for (const q of detail.value.questions) {
+    const sno = q.sectionNo && q.sectionNo >= 1 ? q.sectionNo : 1
+    if (!grouped.has(sno)) grouped.set(sno, [])
+    grouped.get(sno)!.push(q)
+  }
+  return Array.from(grouped.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([sectionNo, items]) => {
+      const meta = secMeta.get(sectionNo)
+      const totalScore = Math.round(items.reduce((s, q) => s + (q.score || 0), 0) * 10) / 10
+      return {
+        sectionNo,
+        title: meta?.title || `第 ${sectionNo} 大题 · ${QUESTION_TYPE_LABELS[items[0]?.questionType] || '综合试题'}`,
+        description: meta?.description || '',
+        totalScore,
+        items,
+      }
+    })
+})
 
 // 编辑试卷元信息弹窗
 const metaDialogVisible = ref(false)
@@ -337,8 +368,67 @@ async function handleStartExam() {
   }
 }
 
+async function handleExportCommand(cmd: string) {
+  if (!detail.value || exportingPaper.value) return
+  const [variant, format] = cmd.split(':') as ['STUDENT' | 'TEACHER', 'DOCX' | 'PDF']
+  exportingPaper.value = true
+  try {
+    const task = await exportExamPaper(detail.value.paper.id, {
+      format,
+      variant,
+      includeAnswerSpace: variant === 'STUDENT',
+    })
+    const label = `${variant === 'TEACHER' ? '教师答案版' : '学生版'} ${format}`
+    ElMessage.info(`已发起试卷导出（${label}），完成后将自动下载`)
+    unsubscribeExport?.()
+    let settled = false
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true
+        unsubscribeExport?.()
+        unsubscribeExport = null
+        exportingPaper.value = false
+        ElMessage.info('试卷导出仍在后台生成，请前往「处理任务」页面下载')
+      }
+    }, 35000)
+
+    unsubscribeExport = subscribeTaskStream((evt) => {
+      if (evt.taskUuid !== task.taskUuid || settled) return
+      if (evt.status === 'COMPLETED') {
+        settled = true
+        window.clearTimeout(timer)
+        unsubscribeExport?.()
+        unsubscribeExport = null
+        void downloadExportedTaskFile(
+          task.taskUuid,
+          `${detail.value?.paper.title || 'exam'}_${variant.toLowerCase()}.${format.toLowerCase()}`,
+        )
+          .then(() => ElMessage.success(`试卷（${label}）导出并下载成功`))
+          .catch((e) => ElMessage.error(extractApiError(e, '下载导出试卷失败')))
+          .finally(() => {
+            exportingPaper.value = false
+          })
+      } else if (evt.status === 'FAILED' || evt.status === 'CANCELLED') {
+        settled = true
+        window.clearTimeout(timer)
+        unsubscribeExport?.()
+        unsubscribeExport = null
+        exportingPaper.value = false
+        ElMessage.error(evt.errorMessage || '试卷排版导出失败，请在任务中心查看日志')
+      }
+    })
+  } catch (error) {
+    exportingPaper.value = false
+    ElMessage.error(extractApiError(error, '发起试卷导出失败'))
+  }
+}
+
 onMounted(() => {
   void loadPreview()
+})
+
+onBeforeUnmount(() => {
+  unsubscribeExport?.()
 })
 </script>
 
@@ -381,6 +471,27 @@ onMounted(() => {
         </div>
 
         <div class="header-btns">
+          <el-dropdown trigger="click" placement="bottom-end" @command="handleExportCommand">
+            <el-button size="small" :loading="exportingPaper">
+              <Download :size="13" style="margin-right: 4px" /> 导出试卷
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="STUDENT:DOCX">
+                  <span class="exp-dd-row"><DocTypeIcon ext="docx" :size="15" /> 学生版 Word (.docx · 无答案)</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="STUDENT:PDF">
+                  <span class="exp-dd-row"><DocTypeIcon ext="pdf" :size="15" /> 学生版 PDF (.pdf · 无答案)</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="TEACHER:DOCX" divided>
+                  <span class="exp-dd-row"><DocTypeIcon ext="docx" :size="15" /> 教师答案版 Word (.docx · 含解析)</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="TEACHER:PDF">
+                  <span class="exp-dd-row"><DocTypeIcon ext="pdf" :size="15" /> 教师答案版 PDF (.pdf · 含解析)</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-button size="small" @click="openMetaDialog">
             <Edit3 :size="13" style="margin-right: 4px" /> 调整时间与设置
           </el-button>
@@ -453,12 +564,17 @@ onMounted(() => {
       </aside>
 
       <div class="questions-column">
-        <article
-          v-for="q in detail.questions"
-          :id="`preview-q-${q.id}`"
-          :key="q.id"
-          class="question-card"
-        >
+        <template v-for="sec in sectionedQuestions" :key="sec.sectionNo">
+          <div v-if="sectionedQuestions.length > 1 || detail.paper.sections?.length" class="section-banner-bar">
+            <strong>{{ sec.title }}</strong>
+            <span>共 {{ sec.items.length }} 题 · {{ sec.totalScore }} 分</span>
+          </div>
+          <article
+            v-for="q in sec.items"
+            :id="`preview-q-${q.id}`"
+            :key="q.id"
+            class="question-card"
+          >
           <div class="q-card-head">
             <div class="q-badges">
               <span class="q-order-badge">第 {{ q.orderNo }} 题</span>
@@ -554,6 +670,7 @@ onMounted(() => {
             </div>
           </div>
         </article>
+        </template>
       </div>
     </section>
 
@@ -1237,6 +1354,29 @@ onMounted(() => {
 .edit-rubric-row :deep(.el-input-number),
 .edit-rubric-row :deep(.el-button) {
   flex-shrink: 0;
+}
+
+.exp-dd-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-banner-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.24);
+  font-size: 13.5px;
+  color: var(--color-primary);
+}
+
+.section-banner-bar span {
+  font-size: 12px;
+  opacity: 0.85;
 }
 
 @media (max-width: 960px) {

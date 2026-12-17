@@ -266,12 +266,15 @@ class ExamQuestionSpecPayload(BaseModel):
     question_type: str
     difficulty: str = "MEDIUM"
     score: float = Field(default=5.0, gt=0, le=100)
-    count: int = Field(default=1, ge=1, le=20)
+    count: int = Field(default=1, ge=1, le=50)
+    section_no: int = Field(default=1, ge=1)
 
 
 class ExamGenerateRequest(BaseModel):
     kb_id: str
+    kb_ids: list[str] = Field(default_factory=list)
     kb_name: str = ""
+    kb_names: list[str] = Field(default_factory=list)
     node_contexts: list[KbNodeContextPayload] = Field(default_factory=list)
     question_specs: list[ExamQuestionSpecPayload]
     custom_instruction: str | None = None
@@ -509,6 +512,7 @@ async def internal_exam_generate(payload: ExamGenerateRequest) -> dict[str, Any]
     try:
         return await generate_exam_questions(
             kb_id=payload.kb_id,
+            kb_ids=payload.kb_ids,
             kb_name=payload.kb_name,
             node_contexts=[n.model_dump() for n in payload.node_contexts],
             question_specs=[s.model_dump() for s in payload.question_specs],
@@ -620,9 +624,10 @@ class DocExportDispatchRequest(BaseModel):
     kb_name: str = ""
     title: str
     format: str = "DOCX"
-    nodes: list[ExportNodeItemPayload] = Field(min_length=1, max_length=200)
+    nodes: list[ExportNodeItemPayload] = Field(default_factory=list, max_length=200)
     options: dict[str, Any] = Field(default_factory=dict)
     custom_slides: list[dict[str, Any]] | None = None
+    exam_paper: dict[str, Any] | None = None
     raw_bucket: str = "smlos-raw-files"
     exports_bucket: str = "smlos-exports"
 

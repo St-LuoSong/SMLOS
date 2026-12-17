@@ -8,6 +8,7 @@ export type QuestionType =
   | 'SHORT_ANSWER'
   | 'CALCULATION'
   | 'COMPREHENSIVE'
+  | 'PROGRAMMING'
 
 export type DifficultyLevel = 'EASY' | 'MEDIUM' | 'HARD' | 'HELL'
 export type GenerationMode = 'AI_ONLY' | 'BANK_ONLY' | 'HYBRID'
@@ -33,21 +34,36 @@ export interface QuestionSourceAnchor {
   snippet: string
 }
 
+export interface PaperSectionItem {
+  sectionNo: number
+  title: string
+  description?: string
+  questionType?: QuestionType | string
+  totalScore: number
+  questionCount: number
+}
+
 export interface QuestionTypeSpec {
   questionType: QuestionType
   difficulty: DifficultyLevel
   count: number
   score: number
+  sectionNo?: number
+  sectionTitle?: string
+  sectionDescription?: string
 }
 
 export interface GenerateExamPayload {
-  kbId: string
+  kbId?: string
+  kbIds?: string[]
+  templateId?: string | null
   title?: string
   description?: string
   kbNodeIds?: string[]
   generationMode: GenerationMode
   multiChoicePolicy: MultiChoicePolicy
   specs: QuestionTypeSpec[]
+  sections?: PaperSectionItem[]
   bankReuseRatio?: number
   providerId?: string | null
   reasoningEffort?: string | null
@@ -61,6 +77,9 @@ export interface PaperSummaryItem {
   id: string
   kbId: string
   kbName: string | null
+  kbIds?: string[]
+  kbNames?: string[]
+  templateId?: string | null
   title: string
   description: string | null
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED' | string
@@ -68,6 +87,7 @@ export interface PaperSummaryItem {
   multiChoicePolicy: MultiChoicePolicy
   totalScore: number
   questionCount: number
+  sections?: PaperSectionItem[]
   openAt: string | null
   deadlineAt: string | null
   durationMinutes: number
@@ -82,6 +102,7 @@ export interface PreviewQuestionItem {
   paperId: string
   bankQuestionId: string | null
   orderNo: number
+  sectionNo?: number
   questionType: QuestionType
   difficulty: DifficultyLevel
   score: number
@@ -136,6 +157,7 @@ export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   SHORT_ANSWER: '简答题',
   CALCULATION: '计算题',
   COMPREHENSIVE: '综合分析题',
+  PROGRAMMING: '编程题',
 }
 
 export const DIFFICULTY_LABELS: Record<DifficultyLevel, string> = {
@@ -177,7 +199,34 @@ export async function generateExamPaper(
   const { data } = await http.post<ApiEnvelope<PaperPreviewDetail>>(
     '/api/v1/exams/generate',
     payload,
-    { timeout: 150000 },
+    { timeout: 260000 },
+  )
+  return data.data
+}
+
+export interface ExportExamTaskResult {
+  id: string
+  taskUuid: string
+  kbId: string | null
+  kbName: string | null
+  filename: string | null
+  taskType: string
+  status: string
+  stageLabel: string | null
+  progressPercent: number
+}
+
+export async function exportExamPaper(
+  paperId: string,
+  payload: {
+    format: 'DOCX' | 'PDF'
+    variant: 'STUDENT' | 'TEACHER'
+    includeAnswerSpace?: boolean
+  },
+): Promise<ExportExamTaskResult> {
+  const { data } = await http.post<ApiEnvelope<ExportExamTaskResult>>(
+    `/api/v1/exams/${paperId}/export`,
+    payload,
   )
   return data.data
 }

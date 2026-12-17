@@ -56,7 +56,7 @@
 ### V2 演进规划 · M6：智能组卷系统模板化升级与引擎五项扩展（P1）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-023` | 智能组卷核心引擎五项扩展 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `TODO` | 多知识库 `kbIds`、`PROGRAMMING` AI 批改、50 题上限、大题分区、学生/教师版 Word & PDF 导出 |
+| `TASK-023` | 智能组卷核心引擎五项扩展 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `DONE` | Flyway V12、多知识库 `kbIds`、`PROGRAMMING` AI 静态批改、50 题分批生成、大题分区与学生/教师版 Word & PDF 导出（Java 86/86、Python 39/39、前端 0 错构建、实机 7/7 全过） |
 | `TASK-024` | 样卷上传 AI 结构识别、试题模板库与联合按模出卷 | `REQ-012` | `core-java` / `ai-python` / `frontend` | `TODO` | `exam_template`、MinIO `exam-templates/` 隔离、左右分栏确认与按模出卷 |
 
 ### V2 演进规划 · M7：英语学习中心（P1，解耦独立赛道，支持并行提前推进）
@@ -73,6 +73,29 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-17
+
+- **`TASK-023` 完成：智能组卷核心引擎五项扩展（`REQ-012` / `ADR-019`）**
+  - **数据库与 Java 主后端（`backend/core-java/`）**：
+    - 新增 Flyway `V12__exam_v2_extensions.sql`：为 `exam_paper` 扩展 `template_id`（预留 `TASK-024`）、`kb_ids_json`（多知识库联合出卷 + 存量回填）与 `layout_json`（大题分区），为 `exam_paper_question` 扩展 `section_no`（1-based 大题归属）及分区索引。
+    - 升级 `ExamDtos` / `ExamService` / `ExamController` / `ExamAttemptService` / `ExamGradingService` / `LearningDiagnosisService`：
+      1. **多知识库联合出卷**：支持 `kbIds`（1~8 库），逐库执行 `requireReadableKb` 强鉴权（越权返回 `403`），跨多库均衡抽取目录上下文与题库题目；
+      2. **新增 `PROGRAMMING` 编程题型**：全链路纳入主观题白名单，仅由 AI 按评分点静态评审思路与代码正确性（不执行代码）；
+      3. **放宽单题型上限至 50 题**（整卷上限 120 题）；
+      4. **大题分区（`sections` / `sectionNo`）**：支持自定义大题标题与说明，持久化 `layout_json` 与 `section_no` 并透传至不可变考试快照 `PaperSnapshot` / `TakingAttemptResponse`（零答案泄露）；
+      5. **双版本试卷导出（`POST /api/v1/exams/{paperId}/export`）**：支持 `DOCX` / `PDF` 与 `STUDENT` / `TEACHER` 版本；`STUDENT` 版在后端物理剔除 `standard_answer` / `analysis` / `scoring_rubric`，`TEACHER` 版仅限试卷所有者、系统管理员或统考工作组 `OWNER`/`ADMIN`，考生/跨用户越权请求返回 `403`。
+  - **Python 智能出题、批改与试卷排版（`backend/ai-python/`）**：
+    - 升级 `exam_gen.py`：支持多库均衡 Qdrant 检索、`PROGRAMMING` 命题规范与按大题每批最多 10 题的分批防截断生成（附带已出题干去重提示）；
+    - 升级 `exam_grade.py`：为 `PROGRAMMING` 补充静态代码评审指令（不运行代码，按思路/边界/复杂度逐点评分）；
+    - 升级 `doc_export.py` 与 `worker/tasks.py`：新增 `export_exam_paper_bundle`（含标准卷头考生栏、大题分区、学生版留白答题区与二次防答案泄露兜底、教师版答案/解析/评分细则附录，复用 Pandoc Word OMML 与 Typst PDF 引擎），并顺带修复 `_escape_typst_text` 未转义 `/` 引发 Typst `expected colon` 的隐藏 Bug。
+  - **前端全流程升级（`frontend/`）**：
+    - `ExamCenterView.vue`：支持知识库多选联合出卷、8 类题型（含编程题）、单题型最高 50 题与大题分区自定义标题；
+    - `ExamPreviewView.vue`：按大题分区展示试题，顶部新增「导出试卷」下拉菜单（学生版/教师版 Word & PDF，走 SSE 实时等待自动下载）；
+    - `ExamTakingView.vue` & `MistakeBookView.vue`：左侧答题卡升级按大题分区分组，为 `PROGRAMMING` 提供暗色等宽代码作答区（支持 `Tab` 4 空格缩进与 AI 静态评审说明）。
+  - **全栈三端与实机 E2E 验收**：
+    - `mvn -f backend/core-java/pom.xml package -DskipITs`（JDK 21）：**86 / 86 通过**；
+    - `pytest backend/ai-python/tests -q`：**39 / 39 通过**（`3.81s`，含学生版零泄露 DOCX/PDF 反解断言与 50 题分批测试）；
+    - `npm --prefix frontend run build`（严格 `vue-tsc -p tsconfig.app.json --noEmit && vite build`）：**0 错误通过**（`44.73s`）；
+    - `verify_task023_e2e.py`（隔离 `:18092` 直连本地 MySQL 8.4 + Valkey + MinIO）：**7 / 7 断言全部通过**（`17s`，验证 Flyway `V12`、多库未授权 `403`、50 题放宽/51 题拒绝、跨多库自定义大题分区 + 编程题组卷、答题零答案泄露快照与跨用户导出 `403`）。
 
 - **全格式因地制宜原貌预览、全局自定义文档图标与目录侧边栏右键菜单升级（`TASK-019` / `TASK-022` 体验精修）**
   - **PPTX 16:9 放映式专属预览与自动降级（`PptxPreviewPane.vue`、`SourcePreviewWorkbench.vue`、`FileRequestPreviewDialog.vue`）**：

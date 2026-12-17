@@ -36,16 +36,33 @@ public final class ExamDtos {
             String snippet
     ) {}
 
+    public record PaperSectionDto(
+            int sectionNo,
+            String title,
+            String description,
+            String questionType,
+            double totalScore,
+            int questionCount
+    ) {}
+
     public record QuestionTypeSpecRequest(
             @NotBlank String questionType,
             @NotBlank String difficulty,
-            @NotNull @Min(1) @Max(20) Integer count,
-            @NotNull Double score
-    ) {}
+            @NotNull @Min(1) @Max(50) Integer count,
+            @NotNull Double score,
+            Integer sectionNo,
+            @Size(max = 120) String sectionTitle,
+            @Size(max = 400) String sectionDescription
+    ) {
+        public QuestionTypeSpecRequest(String questionType, String difficulty, Integer count, Double score) {
+            this(questionType, difficulty, count, score, null, null, null);
+        }
+    }
 
     public record GenerateExamRequest(
-            @NotBlank(message = "请选择关联知识库")
             String kbId,
+            List<String> kbIds,
+            String templateId,
             @Size(max = 200, message = "试卷名称不能超过 200 字")
             String title,
             @Size(max = 1000, message = "试卷说明不能超过 1000 字")
@@ -55,6 +72,7 @@ public final class ExamDtos {
             String multiChoicePolicy,
             @NotEmpty(message = "请至少配置一种题型规格")
             @Valid List<QuestionTypeSpecRequest> specs,
+            List<PaperSectionDto> sections,
             Integer bankReuseRatio,
             String providerId,
             String reasoningEffort,
@@ -64,6 +82,32 @@ public final class ExamDtos {
             LocalDateTime deadlineAt,
             @Min(5) @Max(360)
             Integer durationMinutes
+    ) {
+        public GenerateExamRequest(
+                String kbId,
+                String title,
+                String description,
+                List<String> kbNodeIds,
+                String generationMode,
+                String multiChoicePolicy,
+                List<QuestionTypeSpecRequest> specs,
+                Integer bankReuseRatio,
+                String providerId,
+                String reasoningEffort,
+                String customInstruction,
+                LocalDateTime openAt,
+                LocalDateTime deadlineAt,
+                Integer durationMinutes
+        ) {
+            this(kbId, null, null, title, description, kbNodeIds, generationMode, multiChoicePolicy,
+                    specs, null, bankReuseRatio, providerId, reasoningEffort, customInstruction, openAt, deadlineAt, durationMinutes);
+        }
+    }
+
+    public record ExportExamPaperRequest(
+            String format,
+            String variant,
+            Boolean includeAnswerSpace
     ) {}
 
     public record UpdatePaperMetaRequest(
@@ -102,6 +146,9 @@ public final class ExamDtos {
             String id,
             String kbId,
             String kbName,
+            List<String> kbIds,
+            List<String> kbNames,
+            String templateId,
             String title,
             String description,
             String status,
@@ -109,6 +156,7 @@ public final class ExamDtos {
             String multiChoicePolicy,
             double totalScore,
             int questionCount,
+            List<PaperSectionDto> sections,
             LocalDateTime openAt,
             LocalDateTime deadlineAt,
             int durationMinutes,
@@ -123,6 +171,7 @@ public final class ExamDtos {
             String paperId,
             String bankQuestionId,
             int orderNo,
+            int sectionNo,
             String questionType,
             String difficulty,
             double score,

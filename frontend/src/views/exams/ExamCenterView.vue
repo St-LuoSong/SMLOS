@@ -54,6 +54,7 @@ interface SpecRow {
   difficulty: DifficultyLevel
   count: number
   score: number
+  sectionTitle: string
 }
 
 const router = useRouter()
@@ -83,11 +84,11 @@ const searchInputRef = ref<{ focus: () => void } | null>(null)
 const wizardVisible = ref(false)
 const generating = ref(false)
 const loadingNodes = ref(false)
-const kbNodesTree = ref<KbNodeItem[]>([])
+const kbNodesList = ref<Array<{ id: string; label: string; depth: number; type: string; kbName: string }>>([])
 const selectedNodeIds = ref<string[]>([])
 
 const wizard = reactive({
-  kbId: '',
+  kbIds: [] as string[],
   title: '',
   description: '',
   generationMode: 'HYBRID' as GenerationMode,
@@ -100,10 +101,10 @@ const wizard = reactive({
   openAt: null as string | null,
   deadlineAt: null as string | null,
   specs: [
-    { questionType: 'SINGLE_CHOICE', difficulty: 'MEDIUM', count: 3, score: 5 },
-    { questionType: 'MULTI_CHOICE', difficulty: 'MEDIUM', count: 1, score: 8 },
-    { questionType: 'TRUE_FALSE', difficulty: 'EASY', count: 2, score: 3 },
-    { questionType: 'SHORT_ANSWER', difficulty: 'HARD', count: 1, score: 15 },
+    { questionType: 'SINGLE_CHOICE', difficulty: 'MEDIUM', count: 3, score: 5, sectionTitle: '一、单项选择题' },
+    { questionType: 'MULTI_CHOICE', difficulty: 'MEDIUM', count: 1, score: 8, sectionTitle: '二、多项选择题' },
+    { questionType: 'TRUE_FALSE', difficulty: 'EASY', count: 2, score: 3, sectionTitle: '三、判断题' },
+    { questionType: 'SHORT_ANSWER', difficulty: 'HARD', count: 1, score: 15, sectionTitle: '四、简答题' },
   ] as SpecRow[],
 })
 
@@ -115,6 +116,7 @@ const allQuestionTypes: QuestionType[] = [
   'SHORT_ANSWER',
   'CALCULATION',
   'COMPREHENSIVE',
+  'PROGRAMMING',
 ]
 
 const allDifficulties: DifficultyLevel[] = ['EASY', 'MEDIUM', 'HARD', 'HELL']
@@ -139,19 +141,7 @@ const selectedProviderObj = computed(
   () => chatProviders.value.find((p) => p.id === wizard.providerId) || null,
 )
 
-const flattenedNodes = computed(() => {
-  const list: { id: string; label: string; depth: number; type: string }[] = []
-  function walk(nodes: KbNodeItem[], depth: number) {
-    for (const n of nodes) {
-      list.push({ id: n.id, label: n.title, depth, type: n.nodeType })
-      if (n.children && n.children.length > 0) {
-        walk(n.children, depth + 1)
-      }
-    }
-  }
-  walk(kbNodesTree.value, 0)
-  return list
-})
+const flattenedNodes = computed(() => kbNodesList.value)
 
 function formatTime(raw: string | null): string {
   if (!raw) return '不限'
@@ -175,8 +165,8 @@ async function loadMeta() {
     chatProviders.value = providers.filter(
       (p) => p.enabled && (p.modelCapability === 'CHAT' || p.modelCapability === 'REASONING'),
     )
-    if (!wizard.kbId && kbs.length > 0) {
-      wizard.kbId = kbs[0].id
+    if (wizard.kbIds.length === 0 && kbs.length > 0) {
+      wizard.kbIds = [kbs[0].id]
     }
     if (!wizard.providerId && chatProviders.value.length > 0) {
       const preferred =
@@ -257,19 +247,45 @@ async function handleStartOrResumeExam(paper: PaperSummaryItem) {
   }
 }
 
-async function loadWizardNodes(kbId: string) {
-  if (!kbId) {
-    kbNodesTree.value = []
+const CN_SEC_NUMS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
+
+function defaultSecTitle(idx: number, qt: QuestionType): string {
+  const cn = CN_SEC_NUMS[idx] || String(idx + 1)
+  return `${cn}、${QUESTION_TYPE_LABELS[qt] || qt}`
+}
+
+async function loadWizardNodes(kbIds: string[]) {
+  if (!kbIds || kbIds.length === 0) {
+    kbNodesList.value = []
     selectedNodeIds.value = []
     return
   }
   loadingNodes.value = true
   try {
-    const res = await fetchKbOutline(kbId)
-    kbNodesTree.value = res.tree
-    selectedNodeIds.value = []
-  } catch {
-    kbNodesTree.value = []
+    const results = await Promise.all(
+      kbIds.map(async (id) => {
+        const kbName = knowledgeBases.value.find((k) => k.id === id)?.name || ''
+        try {
+          const res = await fetchKbOutline(id)
+          return { kbName, tree: res.tree }
+        } catch {
+          return { kbName, tree: [] as KbNodeItem[] }
+        }
+      }),
+    )
+    const flat: Array<{ id: string; label: string; depth: number; type: string; kbName: string }> = []
+    const walk = (nodes: KbNodeItem[], depth: number, kbName: string) => {
+      for (const n of nodes) {
+        flat.push({ id: n.id, label: n.title, depth, type: n.nodeType, kbName })
+        if (n.children?.length) walk(n.children, depth + 1, kbName)
+      }
+    }
+    for (const r of results) {
+      walk(r.tree, 0, r.kbName)
+    }
+    kbNodesList.value = flat
+    const validIds = new Set(flat.map((n) => n.id))
+    selectedNodeIds.value = selectedNodeIds.value.filter((id) => validIds.has(id))
   } finally {
     loadingNodes.value = false
   }
@@ -280,17 +296,23 @@ function openWizard() {
     ElMessage.warning('请先前往「我的知识库」创建课程知识库并上传课程资料')
     return
   }
-  if (!wizard.kbId && knowledgeBases.value.length > 0) {
-    wizard.kbId = knowledgeBases.value[0].id
+  if (wizard.kbIds.length === 0 && knowledgeBases.value.length > 0) {
+    wizard.kbIds = [knowledgeBases.value[0].id]
   }
   wizardVisible.value = true
-  void loadWizardNodes(wizard.kbId)
+  void loadWizardNodes(wizard.kbIds)
 }
 
 function addSpecRow() {
-  if (wizard.specs.length >= 10) return
-  const unused = allQuestionTypes.find((t) => !wizard.specs.some((s) => s.questionType === t)) || 'FILL_BLANK'
-  wizard.specs.push({ questionType: unused, difficulty: 'MEDIUM', count: 2, score: 5 })
+  if (wizard.specs.length >= 12) return
+  const unused = allQuestionTypes.find((t) => !wizard.specs.some((s) => s.questionType === t)) || 'PROGRAMMING'
+  wizard.specs.push({
+    questionType: unused,
+    difficulty: 'MEDIUM',
+    count: unused === 'PROGRAMMING' ? 1 : 2,
+    score: unused === 'PROGRAMMING' ? 20 : 5,
+    sectionTitle: defaultSecTitle(wizard.specs.length, unused),
+  })
 }
 
 function removeSpecRow(idx: number) {
@@ -307,12 +329,12 @@ function toggleNodeSelect(id: string) {
 }
 
 async function handleGenerateSubmit() {
-  if (!wizard.kbId) {
-    ElMessage.warning('请选择关联课程知识库')
+  if (!wizard.kbIds || wizard.kbIds.length === 0) {
+    ElMessage.warning('请至少选择一个关联课程知识库')
     return
   }
-  if (wizardSummary.value.totalCount <= 0 || wizardSummary.value.totalCount > 40) {
-    ElMessage.warning('单次组卷题量需在 1 ~ 40 题之间')
+  if (wizardSummary.value.totalCount <= 0 || wizardSummary.value.totalCount > 120) {
+    ElMessage.warning('单次组卷题量需在 1 ~ 120 题之间（单题型最多 50 题）')
     return
   }
   if (wizard.generationMode !== 'BANK_ONLY' && chatProviders.value.length === 0) {
@@ -323,18 +345,21 @@ async function handleGenerateSubmit() {
   generating.value = true
   try {
     const detail = await generateExamPaper({
-      kbId: wizard.kbId,
+      kbId: wizard.kbIds[0],
+      kbIds: [...wizard.kbIds],
       title: wizard.title.trim() || undefined,
       description: wizard.description.trim() || undefined,
       kbNodeIds: selectedNodeIds.value,
       generationMode: wizard.generationMode,
       multiChoicePolicy: wizard.multiChoicePolicy,
       bankReuseRatio: wizard.generationMode === 'HYBRID' ? wizard.bankReuseRatio : undefined,
-      specs: wizard.specs.map((s) => ({
+      specs: wizard.specs.map((s, idx) => ({
         questionType: s.questionType,
         difficulty: s.difficulty,
         count: Number(s.count),
         score: Number(s.score),
+        sectionNo: idx + 1,
+        sectionTitle: s.sectionTitle?.trim() || defaultSecTitle(idx, s.questionType),
       })),
       providerId: wizard.providerId || undefined,
       reasoningEffort: selectedProviderObj.value?.supportsReasoningEffort
@@ -413,10 +438,10 @@ watch([bankTypeFilter, bankDiffFilter], () => {
 })
 
 watch(
-  () => wizard.kbId,
-  (newId) => {
-    if (wizardVisible.value && newId) {
-      void loadWizardNodes(newId)
+  () => [...wizard.kbIds],
+  (newIds) => {
+    if (wizardVisible.value) {
+      void loadWizardNodes(newIds)
     }
   },
 )
@@ -768,7 +793,7 @@ onBeforeUnmount(() => {
           <span class="wizard-header-orb"><Sparkles :size="16" /></span>
           <div class="wizard-header-text">
             <h3>AI 结构化智能组卷向导</h3>
-            <p>关联课程知识库章节，编排 7 类题型与 4 级难度，自动校验并溯源</p>
+            <p>支持多知识库联合出题、8 类题型（含编程题）、大题分区与单题型最高 50 题分批生成</p>
           </div>
         </div>
       </template>
@@ -782,8 +807,16 @@ onBeforeUnmount(() => {
           </div>
           <div class="form-grid-2">
             <div class="field-col">
-              <label>课程知识库 <span class="req-mark">*</span></label>
-              <el-select v-model="wizard.kbId" placeholder="选择课程知识库" style="width: 100%">
+              <label>课程知识库（支持多选联合出卷） <span class="req-mark">*</span></label>
+              <el-select
+                v-model="wizard.kbIds"
+                multiple
+                collapse-tags
+                collapse-tags-tooltip
+                :multiple-limit="8"
+                placeholder="选择一个或多个课程知识库"
+                style="width: 100%"
+              >
                 <el-option v-for="kb in knowledgeBases" :key="kb.id" :label="kb.name" :value="kb.id" />
               </el-select>
             </div>
@@ -820,7 +853,7 @@ onBeforeUnmount(() => {
                 :class="{ 'is-selected': selectedNodeIds.includes(node.id) }"
                 @click="toggleNodeSelect(node.id)"
               >
-                {{ node.depth > 0 ? '└ ' : '' }}{{ node.label }}
+                {{ wizard.kbIds.length > 1 && node.kbName ? `[${node.kbName}] ` : '' }}{{ node.depth > 0 ? '└ ' : '' }}{{ node.label }}
               </button>
             </div>
           </div>
@@ -861,65 +894,83 @@ onBeforeUnmount(() => {
             <el-slider v-model="wizard.bankReuseRatio" :min="10" :max="90" :step="10" :show-tooltip="false" />
           </div>
 
-          <!-- 7 类题型与 4 级难度网格 -->
+          <!-- 8 类题型、大题分区与 4 级难度网格（支持单题型最多 50 题） -->
           <div class="specs-container">
             <div class="specs-head">
-              <span>题型（7 类）</span>
+              <span>题型（8 类 · 含编程题）</span>
               <span>难度（4 级）</span>
-              <span class="is-center">题数</span>
+              <span class="is-center">题数 (≤50)</span>
               <span class="is-center">单题分值</span>
               <span class="is-center">操作</span>
             </div>
             <div class="specs-rows">
-              <div v-for="(row, idx) in wizard.specs" :key="idx" class="spec-row">
-                <el-select v-model="row.questionType" class="spec-control">
-                  <el-option v-for="t in allQuestionTypes" :key="t" :label="QUESTION_TYPE_LABELS[t]" :value="t" />
-                </el-select>
-                <el-select v-model="row.difficulty" class="spec-control">
-                  <el-option v-for="d in allDifficulties" :key="d" :label="DIFFICULTY_LABELS[d]" :value="d" />
-                </el-select>
-                <el-input-number
-                  v-model="row.count"
-                  :min="1"
-                  :max="20"
-                  controls-position="right"
-                  class="spec-number"
-                  style="width: 100%"
-                />
-                <el-input-number
-                  v-model="row.score"
-                  :min="0.5"
-                  :max="50"
-                  :step="0.5"
-                  controls-position="right"
-                  class="spec-number"
-                  style="width: 100%"
-                />
-                <button
-                  type="button"
-                  class="spec-delete-btn"
-                  :disabled="wizard.specs.length <= 1"
-                  :title="wizard.specs.length <= 1 ? '至少保留 1 项题型配比' : '删除该行配比'"
-                  @click="removeSpecRow(idx)"
-                >
-                  <Trash2 :size="14" />
-                </button>
+              <div v-for="(row, idx) in wizard.specs" :key="idx" class="spec-row-group">
+                <div class="spec-sec-bar">
+                  <span class="spec-sec-idx">第 {{ idx + 1 }} 大题</span>
+                  <el-input
+                    v-model="row.sectionTitle"
+                    size="small"
+                    maxlength="60"
+                    :placeholder="defaultSecTitle(idx, row.questionType)"
+                    class="spec-sec-input"
+                  />
+                </div>
+                <div class="spec-row">
+                  <el-select
+                    v-model="row.questionType"
+                    class="spec-control"
+                    @change="(val: QuestionType) => { if (!row.sectionTitle || row.sectionTitle.includes('、')) row.sectionTitle = defaultSecTitle(idx, val) }"
+                  >
+                    <el-option v-for="t in allQuestionTypes" :key="t" :label="QUESTION_TYPE_LABELS[t]" :value="t" />
+                  </el-select>
+                  <el-select v-model="row.difficulty" class="spec-control">
+                    <el-option v-for="d in allDifficulties" :key="d" :label="DIFFICULTY_LABELS[d]" :value="d" />
+                  </el-select>
+                  <el-input-number
+                    v-model="row.count"
+                    :min="1"
+                    :max="50"
+                    controls-position="right"
+                    class="spec-number"
+                    style="width: 100%"
+                  />
+                  <el-input-number
+                    v-model="row.score"
+                    :min="0.5"
+                    :max="50"
+                    :step="0.5"
+                    controls-position="right"
+                    class="spec-number"
+                    style="width: 100%"
+                  />
+                  <button
+                    type="button"
+                    class="spec-delete-btn"
+                    :disabled="wizard.specs.length <= 1"
+                    :title="wizard.specs.length <= 1 ? '至少保留 1 个大题配比' : '删除该大题配比'"
+                    @click="removeSpecRow(idx)"
+                  >
+                    <Trash2 :size="14" />
+                  </button>
+                </div>
               </div>
             </div>
             <div class="specs-foot">
               <button
                 type="button"
                 class="add-spec-btn"
-                :disabled="wizard.specs.length >= 10"
+                :disabled="wizard.specs.length >= 12"
                 @click="addSpecRow"
               >
                 <Plus :size="14" />
-                <span>添加题型配比</span>
+                <span>添加大题分区</span>
               </button>
               <div class="specs-total-pill">
                 <span>合计 <strong>{{ wizardSummary.totalCount }}</strong> 题</span>
                 <span class="sep">·</span>
                 <span>总分 <strong>{{ wizardSummary.totalScore }}</strong> 分</span>
+                <span v-if="wizardSummary.totalCount > 10" class="sep">·</span>
+                <span v-if="wizardSummary.totalCount > 10" class="batch-hint">自动分批防截断</span>
               </div>
             </div>
           </div>
@@ -1963,6 +2014,42 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.spec-row-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.spec-sec-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spec-sec-idx {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-primary);
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(99, 102, 241, 0.14);
+}
+
+.spec-sec-input {
+  flex: 1;
+}
+
+.batch-hint {
+  font-size: 11px;
+  color: #10b981;
+  font-weight: 600;
 }
 
 .spec-row > * {

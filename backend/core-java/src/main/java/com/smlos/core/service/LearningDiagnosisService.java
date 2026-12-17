@@ -55,6 +55,7 @@ public class LearningDiagnosisService {
         QUESTION_TYPE_LABELS.put("SHORT_ANSWER", "简答题");
         QUESTION_TYPE_LABELS.put("CALCULATION", "计算题");
         QUESTION_TYPE_LABELS.put("COMPREHENSIVE", "综合分析题");
+        QUESTION_TYPE_LABELS.put("PROGRAMMING", "编程题");
     }
 
     private final KnowledgeBaseMapper knowledgeBaseMapper;

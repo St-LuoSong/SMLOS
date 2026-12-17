@@ -6,7 +6,7 @@ from typing import Any
 
 from app.services.callback import is_task_cancelled, post_task_callback
 from app.services.chunker import chunk_parsed_document, extract_basic_outline
-from app.services.doc_export import export_knowledge_bundle
+from app.services.doc_export import export_exam_paper_bundle, export_knowledge_bundle
 from app.services.parser import ProviderRuntime, parse_document_bytes
 from app.services.rag_chat import ChatProviderRuntime
 from app.services.stage2_deepen import deepen_file_knowledge
@@ -315,6 +315,7 @@ async def process_doc_export(payload: dict[str, Any]) -> dict[str, Any]:
     nodes = list(payload.get("nodes") or [])
     options = dict(payload.get("options") or {})
     custom_slides = payload.get("custom_slides")
+    exam_paper = payload.get("exam_paper")
     raw_bucket = str(payload.get("raw_bucket") or "smlos-raw-files")
     exports_bucket = str(payload.get("exports_bucket") or "smlos-exports")
 
@@ -339,18 +340,30 @@ async def process_doc_export(payload: dict[str, Any]) -> dict[str, Any]:
             await report("CANCELLED", "已取消导出", 0)
             return {"status": "CANCELLED", "task_uuid": task_uuid}
 
-        await report("RUNNING", f"正在整合 {len(nodes)} 个知识节点并排版渲染 {export_format}", 25)
-        artifact = await asyncio.to_thread(
-            export_knowledge_bundle,
-            title=title,
-            kb_name=kb_name,
-            nodes=nodes,
-            export_format=export_format,
-            options=options,
-            custom_slides=custom_slides,
-            raw_bucket=raw_bucket,
-            hydrate_minio_images=True,
-        )
+        if exam_paper and isinstance(exam_paper, dict):
+            variant_label = "教师答案版" if str(exam_paper.get("variant") or "").upper() == "TEACHER" else "学生版"
+            await report("RUNNING", f"正在排版渲染试卷（{variant_label} · {export_format}）", 25)
+            artifact = await asyncio.to_thread(
+                export_exam_paper_bundle,
+                title=title,
+                kb_name=kb_name,
+                exam_paper=exam_paper,
+                export_format=export_format,
+                options=options,
+            )
+        else:
+            await report("RUNNING", f"正在整合 {len(nodes)} 个知识节点并排版渲染 {export_format}", 25)
+            artifact = await asyncio.to_thread(
+                export_knowledge_bundle,
+                title=title,
+                kb_name=kb_name,
+                nodes=nodes,
+                export_format=export_format,
+                options=options,
+                custom_slides=custom_slides,
+                raw_bucket=raw_bucket,
+                hydrate_minio_images=True,
+            )
 
         if await is_task_cancelled(task_uuid):
             await report("CANCELLED", "已取消导出", 60)
