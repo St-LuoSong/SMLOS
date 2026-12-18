@@ -261,6 +261,16 @@ def test_exam_paper_student_and_teacher_export_docx_pdf_zero_leak() -> None:
         options={},
     )
     assert stu_pdf.filename.endswith(".pdf") and stu_pdf.content.startswith(b"%PDF-")
+    # 断言 PDF 真实嵌入了中文字体，防止 typst font_paths 失效导致中文全部渲染为豆腐块
+    import re
+    embedded_fonts = [
+        m.decode("latin1", "ignore")
+        for m in re.findall(rb"/BaseFont\s*/([^\s/\[\]<>()]+)", stu_pdf.content)
+    ]
+    cjk_markers = ("simsun", "yahei", "msyh", "simhei", "deng", "kaiti", "wqy", "wenquanyi", "noto", "pingfang", "song", "hei")
+    assert any(any(mk in fn.lower() for mk in cjk_markers) for fn in embedded_fonts), (
+        f"PDF 未嵌入任何中文字体，实际嵌入字体：{embedded_fonts}"
+    )
 
     # 2. 教师版 DOCX：必须包含参考答案、代码与评分细则
     tea_docx = export_exam_paper_bundle(
@@ -275,3 +285,60 @@ def test_exam_paper_student_and_teacher_export_docx_pdf_zero_leak() -> None:
         assert "SECRET_ANS_A_SHOULD_NOT_LEAK" in xml
         assert "SECRET_CODE" in xml
         assert "循环不变量正确" in xml
+
+
+def test_typst_font_injection_and_cross_kb_image_idor_blocked(monkeypatch) -> None:
+    from app.services import doc_export
+
+    # 1. Typst font_family 注入与非法 font_size_pt 必须被清洗，不得发生代码逃逸或编译崩溃
+    injected_opts = {
+        "template": "academic_handout",
+        "font_family": '"), size: 1pt); #read("/etc/passwd") //',
+        "font_size_pt": float("inf"),
+    }
+    typ_src = doc_export._build_typst_source(
+        title="安全测试文档",
+        kb_name="安全测试库",
+        nodes=SAMPLE_NODES,
+        options=injected_opts,
+        staged_images={},
+        allow_native_math=True,
+    )
+    assert "#read" not in typ_src
+    assert '", size: 1pt)' not in typ_src
+    assert "size: 11.0pt" in typ_src
+
+    art = export_knowledge_bundle(
+        "安全测试文档",
+        "安全测试库",
+        SAMPLE_NODES,
+        "PDF",
+        injected_opts,
+        hydrate_minio_images=False,
+    )
+    assert art.content.startswith(b"%PDF-")
+
+    # 2. 跨知识库 MinIO 图片 IDOR 必须被严格拦截，仅允许拉取 allowed_kb_id 所属图片
+    fetched_keys: list[str] = []
+
+    def fake_download(_bucket: str, obj_key: str) -> bytes:
+        fetched_keys.append(obj_key)
+        return b"\x89PNG\r\n\x1a\nfake"
+
+    monkeypatch.setattr(doc_export, "download_object_bytes", fake_download)
+    mixed_nodes = [
+        {
+            "id": "1",
+            "title": "含跨库引用的节点",
+            "content_markdown": (
+                "![ok](/api/v1/knowledge-bases/100/images/mine.png)\n"
+                "![stolen1](/api/v1/knowledge-bases/999/images/secret.png)\n"
+                "![stolen2](/api/v1/knowledge-bases/888/assets/77/fig1.png)\n"
+            ),
+        }
+    ]
+    cached = doc_export._collect_minio_images(mixed_nodes, "smlos-raw-files", allowed_kb_id="100")
+    assert fetched_keys == ["kb/100/images/mine.png"]
+    assert "/api/v1/knowledge-bases/100/images/mine.png" in cached
+    assert "/api/v1/knowledge-bases/999/images/secret.png" not in cached
+    assert "/api/v1/knowledge-bases/888/assets/77/fig1.png" not in cached

@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+deploy/.env
+pwd.txt
+logs/
+icon/
+docs/
+scripts/
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.pyc
+backend/core-java/src
+backend/ai-python/tests
+frontend/src
+frontend/public

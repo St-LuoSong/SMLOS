@@ -187,6 +187,7 @@ class ExamServiceTest {
         groupPaper.setUserId(101L);
         groupPaper.setKbId(500L);
         groupPaper.setTitle("期末统考卷");
+        groupPaper.setStatus("PUBLISHED");
         groupPaper.setExamScope("GROUP");
         groupPaper.setTargetGroupId(700L);
         groupPaper.setDurationMinutes(90);
@@ -240,5 +241,102 @@ class ExamServiceTest {
         assertThat(serialized).doesNotContain("SECRET_REF_CODE_QUICKSORT");
         assertThat(serialized).doesNotContain("SECRET_ANALYSIS_TEXT");
         assertThat(serialized).doesNotContain("SECRET_RUBRIC");
+    }
+
+    @Test
+    void groupExamPublishDoesNotLeakToSharedQuestionBank() {
+        ExamPaper groupPaper = new ExamPaper();
+        groupPaper.setId(960L);
+        groupPaper.setUserId(101L);
+        groupPaper.setKbId(500L);
+        groupPaper.setTitle("工作组期末统考");
+        groupPaper.setStatus("DRAFT");
+        groupPaper.setExamScope("GROUP");
+        groupPaper.setTargetGroupId(700L);
+        groupPaper.setAnswerReleasePolicy("MANUAL");
+        groupPaper.setGenerationMode("AI_ONLY");
+        groupPaper.setMultiChoicePolicy("HALF_ON_PARTIAL");
+        groupPaper.setTotalScore(BigDecimal.valueOf(10.0));
+        groupPaper.setQuestionCount(1);
+        groupPaper.setDurationMinutes(60);
+
+        ExamPaperQuestion qAi = new ExamPaperQuestion();
+        qAi.setId(11L);
+        qAi.setPaperId(960L);
+        qAi.setBankQuestionId(null);
+        qAi.setQuestionType("SINGLE_CHOICE");
+        qAi.setDifficulty("MEDIUM");
+        qAi.setScore(BigDecimal.valueOf(10.0));
+        qAi.setStem("统考保密题目");
+        qAi.setStandardAnswerJson("\"SECRET_A\"");
+        qAi.setSourceOrigin("AI_GENERATED");
+
+        when(paperMapper.selectById(960L)).thenReturn(groupPaper);
+        when(paperQuestionMapper.selectList(any())).thenReturn(List.of(qAi));
+        when(knowledgeBaseMapper.selectBatchIds(any())).thenReturn(List.of());
+
+        ExamDtos.PublishPaperResponse resp = examService.publishPaper(alice, 960L);
+        assertThat(resp.newlyArchivedToBankCount()).isZero();
+        verify(questionBankMapper, times(0)).insert(any(KbQuestionBank.class));
+    }
+
+    @Test
+    void studentCannotExportBeforeOpenAtAndAdminCanReleaseManualAnswers() {
+        com.smlos.core.mapper.AsyncTaskMapper taskMapper = org.mockito.Mockito.mock(com.smlos.core.mapper.AsyncTaskMapper.class);
+        com.smlos.core.service.MinioStorageService minio = org.mockito.Mockito.mock(com.smlos.core.service.MinioStorageService.class);
+        com.smlos.core.service.TaskSseHub sseHub = org.mockito.Mockito.mock(com.smlos.core.service.TaskSseHub.class);
+        com.smlos.core.mapper.WorkgroupMemberMapper memberMapper = org.mockito.Mockito.mock(com.smlos.core.mapper.WorkgroupMemberMapper.class);
+        com.smlos.core.mapper.ExamAttemptMapper attemptMapper = org.mockito.Mockito.mock(com.smlos.core.mapper.ExamAttemptMapper.class);
+        examService.setExportDeps(taskMapper, minio, sseHub, memberMapper);
+        examService.setExamAttemptMapper(attemptMapper);
+
+        AuthenticatedUser student = new AuthenticatedUser(202L, "bob", "USER", 1L, "jti-2", Instant.now().plusSeconds(3600));
+        ExamPaper futurePaper = new ExamPaper();
+        futurePaper.setId(970L);
+        futurePaper.setUserId(101L);
+        futurePaper.setKbId(500L);
+        futurePaper.setTitle("未来开考统考卷");
+        futurePaper.setStatus("PUBLISHED");
+        futurePaper.setExamScope("GROUP");
+        futurePaper.setTargetGroupId(700L);
+        futurePaper.setAnswerReleasePolicy("MANUAL");
+        futurePaper.setOpenAt(LocalDateTime.now().plusHours(2));
+        when(paperMapper.selectById(970L)).thenReturn(futurePaper);
+
+        com.smlos.core.entity.WorkgroupMember viewer = new com.smlos.core.entity.WorkgroupMember();
+        viewer.setGroupId(700L);
+        viewer.setUserId(202L);
+        viewer.setRole("VIEWER");
+        when(memberMapper.selectOne(any())).thenReturn(viewer);
+
+        // 1. 开考前普通成员导出学生版 -> 必须 403 (40347)
+        assertThatThrownBy(() -> examService.exportPaper(
+                student, 970L, new ExamDtos.ExportExamPaperRequest("PDF", "STUDENT", true)
+        ))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(be.getCode()).isEqualTo(40347);
+                });
+
+        // 2. 普通成员无权手动公布答案 -> 403 (40345)
+        assertThatThrownBy(() -> examService.releasePaperAnswers(student, 970L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(40345));
+
+        // 3. 出卷人手动公布答案 -> 解锁试卷及全部 MANUAL 答卷
+        com.smlos.core.entity.ExamAttempt lockedAttempt = new com.smlos.core.entity.ExamAttempt();
+        lockedAttempt.setId(3001L);
+        lockedAttempt.setPaperId(970L);
+        lockedAttempt.setAnswerReleasePolicy("MANUAL");
+        when(attemptMapper.selectList(any())).thenReturn(List.of(lockedAttempt));
+
+        java.util.Map<String, Object> released = examService.releasePaperAnswers(alice, 970L);
+        assertThat(released.get("answerReleasePolicy")).isEqualTo("IMMEDIATE_AFTER_SUBMIT");
+        assertThat(released.get("unlockedAttempts")).isEqualTo(1);
+        assertThat(futurePaper.getAnswerReleasePolicy()).isEqualTo("IMMEDIATE_AFTER_SUBMIT");
+        assertThat(lockedAttempt.getAnswerReleasePolicy()).isEqualTo("IMMEDIATE_AFTER_SUBMIT");
+        verify(attemptMapper).updateById(lockedAttempt);
     }
 }

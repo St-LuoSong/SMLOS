@@ -591,7 +591,7 @@ onBeforeUnmount(() => {
                       report?.kbId &&
                         a.fileId &&
                         router.push({
-                          path: `/knowledge-bases/${report.kbId}`,
+                          path: `/knowledge/${report.kbId}`,
                           query: { fileId: a.fileId, page: String(a.pageNo || 1) },
                         })
                     "

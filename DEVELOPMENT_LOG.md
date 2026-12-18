@@ -74,6 +74,17 @@
 
 ### 2026-12-18
 
+- **全面架构深度分析（`docs/PROJECT_ANALYSIS.md`）与第一阶段高危安全/主链路/部署修复落地**
+  - **高危安全封堵（`backend/ai-python/` & `backend/core-java/`）**：
+    - `doc_export.py` 与 `worker/tasks.py`：新增 `_sanitize_typst_font_name` 与 `_safe_font_size_pt` 并显式传递 `typst.compile(..., root=tmpdir)` 封堵 Typst 代码注入/路径越界；`_collect_minio_images` 强制校验 `allowed_kb_id` 归属并设图片数/单图上限，封堵跨知识库私有图片 IDOR 窃取；
+    - `ExamService.java` & `ExamController.java`：`GROUP` 工作组统考发布不再自动写入共享 `kb_question_bank` 且题库列表对非管理员隐藏未公开统考引用题；普通考生导出学生版强制校验 `PUBLISHED` 与 `openAt` 防止考前泄题；新增 `POST /api/v1/exams/{paperId}/release-answers` 闭环解锁 `MANUAL` 答案策略及历史答卷。
+  - **RAG 质量与前端跳转修复（`backend/ai-python/` & `frontend/`）**：
+    - `rag_chat.py`：`build_rag_messages` 改为喂入保留原始换行、表格、代码块与公式的完整切片文本（单条上限 1,500 字、总预算 6,500 字，前端 `citations[].snippet` 维持 260 字轻展示），并将 `litellm_hybrid` 纯语义单路 RRF 阈值由 `0.65` 修正为 `0.30`；
+    - 修复 `AssistantView.vue`、`ExamReportView.vue`、`MistakeBookView.vue` 共 3 处错误路由 `/knowledge-bases/:kbId` → `/knowledge/:kbId`。
+  - **干净环境部署与文档修补（`deploy/` & `README.md`）**：
+    - 修正 `deploy/prod/docker-compose.prod.yml` 与 `deploy/prod/Dockerfile.web` 构建上下文错配并补充根 `.dockerignore`；补齐 `deploy/.env.example` 缺失的管理员引导/CORS/端口变量；修正 `deploy/nginx/nginx.conf` 过时 SSE 路径；修正 `README.md` 手动启动 Taskiq Worker 命令补全 `app.worker.tasks`。
+  - **验收结果**：新增 4 项安全与核心链路防回归单测，执行全栈三端验证（`pytest`、`mvn package -DskipITs`、`npm --prefix frontend run build`）。
+
 - **前端四阶段本地安全与可维护性加固（`docs/LOCAL_HARDENING_PLAN.md`）+ PPT 总览/AI 表单 Bug 修复**
   - **紧急交互修复**：
     - 修复 `PptxPreviewPane.vue` 点击「总览」再切回放映时 `v-else-if` 销毁 `pptx-preview` 挂载宿主导致页面永久空白的 Bug（改为 `v-show` 保活切换 + 切回自动重绘/自愈 + `reload()` 复位放映态）；
@@ -81,7 +92,12 @@
   - **步骤 1（P0 安全加固）**：引入 `dompurify` 收口加固 `frontend/src/utils/markdown.ts` 的 `sanitizeRichHtml`、`renderSafeMarkdown` 与新增 `renderSafeLatex`（含协议/样式/按钮严格白名单 Hook），并封堵 `MathLiveModal.vue` 与 `SlideDeckEditor.vue` 两处公式回退直出 XSS 漏洞。
   - **步骤 2（P1 死代码清理 + 卸载核查 + Vite 分包）**：删除 0 引用历史组件 `KnowledgeDocEditor.vue`（2,456 行）与 `KnowledgeTreeWorkbench.vue`（1,559 行）；补齐 `DocxHtmlPreviewPane.vue` `onBeforeUnmount` 语音清理与 `convertToken` 防竞态；在 `frontend/vite.config.ts` 增加零循环依赖 `manualChunks`（`index` 主包 `1,186 kB → 39.5 kB`，`DashboardView` `1,161 kB → 31.7 kB`，`KnowledgeDetailView` `680 kB → 208.5 kB`）。
   - **步骤 3 & 4（P2 样式外置与核心组件解耦）**：外置 `ExamCenterView.vue`（-51%）、`ExamTakingView.vue`（-50%）、`KnowledgeListView.vue`（-49%）样式至 `src/styles/pages/`；抽离 `DualTrackContextMenu.vue` 并外置 `DualTrackWorkbench.vue`（-38%）、`TiptapNodeEditor.vue`（-36%）、`PdfPreviewPane.vue`（-29%）样式至 `src/styles/components/`。
-  - **验收结果**：`npm --prefix frontend run build`（含严格 `vue-tsc -p tsconfig.app.json --noEmit`）0 错误通过。
+  - **验收结果**：`npm --prefix frontend run build`（含严格 `vue-tsc -p tsconfig.app.json --noEmit`）0 错误通过（已提交 `503e61b`）。
+
+- **修复试卷与知识库 PDF 导出中文全部渲染为豆腐块（`☒`）Bug（`backend/ai-python/`）**
+  - **根因**：`typst 0.15.2` 的 `font_paths` 仅扫描目录而忽略单文件路径，原 `doc_export.py` 传入单文件路径列表并启用 `ignore_system_fonts=True`，导致零中文字体被加载并回退至纯拉丁字体 `LibertinusSerif-Regular`；同时字体栈缺失 Docker 容器预装的 `"WenQuanYi Zen Hei"`。
+  - **修复**：将 `_discover_cjk_font_files` 重构为 `_discover_cjk_font_dirs`（Linux/Docker 直读系统 CJK 字体目录，Windows/macOS 一次性缓存精选 CJK 字体至独立目录供 Typst 极速扫描，无命中时自动回退 `ignore_system_fonts=False`），并补齐跨平台 CJK 字体栈；在 `tests/test_doc_export.py` 新增 `/BaseFont` 嵌入中文字体断言。
+  - **验收结果**：`pytest backend/ai-python/tests -q` **46 / 46 通过（4.51s）**，实测导出试卷 PDF 真实嵌入中文字体与数学字体。
 
 ### 2026-12-17
 

@@ -10,6 +10,7 @@ import com.smlos.core.dto.KnowledgeBaseDtos;
 import com.smlos.core.dto.TaskDtos;
 import com.smlos.core.entity.AiProviderConfig;
 import com.smlos.core.entity.AsyncTask;
+import com.smlos.core.entity.ExamAttempt;
 import com.smlos.core.entity.ExamPaper;
 import com.smlos.core.entity.ExamPaperQuestion;
 import com.smlos.core.entity.KbNode;
@@ -17,6 +18,7 @@ import com.smlos.core.entity.KbQuestionBank;
 import com.smlos.core.entity.KnowledgeBase;
 import com.smlos.core.entity.WorkgroupMember;
 import com.smlos.core.mapper.AsyncTaskMapper;
+import com.smlos.core.mapper.ExamAttemptMapper;
 import com.smlos.core.mapper.ExamPaperMapper;
 import com.smlos.core.mapper.ExamPaperQuestionMapper;
 import com.smlos.core.mapper.KbNodeMapper;
@@ -83,6 +85,8 @@ public class ExamService {
     private TaskSseHub taskSseHub;
     @Autowired(required = false)
     private WorkgroupMemberMapper workgroupMemberMapper;
+    @Autowired(required = false)
+    private ExamAttemptMapper examAttemptMapper;
 
     public void setExportDeps(
             AsyncTaskMapper asyncTaskMapper,
@@ -94,6 +98,10 @@ public class ExamService {
         this.minioStorageService = minioStorageService;
         this.taskSseHub = taskSseHub;
         this.workgroupMemberMapper = workgroupMemberMapper;
+    }
+
+    public void setExamAttemptMapper(ExamAttemptMapper examAttemptMapper) {
+        this.examAttemptMapper = examAttemptMapper;
     }
 
     public ExamService(
@@ -467,6 +475,15 @@ public class ExamService {
         }
         if ("TEACHER".equals(variant) && !canExportTeacher) {
             throw BusinessException.forbidden(40345, "仅试卷创建者或工作组管理员可导出教师答案版，考生仅允许导出无答案学生版");
+        }
+        if (!canExportTeacher) {
+            // 普通考生/组员导出学生版必须满足试卷已发布且已到达开考时间，防止考前泄题
+            if (!"PUBLISHED".equalsIgnoreCase(paper.getStatus())) {
+                throw BusinessException.forbidden(40346, "试卷尚未发布，暂不可导出");
+            }
+            if (paper.getOpenAt() != null && LocalDateTime.now().isBefore(paper.getOpenAt())) {
+                throw BusinessException.forbidden(40347, "该考试尚未到达开放时间，开考前禁止导出试卷");
+            }
         }
 
         List<ExamPaperQuestion> questions = paperQuestionMapper.selectList(
@@ -842,9 +859,11 @@ public class ExamService {
         }
 
         int newlyArchived = 0;
+        // 工作组统考（GROUP）不自动沉淀至共享题库，防止考前/答题中成员通过题库接口提前获取统考答案
+        boolean autoArchiveToBank = !"GROUP".equalsIgnoreCase(paper.getExamScope());
         int totalLinked = 0;
         for (ExamPaperQuestion q : questions) {
-            if (q.getBankQuestionId() == null) {
+            if (autoArchiveToBank && q.getBankQuestionId() == null) {
                 KbQuestionBank bankItem = new KbQuestionBank();
                 bankItem.setKbId(paper.getKbId());
                 bankItem.setOwnerUserId(currentUser.userId());
@@ -869,7 +888,9 @@ public class ExamService {
                 paperQuestionMapper.updateById(q);
                 newlyArchived++;
             }
-            totalLinked++;
+            if (q.getBankQuestionId() != null) {
+                totalLinked++;
+            }
         }
 
         paper.setStatus("PUBLISHED");
@@ -881,6 +902,57 @@ public class ExamService {
                 newlyArchived,
                 totalLinked
         );
+    }
+
+    /**
+     * 管理员/出卷人手动公布工作组统考答案与解析（解锁 MANUAL 策略并同步已交卷答卷快照策略）。
+     */
+    @Transactional
+    public Map<String, Object> releasePaperAnswers(AuthenticatedUser currentUser, Long paperId) {
+        ExamPaper paper = paperMapper.selectById(paperId);
+        if (paper == null) {
+            throw BusinessException.notFound(40440, "试卷不存在");
+        }
+        boolean canRelease = currentUser.userId().equals(paper.getUserId())
+                || "ADMIN".equalsIgnoreCase(currentUser.role());
+        if (!canRelease && "GROUP".equalsIgnoreCase(paper.getExamScope()) && paper.getTargetGroupId() != null
+                && workgroupMemberMapper != null) {
+            WorkgroupMember member = workgroupMemberMapper.selectOne(
+                    new LambdaQueryWrapper<WorkgroupMember>()
+                            .eq(WorkgroupMember::getGroupId, paper.getTargetGroupId())
+                            .eq(WorkgroupMember::getUserId, currentUser.userId())
+                            .last("LIMIT 1")
+            );
+            if (member != null) {
+                String role = member.getRole() != null ? member.getRole().toUpperCase(Locale.ROOT) : "";
+                canRelease = "OWNER".equals(role) || "ADMIN".equals(role);
+            }
+        }
+        if (!canRelease) {
+            throw BusinessException.forbidden(40345, "仅试卷创建者或工作组管理员可手动公布考试答案与解析");
+        }
+
+        paper.setAnswerReleasePolicy("IMMEDIATE_AFTER_SUBMIT");
+        paperMapper.updateById(paper);
+
+        int unlockedAttempts = 0;
+        if (examAttemptMapper != null) {
+            List<ExamAttempt> lockedAttempts = examAttemptMapper.selectList(
+                    new LambdaQueryWrapper<ExamAttempt>()
+                            .eq(ExamAttempt::getPaperId, paperId)
+                            .eq(ExamAttempt::getAnswerReleasePolicy, "MANUAL")
+            );
+            for (ExamAttempt attempt : lockedAttempts) {
+                attempt.setAnswerReleasePolicy("IMMEDIATE_AFTER_SUBMIT");
+                examAttemptMapper.updateById(attempt);
+                unlockedAttempts++;
+            }
+        }
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("paperId", String.valueOf(paperId));
+        res.put("answerReleasePolicy", "IMMEDIATE_AFTER_SUBMIT");
+        res.put("unlockedAttempts", unlockedAttempts);
+        return res;
     }
 
     @Transactional
@@ -916,6 +988,15 @@ public class ExamService {
         }
 
         List<KbQuestionBank> list = questionBankMapper.selectList(query);
+        if (kbId != null && !list.isEmpty()) {
+            // 纵深防泄题：对非出卷人/非组管理员，隐藏当前仍处于未公开答案期的工作组统考所引用的题库原题
+            Set<Long> shieldedBankIds = resolveShieldedGroupExamBankIds(currentUser, kbId);
+            if (!shieldedBankIds.isEmpty()) {
+                list = list.stream()
+                        .filter(b -> !shieldedBankIds.contains(b.getId()))
+                        .toList();
+            }
+        }
         if (keyword != null && !keyword.isBlank()) {
             String kw = keyword.trim().toLowerCase(Locale.ROOT);
             list = list.stream()
@@ -925,6 +1006,65 @@ public class ExamService {
         }
         Map<Long, String> kbNames = resolveKbNames(list.stream().map(KbQuestionBank::getKbId).toList());
         return list.stream().map(b -> toBankQuestionResponse(b, kbNames.get(b.getKbId()))).toList();
+    }
+
+    private Set<Long> resolveShieldedGroupExamBankIds(AuthenticatedUser currentUser, Long kbId) {
+        if ("ADMIN".equalsIgnoreCase(currentUser.role())) {
+            return Collections.emptySet();
+        }
+        List<ExamPaper> groupPapers = paperMapper.selectList(
+                new LambdaQueryWrapper<ExamPaper>()
+                        .eq(ExamPaper::getKbId, kbId)
+                        .eq(ExamPaper::getExamScope, "GROUP")
+                        .eq(ExamPaper::getStatus, "PUBLISHED")
+        );
+        if (groupPapers == null || groupPapers.isEmpty()) {
+            return Collections.emptySet();
+        }
+        LocalDateTime now = LocalDateTime.now();
+        List<Long> lockedPaperIds = new ArrayList<>();
+        for (ExamPaper p : groupPapers) {
+            if (currentUser.userId().equals(p.getUserId())) {
+                continue;
+            }
+            String policy = p.getAnswerReleasePolicy();
+            boolean isAnswerLocked = "MANUAL".equalsIgnoreCase(policy)
+                    || ("AFTER_DEADLINE".equalsIgnoreCase(policy) && p.getDeadlineAt() != null && now.isBefore(p.getDeadlineAt()));
+            if (!isAnswerLocked) {
+                continue;
+            }
+            boolean isGroupAdmin = false;
+            if (p.getTargetGroupId() != null && workgroupMemberMapper != null) {
+                WorkgroupMember member = workgroupMemberMapper.selectOne(
+                        new LambdaQueryWrapper<WorkgroupMember>()
+                                .eq(WorkgroupMember::getGroupId, p.getTargetGroupId())
+                                .eq(WorkgroupMember::getUserId, currentUser.userId())
+                                .last("LIMIT 1")
+                );
+                if (member != null) {
+                    String role = member.getRole() != null ? member.getRole().toUpperCase(Locale.ROOT) : "";
+                    isGroupAdmin = "OWNER".equals(role) || "ADMIN".equals(role);
+                }
+            }
+            if (!isGroupAdmin) {
+                lockedPaperIds.add(p.getId());
+            }
+        }
+        if (lockedPaperIds.isEmpty()) {
+            return Collections.emptySet();
+        }
+        List<ExamPaperQuestion> linked = paperQuestionMapper.selectList(
+                new LambdaQueryWrapper<ExamPaperQuestion>()
+                        .in(ExamPaperQuestion::getPaperId, lockedPaperIds)
+                        .isNotNull(ExamPaperQuestion::getBankQuestionId)
+        );
+        Set<Long> shielded = new HashSet<>();
+        for (ExamPaperQuestion q : linked) {
+            if (q.getBankQuestionId() != null) {
+                shielded.add(q.getBankQuestionId());
+            }
+        }
+        return shielded;
     }
 
     @Transactional

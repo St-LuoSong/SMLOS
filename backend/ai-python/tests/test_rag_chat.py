@@ -136,3 +136,58 @@ def test_internal_rag_stream_requires_valid_token():
         },
     )
     assert resp.status_code == 401
+
+
+def test_rag_preserves_full_formatted_chunk_and_accepts_pure_semantic_hit():
+    # 1. 纯语义（0 词法重叠）高分单路 RRF 命中（如 0.45）在 litellm_hybrid 模式下不应被 0.65 误杀
+    semantic_hits = [
+        {
+            "id": "sem-1",
+            "score": 0.45,
+            "file_id": "201",
+            "filename": "算法导论.pdf",
+            "page_no": 88,
+            "location_label": "第 88 页",
+            "section_title": "动态规划",
+            "text": "最优子结构与重叠子问题是设计状态转移方程的两大前提。",
+            "embedding_mode": "litellm_hybrid",
+        }
+    ]
+    kept = filter_confident_hits("dynamic programming principle", semantic_hits, max_citations=4)
+    assert len(kept) == 1 and kept[0]["id"] == "sem-1"
+
+    # 2. build_rag_messages 传入 hit_texts 时，Prompt 应保留超 260 字的完整代码块与换行，不被 snippet 拍扁截断
+    long_chunk = (
+        "前缀说明：" + ("这是一段很长的原理讲解。" * 25) + "\n\n"
+        "```python\n"
+        "def dijkstra(graph, start):\n"
+        "    return 42\n"
+        "```\n\n"
+        "$$T(n) = O((V + E) \\log V)$$"
+    )
+    citations = build_citations(
+        [
+            {
+                "file_id": "202",
+                "filename": "图论讲义.pdf",
+                "page_no": 15,
+                "location_label": "第 15 页",
+                "section_title": "最短路径",
+                "score": 0.88,
+                "text": long_chunk,
+            }
+        ]
+    )
+    assert len(citations[0]["snippet"]) <= 261
+    msgs = build_rag_messages(
+        query="给出 Dijkstra 代码与复杂度",
+        history=[],
+        citations=citations,
+        kb_id="10",
+        kb_node_context=None,
+        fallback_general_used=False,
+        hit_texts=[long_chunk],
+    )
+    sys_prompt = msgs[0]["content"]
+    assert "```python\ndef dijkstra(graph, start):" in sys_prompt
+    assert "$$T(n) = O((V + E) \\log V)$$" in sys_prompt

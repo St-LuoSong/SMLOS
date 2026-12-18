@@ -623,7 +623,7 @@ onBeforeUnmount(() => {
                   @click="
                     a.fileId &&
                       router.push({
-                        path: `/knowledge-bases/${m.kbId}`,
+                        path: `/knowledge/${m.kbId}`,
                         query: { fileId: a.fileId, page: String(a.pageNo || 1) },
                       })
                   "

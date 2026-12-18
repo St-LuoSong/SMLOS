@@ -267,8 +267,8 @@ services:
 
   web:
     build:
-      context: ../../frontend
-      dockerfile: ../../deploy/prod/Dockerfile.web
+      context: ../..
+      dockerfile: deploy/prod/Dockerfile.web
     image: smlos-web:prod
     container_name: smlos-web
     restart: unless-stopped

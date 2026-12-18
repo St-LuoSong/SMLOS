@@ -107,8 +107,8 @@ def filter_confident_hits(
             continue
 
         if mode == "litellm_hybrid":
-            # 有真实语义向量时，词法命中或较高混合 RRF 均视为有效
-            if matched >= 1 or rrf_score >= 0.65:
+            # 有真实语义向量时，词法命中或单路高置信语义 RRF（Qdrant 单路最高 0.50，Top-2 为 0.33）均视为有效
+            if matched >= 1 or rrf_score >= 0.30:
                 combined = rrf_score + coverage * 0.5
                 scored.append((combined, hit))
         else:
@@ -141,6 +141,10 @@ def build_citations(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return citations
 
 
+RAG_CHUNK_PROMPT_CHAR_LIMIT = 1500
+RAG_TOTAL_CONTEXT_CHAR_BUDGET = 6500
+
+
 def build_rag_messages(
     query: str,
     history: list[dict[str, str]],
@@ -148,8 +152,9 @@ def build_rag_messages(
     kb_id: str | None,
     kb_node_context: KbNodeContext | None,
     fallback_general_used: bool,
+    hit_texts: list[str] | None = None,
 ) -> list[dict[str, str]]:
-    """构建符合 REQ-005 要求的系统提示词与多轮消息上下文。"""
+    """构建符合 REQ-005 要求的系统提示词与多轮消息上下文（保留切片完整排版、表格、代码块与公式）。"""
     node_block = ""
     if kb_node_context is not None:
         node_parts = [f"当前聚焦知识节点：{kb_node_context.title}"]
@@ -163,12 +168,24 @@ def build_rag_messages(
     if kb_id:
         if citations:
             context_lines: list[str] = []
-            for c in citations:
+            used_chars = 0
+            for idx, c in enumerate(citations):
                 loc = c["location_label"] or (f"第 {c['page_no']} 页" if c.get("page_no") else "正文")
                 sec = f" · 章节：{c['section_title']}" if c.get("section_title") else ""
-                context_lines.append(
-                    f"[{c['index']}] 来源：《{c['filename']}》（{loc}{sec}）\n{c['snippet']}"
+                raw_chunk = (
+                    str(hit_texts[idx]).strip()
+                    if hit_texts is not None and idx < len(hit_texts) and str(hit_texts[idx] or "").strip()
+                    else str(c.get("snippet") or "")
                 )
+                remaining = max(260, RAG_TOTAL_CONTEXT_CHAR_BUDGET - used_chars)
+                cap = min(RAG_CHUNK_PROMPT_CHAR_LIMIT, remaining)
+                chunk_body = raw_chunk[:cap] + ("…" if len(raw_chunk) > cap else "")
+                used_chars += len(chunk_body)
+                context_lines.append(
+                    f"[{c['index']}] 来源：《{c['filename']}》（{loc}{sec}）\n{chunk_body}"
+                )
+                if used_chars >= RAG_TOTAL_CONTEXT_CHAR_BUDGET:
+                    break
             context_text = "\n\n".join(context_lines)
             system_prompt = (
                 "你是 SMLOS 智学助手，一位严谨、清晰的高校课程学习导师。\n"
@@ -236,6 +253,7 @@ async def stream_rag_chat(
     """执行知识库混合检索并通过 LiteLLM 流式生成回答，输出内部标准 SSE 事件流。"""
     started = time.perf_counter()
     citations: list[dict[str, Any]] = []
+    hit_texts: list[str] = []
     kb_hit = False
     fallback_general_used = False
     strict_refused = False
@@ -254,6 +272,7 @@ async def stream_rag_chat(
 
         confident_hits = filter_confident_hits(query, raw_hits, max_citations=top_k)
         citations = build_citations(confident_hits)
+        hit_texts = [str(h.get("text") or "") for h in confident_hits]
         kb_hit = len(citations) > 0
 
         # 若聚焦在某个知识节点且检索片段为空，检查节点自身正文是否与问题高度相关
@@ -277,6 +296,7 @@ async def stream_rag_chat(
                         "snippet": kb_node_context.content_markdown[:260],
                     }
                 ]
+                hit_texts = [kb_node_context.content_markdown[:RAG_CHUNK_PROMPT_CHAR_LIMIT]]
 
         if not kb_hit:
             if strict_kb_mode:
@@ -338,6 +358,7 @@ async def stream_rag_chat(
         kb_id=kb_id,
         kb_node_context=kb_node_context,
         fallback_general_used=fallback_general_used,
+        hit_texts=hit_texts,
     )
 
     settings = get_settings()

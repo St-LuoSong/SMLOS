@@ -363,6 +363,7 @@ async def process_doc_export(payload: dict[str, Any]) -> dict[str, Any]:
                 custom_slides=custom_slides,
                 raw_bucket=raw_bucket,
                 hydrate_minio_images=True,
+                allowed_kb_id=str(kb_id) if kb_id is not None else None,
             )
 
         if await is_task_cancelled(task_uuid):

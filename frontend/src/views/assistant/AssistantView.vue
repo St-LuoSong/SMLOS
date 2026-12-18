@@ -1003,7 +1003,7 @@ function openCitationInPreview(cite: ChatCitationItem) {
     return
   }
   void router.push({
-    path: `/knowledge-bases/${targetKbId}`,
+    path: `/knowledge/${targetKbId}`,
     query: {
       fileId: cite.fileId,
       page: String(cite.pageNo && cite.pageNo > 0 ? cite.pageNo : 1),

@@ -5,6 +5,7 @@ from datetime import datetime
 import io
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -201,32 +202,69 @@ def _prettify_latex_unicode(latex: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _collect_minio_images(nodes: list[dict[str, Any]], raw_bucket: str) -> dict[str, bytes]:
-    """从节点 Markdown 中识别站内 MinIO 授权图片与解析资产引用并预先拉取字节，供 DOCX/PDF/PPTX 真实内嵌。"""
+MAX_EXPORT_IMAGES = 40
+MAX_EXPORT_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+def _collect_minio_images(
+    nodes: list[dict[str, Any]],
+    raw_bucket: str,
+    allowed_kb_id: str | None = None,
+) -> dict[str, bytes]:
+    """从节点 Markdown 中识别站内 MinIO 授权图片与解析资产引用并预先拉取字节，严格校验 kb_id 归属防止跨库 IDOR。"""
     cache: dict[str, bytes] = {}
+    expected_kb = str(allowed_kb_id).strip() if allowed_kb_id is not None else ""
     for node in nodes:
+        if len(cache) >= MAX_EXPORT_IMAGES:
+            break
         md = str(node.get("content_markdown") or "")
         for match in INTERNAL_IMAGE_RE.finditer(md):
+            if len(cache) >= MAX_EXPORT_IMAGES:
+                break
             url = match.group(0)
             if url in cache:
                 continue
             kb_id = match.group(1)
+            if expected_kb and kb_id != expected_kb:
+                logger.warning(
+                    "Blocked cross-KB image export reference: requested kb_id=%s, allowed_kb_id=%s",
+                    kb_id,
+                    expected_kb,
+                )
+                continue
             image_id = match.group(2)
             obj_key = f"kb/{kb_id}/images/{image_id}"
             try:
-                cache[url] = download_object_bytes(raw_bucket, obj_key)
+                raw_img = download_object_bytes(raw_bucket, obj_key)
+                if len(raw_img) > MAX_EXPORT_IMAGE_BYTES:
+                    logger.warning("Export image skipped (exceeds 10MB): %s", obj_key)
+                    continue
+                cache[url] = raw_img
             except Exception as exc:
                 logger.warning("Export image fetch skipped for %s: %s", obj_key, exc)
         for match in INTERNAL_ASSET_RE.finditer(md):
+            if len(cache) >= MAX_EXPORT_IMAGES:
+                break
             url = match.group(0)
             if url in cache:
                 continue
             kb_id = match.group(1)
+            if expected_kb and kb_id != expected_kb:
+                logger.warning(
+                    "Blocked cross-KB asset export reference: requested kb_id=%s, allowed_kb_id=%s",
+                    kb_id,
+                    expected_kb,
+                )
+                continue
             file_id = match.group(2)
             asset_name = match.group(3)
             obj_key = f"kb-assets/{kb_id}/{file_id}/{asset_name}"
             try:
-                cache[url] = download_object_bytes(raw_bucket, obj_key)
+                raw_img = download_object_bytes(raw_bucket, obj_key)
+                if len(raw_img) > MAX_EXPORT_IMAGE_BYTES:
+                    logger.warning("Export asset skipped (exceeds 10MB): %s", obj_key)
+                    continue
+                cache[url] = raw_img
             except Exception as exc:
                 logger.warning("Export parsed asset fetch skipped for %s: %s", obj_key, exc)
     return cache
@@ -1011,6 +1049,28 @@ def _inline_md_to_typst(text: str, allow_math: bool = True) -> str:
     return "".join(parts)
 
 
+SAFE_TYPST_FONT_RE = re.compile(r"[^A-Za-z0-9\u4e00-\u9fff _-]")
+
+
+def _sanitize_typst_font_name(raw: str | None) -> str:
+    """严格清洗用户传入的字体名称，仅保留安全字符并限制长度，杜绝 Typst 双引号逃逸与代码注入。"""
+    if not raw:
+        return ""
+    cleaned = SAFE_TYPST_FONT_RE.sub("", str(raw)).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)[:64]
+    return cleaned
+
+
+def _safe_font_size_pt(raw: Any, default: float = 11.0) -> float:
+    try:
+        val = float(raw) if raw is not None else default
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(val):
+        return default
+    return max(8.0, min(24.0, val))
+
+
 def _build_typst_source(
     title: str,
     kb_name: str,
@@ -1023,18 +1083,23 @@ def _build_typst_source(
     paper = TYPST_PAPER.get(str(options.get("paper_size") or "A4").upper(), "a4")
     flipped = "true" if str(options.get("orientation") or "PORTRAIT").upper() == "LANDSCAPE" else "false"
     margin_cm = MARGIN_CM.get(str(options.get("margin_preset") or "NORMAL").upper(), 2.4)
-    font_choice = str(options.get("font_family") or "").strip()
+    font_choice = _sanitize_typst_font_name(options.get("font_family"))
     font_stack = [
-        font_choice if font_choice and font_choice != "default" else tpl.default_font,
+        font_choice if font_choice and font_choice.lower() != "default" else tpl.default_font,
         "Microsoft YaHei",
         "SimSun",
         "SimHei",
+        "DengXian",
+        "WenQuanYi Zen Hei",
         "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Noto Serif SC",
+        "PingFang SC",
         "Arial",
     ]
-    unique_fonts = list(dict.fromkeys(font_stack))
+    unique_fonts = [f for f in dict.fromkeys(font_stack) if f]
     font_tuple = ", ".join(f'"{f}"' for f in unique_fonts)
-    font_size = float(options.get("font_size_pt") or 11.0)
+    font_size = _safe_font_size_pt(options.get("font_size_pt"), 11.0)
     include_toc = bool(options.get("include_toc", True))
     include_hf = bool(options.get("include_header_footer", True))
     include_pg = bool(options.get("include_page_numbers", True))
@@ -1237,19 +1302,58 @@ def _build_typst_source(
     return "\n".join(out)
 
 
-def _discover_cjk_font_files() -> list[str]:
-    """定向加载常用中文字体文件，配合 ignore_system_fonts=True 避免 Typst 扫描 Windows 数百个字体导致耗时过长。"""
-    candidates = [
+def _discover_cjk_font_dirs() -> list[str]:
+    """
+    返回可供 Typst 扫描的中文字体目录列表（注意：typst 0.15+ 的 font_paths 仅扫描目录，传入单文件路径会被忽略）。
+    - Linux/Docker：直接复用预装的轻量中文字体目录（如 fonts-wqy-zenhei / noto），零拷贝且兼容只读文件系统；
+    - Windows/macOS：将精选常用中文字体一次性缓存到独立临时目录，避免 Typst 每次编译扫描数百个系统字体。
+    """
+    font_dirs: list[str] = []
+
+    linux_cjk_dirs = [
+        "/usr/share/fonts/truetype/wqy",
+        "/usr/share/fonts/opentype/noto",
+        "/usr/share/fonts/truetype/noto",
+        "/usr/share/fonts/noto-cjk",
+    ]
+    for d in linux_cjk_dirs:
+        if os.path.isdir(d):
+            font_dirs.append(d)
+
+    candidate_files = [
         r"C:\Windows\Fonts\msyh.ttc",
         r"C:\Windows\Fonts\msyhbd.ttc",
         r"C:\Windows\Fonts\simsun.ttc",
         r"C:\Windows\Fonts\simhei.ttf",
         r"C:\Windows\Fonts\simkai.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        r"C:\Windows\Fonts\STKAITI.TTF",
+        r"C:\Windows\Fonts\Deng.ttf",
+        r"C:\Windows\Fonts\Dengb.ttf",
+        r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
+        r"C:\Windows\Fonts\NotoSerifSC-VF.ttf",
         "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
     ]
-    return [p for p in candidates if os.path.isfile(p)]
+    matched_files = [p for p in candidate_files if os.path.isfile(p)]
+    if matched_files:
+        cache_dir = os.path.join(tempfile.gettempdir(), "smlos_typst_cjk_fonts")
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            staged_any = False
+            for src in matched_files:
+                dst = os.path.join(cache_dir, os.path.basename(src))
+                try:
+                    if not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src):
+                        shutil.copy2(src, dst)
+                    staged_any = True
+                except OSError as exc:
+                    logger.debug("Skip staging font %s: %s", src, exc)
+            if staged_any:
+                font_dirs.append(cache_dir)
+        except OSError as exc:
+            logger.warning("Failed to prepare Typst CJK font cache dir: %s", exc)
+
+    return font_dirs
 
 
 def render_pdf_bytes(
@@ -1263,7 +1367,9 @@ def render_pdf_bytes(
 
     tpl = _resolve_template(options.get("template"))
     images = image_cache or {}
-    cjk_font_paths = _discover_cjk_font_files()
+    cjk_font_dirs = _discover_cjk_font_dirs()
+    # 仅在确实命中定向中文字体目录时才关闭系统字体扫描；否则放开系统字体扫描作为兜底，防止中文变豆腐块
+    ignore_sys_fonts = len(cjk_font_dirs) > 0
 
     with tempfile.TemporaryDirectory(prefix="smlos_typst_") as tmpdir:
         staged: dict[str, str] = {}
@@ -1281,14 +1387,24 @@ def render_pdf_bytes(
             f.write(typ_src)
 
         try:
-            pdf_bytes = typst.compile(typ_path, font_paths=cjk_font_paths, ignore_system_fonts=True)
+            pdf_bytes = typst.compile(
+                typ_path,
+                root=tmpdir,
+                font_paths=cjk_font_dirs,
+                ignore_system_fonts=ignore_sys_fonts,
+            )
         except Exception as exc:
             logger.warning("Typst native math compile fallback triggered: %s", exc)
             formula_engine = "typst_styled_unicode_fallback"
             typ_src = _build_typst_source(title, kb_name, nodes, options, staged, allow_native_math=False)
             with open(typ_path, "w", encoding="utf-8") as f:
                 f.write(typ_src)
-            pdf_bytes = typst.compile(typ_path, font_paths=cjk_font_paths, ignore_system_fonts=True)
+            pdf_bytes = typst.compile(
+                typ_path,
+                root=tmpdir,
+                font_paths=cjk_font_dirs,
+                ignore_system_fonts=ignore_sys_fonts,
+            )
 
     return ExportArtifact(
         content=bytes(pdf_bytes),
@@ -1770,9 +1886,14 @@ def export_knowledge_bundle(
     custom_slides: list[dict[str, Any]] | None = None,
     raw_bucket: str = "smlos-raw-files",
     hydrate_minio_images: bool = True,
+    allowed_kb_id: str | None = None,
 ) -> ExportArtifact:
     fmt = (export_format or "DOCX").strip().upper()
-    image_cache = _collect_minio_images(nodes, raw_bucket) if hydrate_minio_images and fmt != "MARKDOWN" else {}
+    image_cache = (
+        _collect_minio_images(nodes, raw_bucket, allowed_kb_id=allowed_kb_id)
+        if hydrate_minio_images and fmt != "MARKDOWN"
+        else {}
+    )
 
     if fmt in ("MD", "MARKDOWN"):
         return render_markdown_bytes(title, kb_name, nodes, options)

@@ -100,6 +100,12 @@ public class ExamController {
         return ApiResponse.ok(examService.publishPaper(currentUser, paperId));
     }
 
+    @PostMapping("/exams/{paperId}/release-answers")
+    public ApiResponse<Map<String, Object>> releasePaperAnswers(@PathVariable Long paperId) {
+        AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
+        return ApiResponse.ok(examService.releasePaperAnswers(currentUser, paperId));
+    }
+
     @PostMapping("/exams/{paperId}/export")
     public ApiResponse<TaskDtos.TaskResponse> exportPaper(
             @PathVariable Long paperId,

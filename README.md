@@ -79,8 +79,8 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
 # 2. 启动 Python AI 服务 (:8000) 与异步任务 Worker
 cd backend/ai-python
 uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
-# 另开终端启动 Taskiq Worker
-uv run taskiq worker app.worker.broker:broker
+# 另开终端启动 Taskiq Worker（需显式加载 app.worker.tasks 以注册异步解析/导出任务）
+uv run taskiq worker app.worker.broker:broker app.worker.tasks
 
 # 3. 启动 Java 主业务后端 (:8080，自动执行 Flyway 数据库迁移与基础词库/模板初始化)
 java -jar backend/core-java/target/smlos-core-java-0.1.0-SNAPSHOT.jar
