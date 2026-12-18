@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+
+defineOptions({ name: 'EnglishLearningView' })
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   BookMarked,

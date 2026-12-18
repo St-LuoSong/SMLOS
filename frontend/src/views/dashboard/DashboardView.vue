@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+
+defineOptions({ name: 'DashboardView' })
 import { useRouter } from 'vue-router'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart } from 'echarts/charts'
@@ -548,6 +550,10 @@ onMounted(() => {
       recentTasks.value = [updated, ...recentTasks.value].slice(0, 8)
     }
   })
+})
+
+onActivated(() => {
+  void nextTick(() => mainChart?.resize())
 })
 
 onBeforeUnmount(() => {

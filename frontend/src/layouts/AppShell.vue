@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
+
+// 对高频只读/列表页启用受控 KeepAlive 保活（最多 5 个），消除页面往返切换时的销毁重建与重复加载等待
+const cachedViews = [
+  'DashboardView',
+  'KnowledgeListView',
+  'TaskCenterView',
+  'ExamCenterView',
+  'EnglishLearningView',
+]
 </script>
 
 <template>
@@ -9,7 +18,11 @@ import AppTopbar from '@/components/layout/AppTopbar.vue'
     <div class="app-main-column">
       <AppTopbar />
       <main class="app-content">
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <KeepAlive :include="cachedViews" :max="5">
+            <component :is="Component" />
+          </KeepAlive>
+        </router-view>
       </main>
     </div>
   </div>

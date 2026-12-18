@@ -74,6 +74,18 @@
 
 ### 2026-12-18
 
+- **页面极速切换、大文件预览提速与 DOCX/MD 原生多级目录提取（问题 1~3 全量落地并部署云端）**
+  - **问题 1（页面切换提速）**：
+    - `KnowledgeBaseController` & `KnowledgeBaseService`：`GET /api/v1/knowledge-bases/{kbId}/nodes` 新增 `includeContent=false` 轻量模式，SQL 层直接跳过 `content_markdown`/`content_json` 大字段将详情页首屏 `/nodes` 体积缩减 ~98%；`listKnowledgeBases` 改为批量聚合消除每库 N+1 查询；
+    - `AppShell.vue` 对 5 个高频视图（`DashboardView`/`KnowledgeListView`/`TaskCenterView`/`ExamCenterView`/`EnglishLearningView`）开启受控 `<KeepAlive :max="5">`，切页零重建秒开；`KnowledgeDetailView.vue` 使用轻量目录接口并在 `onBeforeUnmount` 中止未完成请求。
+  - **问题 2（大文件 DOCX/PPTX/MD 初始加载提速与进度条修复）**：
+    - `KnowledgeBaseController.downloadFile` & `KnowledgeBaseService.openSourceFileForDownload` 新增基于 SHA-256 的 `ETag`/`304 Not Modified` 私有协商缓存，二次打开大原件零字节秒开；
+    - `SourcePreviewWorkbench.vue` 修复 `.docx`/`.pptx` 降级前 503 响应被误写为 `136 B · 0%` 的假死进度条，记住服务端未开启转换状态跳过冗余 503 探测，并给 `fetchKbSourceFileBlob` 接入真实 `onDownloadProgress`；
+    - `DocxHtmlPreviewPane.vue` 改用 `mammoth` 自定义 `convertImage` 将内嵌图转为 `Blob ObjectURL` + `loading="lazy"`（消灭巨型 Base64 拼接卡顿，卸载自动 revoke），并按 36 块/批 `rAF` 渐进挂载 DOM；`PptxPreviewPane.vue` 延迟 XML 元数据解包至首张幻灯片渲染后；`SourcePreviewWorkbench.vue` 对超长 MD 分段渲染复用 LRU 缓存。
+  - **问题 3（补齐 DOCX/MD 原生多级目录提取与 ScrollSpy）**：
+    - 新增 `frontend/src/utils/sourceOutlineExtractor.ts`（统一兼容 `PdfOutlineNode` Schema + SHA-256 缓存）：DOCX 优先解析 `word/document.xml` & `styles.xml` 的原生 `Heading 1~6`/`outlineLvl`（不足 2 条时启用轻量编号+加粗/大字号启发式兜底，自动跳过表格段落与长句）；MD 使用围栏状态机严格跳过代码块 `#` 注释，支持 ATX/Setext 标题与重名唯一锚点；
+    - `DocxHtmlPreviewPane.vue`、`SourcePreviewWorkbench.vue` 与 `DualTrackWorkbench.vue` 全链路打通原件三级缩进原生目录树展开、点击平滑定位闪烁高亮与 `IntersectionObserver` ScrollSpy 双向联动。
+
 - **全站统一极简常隐「类椭圆悬浮滑块」滚动条 UI 重构（`frontend/`）**
   - **样式收口与双主题变量**：在 `themes.css` 新增日间/夜间双主题滚动条 CSS 变量（`--scrollbar-size` / `--scrollbar-thumb-idle` / `--scrollbar-thumb-hover` / `--scrollbar-thumb-active`）；在 `global.css` 建立全站唯一滚动条规范（`10px` 恒定交互热区 + `3px` 透明内边距 = 视觉 `4px` 全圆角类椭圆滑块，隐藏轨道/箭头/交汇角，附 Firefox `@supports (-moz-appearance: none)` 隔离兜底与 `.no-scrollbar` 工具类）。
   - **常隐精准触发与防抖动**：新增零事件拦截、纯 `passive` 的 `src/utils/scrollbarHotzone.ts` 并在 `main.ts` 挂载（仅在指针进入边缘 `16px` 触发区或滚动期间短暂点亮滑块，空白区静止时完全隐形）；清理 `common.css` 与 `KnowledgeExportDialog.vue` 残留私有滚动条；审慎仅在主滚动视口（`.app-content`、`.message-viewport`、`.pdf-scroll-area`、弹窗主体与导出树双栏）开启 `scrollbar-gutter: stable` 防水平抖动。

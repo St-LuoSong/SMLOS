@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   AlertTriangle,
@@ -46,6 +46,10 @@ import {
   type VisionCropExplainResult,
 } from '@/services/knowledge'
 import { renderSafeMarkdown } from '@/utils/markdown'
+import { extractMarkdownOutline, type FlatOutlineEntry } from '@/utils/sourceOutlineExtractor'
+
+// 记住服务端是否未开启 LibreOffice 转换，避免每个 .docx / .pptx 都先吃一次 503 探测延迟
+let officeServerPreviewUnavailable = false
 
 export type CompanionTab = 'notes' | 'ai' | 'annotations'
 
@@ -67,6 +71,7 @@ const emit = defineEmits<{
   (e: 'toggle-companion', tab: CompanionTab): void
   (e: 'page-change', pageNo: number, totalPages: number): void
   (e: 'outline-loaded', fileId: string, outline: PdfOutlineNode[]): void
+  (e: 'active-outline-change', fileId: string, anchorId: string): void
   (
     e: 'ask-ai',
     payload: {
@@ -171,7 +176,90 @@ const previewKind = computed<'pdf' | 'pptx' | 'sheet' | 'image' | 'text' | 'unsu
   return 'unsupported'
 })
 
-const renderedTextHtml = computed(() => (textContent.value ? renderSafeMarkdown(textContent.value) : ''))
+const renderedTextSections = computed<string[]>(() => {
+  const raw = textContent.value
+  if (!raw) return []
+  // 超长 Markdown 按顶级标题或段落组切段渲染，每段各自命中 markdown.ts 320 条 LRU 缓存
+  if (raw.length <= 12000) {
+    return [renderSafeMarkdown(raw)]
+  }
+  const blocks: string[] = []
+  const lines = raw.replace(/\r\n/g, '\n').split('\n')
+  let buf: string[] = []
+  let bufChars = 0
+  let inFence = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (/^(`{3,}|~{3,})/.test(trimmed)) inFence = !inFence
+    if (!inFence && /^#{1,2}\s+/.test(trimmed) && bufChars >= 3500) {
+      blocks.push(buf.join('\n'))
+      buf = [line]
+      bufChars = line.length
+    } else {
+      buf.push(line)
+      bufChars += line.length + 1
+    }
+  }
+  if (buf.length > 0) blocks.push(buf.join('\n'))
+  return blocks.map((b) => renderSafeMarkdown(b))
+})
+
+const mdViewportRef = ref<HTMLElement | null>(null)
+const mdArticleRef = ref<HTMLElement | null>(null)
+let mdScrollSpyObserver: IntersectionObserver | null = null
+let mdFlashTimer: number | null = null
+let mdFlatOutline: FlatOutlineEntry[] = []
+
+function disconnectMdScrollSpy() {
+  if (mdScrollSpyObserver) {
+    mdScrollSpyObserver.disconnect()
+    mdScrollSpyObserver = null
+  }
+}
+
+function bindMdOutlineAndScrollSpy() {
+  disconnectMdScrollSpy()
+  if (fileExtLower.value !== 'md' || textRawMode.value || !textContent.value) return
+  const extracted = extractMarkdownOutline(textContent.value, props.file.contentSha256 || props.file.id)
+  mdFlatOutline = extracted.flat
+  if (extracted.tree.length > 0) {
+    emit('outline-loaded', props.file.id, extracted.tree)
+  }
+  void nextTick(() => {
+    const article = mdArticleRef.value
+    if (!article || mdFlatOutline.length === 0) return
+    const headingEls = Array.from(article.querySelectorAll('h1, h2, h3, h4, h5, h6')) as HTMLElement[]
+    const boundEls: HTMLElement[] = []
+    headingEls.forEach((el, idx) => {
+      const entry = mdFlatOutline[idx]
+      if (!entry) return
+      el.setAttribute('id', entry.anchorId)
+      el.setAttribute('data-outline-anchor', entry.anchorId)
+      boundEls.push(el)
+    })
+    if (boundEls.length === 0 || typeof IntersectionObserver === 'undefined') return
+    mdScrollSpyObserver = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
+        if (visible.length > 0) {
+          const anchorId = (visible[0].target as HTMLElement).getAttribute('data-outline-anchor') || ''
+          if (anchorId) {
+            emit('active-outline-change', props.file.id, anchorId)
+          }
+        }
+      },
+      {
+        root: mdViewportRef.value || null,
+        rootMargin: '-12% 0px -72% 0px',
+        threshold: 0.01,
+      },
+    )
+    boundEls.forEach((el) => mdScrollSpyObserver?.observe(el))
+  })
+}
+
 const renderedVisionHtml = computed(() =>
   visionResult.value?.explanationMarkdown ? renderSafeMarkdown(visionResult.value.explanationMarkdown) : '',
 )
@@ -200,9 +288,28 @@ function cleanupPreviewResources() {
   }
 }
 
+function updateDownloadProgress(mySerial: number, loaded: number, total: number) {
+  if (mySerial !== loadSerial) return
+  const totalHint = total > 0 ? total : Number(props.file.fileSizeBytes || 0)
+  if (totalHint > 0) {
+    const pct = Math.min(100, Math.round((loaded / totalHint) * 100))
+    downloadProgressPct.value = pct
+    downloadProgressText.value = `已加载 ${formatDownloadSize(loaded)} / ${formatDownloadSize(totalHint)} · ${pct}%`
+  } else if (loaded > 0) {
+    downloadProgressText.value = `已加载 ${formatDownloadSize(loaded)}...`
+  }
+}
+
 async function tryLoadDocxMammothFallback(mySerial: number) {
+  downloadProgressPct.value = 0
+  downloadProgressText.value = `正在下载 Word 原件（0 / ${formatDownloadSize(Number(props.file.fileSizeBytes || 0))}）...`
   try {
-    const rawBlob = await fetchKbSourceFileBlob(props.kbId, props.file.id, activeAbortController?.signal)
+    const rawBlob = await fetchKbSourceFileBlob(
+      props.kbId,
+      props.file.id,
+      activeAbortController?.signal,
+      (loaded, total) => updateDownloadProgress(mySerial, loaded, total),
+    )
     if (mySerial !== loadSerial) return
     docxFallbackBlob.value = rawBlob
     previewState.value = 'DOCX_HTML'
@@ -215,8 +322,15 @@ async function tryLoadDocxMammothFallback(mySerial: number) {
 }
 
 async function tryLoadPptxNativeFallback(mySerial: number) {
+  downloadProgressPct.value = 0
+  downloadProgressText.value = `正在下载 PPTX 原件（0 / ${formatDownloadSize(Number(props.file.fileSizeBytes || 0))}）...`
   try {
-    const rawBlob = await fetchKbSourceFileBlob(props.kbId, props.file.id, activeAbortController?.signal)
+    const rawBlob = await fetchKbSourceFileBlob(
+      props.kbId,
+      props.file.id,
+      activeAbortController?.signal,
+      (loaded, total) => updateDownloadProgress(mySerial, loaded, total),
+    )
     if (mySerial !== loadSerial) return
     pptxFallbackBlob.value = rawBlob
     previewState.value = 'PPTX_NATIVE'
@@ -264,21 +378,30 @@ async function loadPreview(serial?: number) {
 
   previewState.value = 'LOADING'
   activeAbortController = new AbortController()
+
+  // 若已知后端未开启 LibreOffice 转换且非已缓存 READY，直接走前端专属原貌渲染，跳过冗余 503 探测与 136B 误报进度
+  if (
+    officeServerPreviewUnavailable &&
+    (fileExtLower.value === 'docx' || fileExtLower.value === 'pptx') &&
+    props.file.previewStatus !== 'READY'
+  ) {
+    if (fileExtLower.value === 'docx') {
+      await tryLoadDocxMammothFallback(mySerial)
+    } else {
+      await tryLoadPptxNativeFallback(mySerial)
+    }
+    return
+  }
+
   try {
     const res = await fetchSourcePreviewBlob(
       props.kbId,
       props.file.id,
       activeAbortController.signal,
       (loaded, total) => {
-        if (mySerial !== loadSerial) return
-        const totalHint = total > 0 ? total : Number(props.file.fileSizeBytes || 0)
-        if (totalHint > 0) {
-          const pct = Math.min(100, Math.round((loaded / totalHint) * 100))
-          downloadProgressPct.value = pct
-          downloadProgressText.value = `已加载 ${formatDownloadSize(loaded)} / ${formatDownloadSize(totalHint)} · ${pct}%`
-        } else if (loaded > 0) {
-          downloadProgressText.value = `已加载 ${formatDownloadSize(loaded)}...`
-        }
+        // 避免把 503 错误 JSON（约 136 B）误写进大文件进度条
+        if (loaded < 512 && (fileExtLower.value === 'docx' || fileExtLower.value === 'pptx')) return
+        updateDownloadProgress(mySerial, loaded, total)
       },
     )
     if (mySerial !== loadSerial) return
@@ -295,6 +418,9 @@ async function loadPreview(serial?: number) {
     }
 
     if (res.status === 'UNAVAILABLE') {
+      if (res.statusCode === 503) {
+        officeServerPreviewUnavailable = true
+      }
       // 双保险：当后端未开启 LibreOffice 转换返回 503 时，.docx / .pptx 自动切换前端专属原貌渲染
       if (fileExtLower.value === 'docx') {
         await tryLoadDocxMammothFallback(mySerial)
@@ -316,6 +442,9 @@ async function loadPreview(serial?: number) {
       textContent.value = await res.blob.text()
     }
     previewState.value = 'READY'
+    if (previewKind.value === 'text' && fileExtLower.value === 'md') {
+      bindMdOutlineAndScrollSpy()
+    }
   } catch (err: any) {
     if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError') {
       return
@@ -385,6 +514,31 @@ function jumpToPage(pageNo: number) {
     void pptxPaneRef.value.jumpToPage(pageNo)
   } else if (docxPaneRef.value?.jumpToPage) {
     docxPaneRef.value.jumpToPage(pageNo)
+  } else if (previewKind.value === 'text' && mdFlatOutline[pageNo - 1]) {
+    jumpToAnchor(mdFlatOutline[pageNo - 1].anchorId)
+  }
+}
+
+function jumpToAnchor(anchorId: string) {
+  if (!anchorId) return
+  if (docxPaneRef.value?.jumpToAnchor) {
+    docxPaneRef.value.jumpToAnchor(anchorId)
+    return
+  }
+  if (previewKind.value === 'text' && mdArticleRef.value) {
+    const target = mdArticleRef.value.querySelector(`[id="${CSS.escape(anchorId)}"]`) as HTMLElement | null
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      target.classList.remove('is-outline-flash')
+      void target.offsetWidth
+      target.classList.add('is-outline-flash')
+      if (mdFlashTimer !== null) window.clearTimeout(mdFlashTimer)
+      mdFlashTimer = window.setTimeout(() => {
+        target.classList.remove('is-outline-flash')
+        mdFlashTimer = null
+      }, 1400)
+      emit('active-outline-change', props.file.id, anchorId)
+    }
   }
 }
 
@@ -579,7 +733,17 @@ if (typeof document !== 'undefined') {
   document.addEventListener('fullscreenchange', handleFullscreenChange)
 }
 
+watch(textRawMode, (raw) => {
+  if (!raw && fileExtLower.value === 'md' && textContent.value) {
+    bindMdOutlineAndScrollSpy()
+  } else {
+    disconnectMdScrollSpy()
+  }
+})
+
 onBeforeUnmount(() => {
+  disconnectMdScrollSpy()
+  if (mdFlashTimer !== null) window.clearTimeout(mdFlashTimer)
   cleanupPreviewResources()
   if (typeof document !== 'undefined') {
     document.removeEventListener('fullscreenchange', handleFullscreenChange)
@@ -588,6 +752,7 @@ onBeforeUnmount(() => {
 
 defineExpose({
   jumpToPage,
+  jumpToAnchor,
 })
 </script>
 
@@ -726,8 +891,10 @@ defineExpose({
         ref="docxPaneRef"
         :blob="docxFallbackBlob"
         :filename="file.originalFilename"
+        :file-hash="file.contentSha256"
         :is-dark="isDark"
         @outline-loaded="(outline) => emit('outline-loaded', file.id, outline)"
+        @active-outline-change="(anchorId) => emit('active-outline-change', file.id, anchorId)"
         @ask-ai="emit('ask-ai', { ...$event, fileId: file.id, filename: file.originalFilename })"
         @add-highlight="
           emit('add-highlight', { ...$event, fileId: file.id, filename: file.originalFilename })
@@ -972,10 +1139,12 @@ defineExpose({
           </button>
         </div>
 
-        <div class="spw-text-viewport">
+        <div ref="mdViewportRef" class="spw-text-viewport">
           <div class="spw-md-paper" :class="'paper-' + mdPaperTone">
             <pre v-if="textRawMode || fileExtLower === 'txt'" class="spw-raw-pre">{{ textContent }}</pre>
-            <article v-else class="spw-md-article markdown-body" v-html="renderedTextHtml" />
+            <article v-else ref="mdArticleRef" class="spw-md-article markdown-body">
+              <div v-for="(secHtml, idx) in renderedTextSections" :key="idx" v-html="secHtml" />
+            </article>
           </div>
         </div>
       </div>

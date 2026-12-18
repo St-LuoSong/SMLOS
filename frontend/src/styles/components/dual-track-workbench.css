@@ -287,10 +287,16 @@
 .dtw-outline-link.is-l3 { padding-left: 23px; font-size: 11px; }
 
 .dtw-outline-link:hover,
-.dtw-outline-link.is-current {
+.dtw-outline-link.is-current,
+.dtw-outline-link.is-active {
   background: rgba(99, 102, 241, 0.12);
   color: #4f46e5;
   font-weight: 600;
+}
+
+.dtw-outline-link.is-current,
+.dtw-outline-link.is-active {
+  box-shadow: inset 3px 0 0 #6366f1;
 }
 
 .dtw-borderless-shell.is-dark .dtw-outline-link:hover,

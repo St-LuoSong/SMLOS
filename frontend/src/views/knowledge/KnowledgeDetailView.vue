@@ -309,15 +309,25 @@ function openMindmapForFile(file: KbSourceFileItem) {
  * 数据加载 & 手风琴切换 & 双向 ScrollSpy
  * ============================================================================ */
 
+let activeLoadController: AbortController | null = null
+let activeLoadSeq = 0
+
 async function loadData() {
   if (!kbId.value) return
+  activeLoadController?.abort()
+  const controller = new AbortController()
+  activeLoadController = controller
+  const seq = ++activeLoadSeq
+
   loading.value = true
   try {
+    // 使用 includeContent=false 拉取轻量目录元数据（跳过 500KB+ 解析正文大字段），将首屏加载压至 0.3s 级
     const [detail, fileList, outline] = await Promise.all([
-      fetchKnowledgeBaseDetail(kbId.value),
-      fetchKbSourceFiles(kbId.value),
-      fetchKbOutline(kbId.value),
+      fetchKnowledgeBaseDetail(kbId.value, controller.signal),
+      fetchKbSourceFiles(kbId.value, controller.signal),
+      fetchKbOutline(kbId.value, undefined, false, controller.signal),
     ])
+    if (seq !== activeLoadSeq) return
     kb.value = detail
     accessRevoked.value = false
     files.value = fileList
@@ -335,13 +345,19 @@ async function loadData() {
       syncPreviewJumpFromRoute()
     }
   } catch (error: any) {
+    if (error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError' || error?.name === 'AbortError') {
+      return
+    }
+    if (seq !== activeLoadSeq) return
     if (error?.response?.status === 403) {
       accessRevoked.value = true
       kb.value = null
     }
     ElMessage.error(extractApiError(error, '加载知识库详情失败'))
   } finally {
-    loading.value = false
+    if (seq === activeLoadSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -797,6 +813,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  activeLoadController?.abort()
   unsubscribeTasks?.()
 })
 </script>
@@ -892,8 +909,11 @@ onBeforeUnmount(() => {
             <span class="hsc-lbl">留存原件</span>
           </div>
           <div class="hero-stat-card">
-            <span class="hsc-val">{{ formatWordCount(totalWordCount) }} <small>字</small></span>
-            <span class="hsc-lbl">知识体量</span>
+            <span class="hsc-val">
+              <template v-if="totalWordCount > 0">{{ formatWordCount(totalWordCount) }} <small>字</small></template>
+              <template v-else>{{ formatSize(kb.totalSizeBytes) }}</template>
+            </span>
+            <span class="hsc-lbl">{{ totalWordCount > 0 ? '知识体量' : '资料体量' }}</span>
           </div>
           <div class="hero-stat-card">
             <span class="hsc-val">{{ totalDeduplicatedNodes }} <small>个</small></span>

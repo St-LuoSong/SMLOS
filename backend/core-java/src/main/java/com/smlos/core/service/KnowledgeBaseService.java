@@ -141,12 +141,19 @@ public class KnowledgeBaseService {
         }
 
         Map<Long, String> userNames = resolveUserDisplayNames(mutable);
+        Map<Long, KbStats> statsMap = batchLoadKbStats(mutable);
         return mutable.stream()
                 .map(kb -> {
                     KbPermissionService.AccessLevel level = currentUser.userId().equals(kb.getOwnerUserId())
                             ? KbPermissionService.AccessLevel.OWNER
                             : sharedMap.getOrDefault(kb.getId(), KbPermissionService.AccessLevel.READ);
-                    return buildKbResponse(currentUser, kb, userNames.getOrDefault(kb.getLastModifiedBy(), "未知用户"), level);
+                    return buildKbResponse(
+                            currentUser,
+                            kb,
+                            userNames.getOrDefault(kb.getLastModifiedBy(), "未知用户"),
+                            level,
+                            statsMap.get(kb.getId())
+                    );
                 })
                 .toList();
     }
@@ -340,10 +347,39 @@ public class KnowledgeBaseService {
             Long kbId,
             Long fileId
     ) {
+        return openSourceFileForDownload(currentUser, kbId, fileId, null);
+    }
+
+    public DownloadedSourceFile openSourceFileForDownload(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            Long fileId,
+            String ifNoneMatch
+    ) {
         requireReadableKb(currentUser, kbId);
         KbSourceFile file = sourceFileMapper.selectById(fileId);
         if (file == null || !kbId.equals(file.getKbId())) {
             throw BusinessException.notFound(40421, "未找到该原始资料文件");
+        }
+        String etag = "\"smlos-dl-" + (file.getContentSha256() != null && !file.getContentSha256().isBlank()
+                ? file.getContentSha256().trim()
+                : String.valueOf(file.getId())) + "\"";
+        if (ifNoneMatch != null && !ifNoneMatch.isBlank()) {
+            for (String candidate : ifNoneMatch.split(",")) {
+                String trimmed = candidate.trim();
+                if ("*".equals(trimmed) || etag.equals(trimmed) || ("W/" + etag).equals(trimmed)) {
+                    return new DownloadedSourceFile(
+                            file.getOriginalFilename(),
+                            file.getMimeType() != null && !file.getMimeType().isBlank()
+                                    ? file.getMimeType()
+                                    : "application/octet-stream",
+                            file.getFileSizeBytes() != null ? file.getFileSizeBytes() : -1L,
+                            null,
+                            etag,
+                            true
+                    );
+                }
+            }
         }
         InputStream stream = minioStorageService.downloadStream(file.getMinioBucket(), file.getMinioObjectKey());
         return new DownloadedSourceFile(
@@ -352,7 +388,9 @@ public class KnowledgeBaseService {
                         ? file.getMimeType()
                         : "application/octet-stream",
                 file.getFileSizeBytes() != null ? file.getFileSizeBytes() : -1L,
-                stream
+                stream,
+                etag,
+                false
         );
     }
 
@@ -542,14 +580,30 @@ public class KnowledgeBaseService {
             Long kbId,
             String keyword
     ) {
+        return listKnowledgeBaseNodes(currentUser, kbId, keyword, true);
+    }
+
+    public KnowledgeBaseDtos.KbOutlineResponse listKnowledgeBaseNodes(
+            AuthenticatedUser currentUser,
+            Long kbId,
+            String keyword,
+            boolean includeContent
+    ) {
         requireReadableKb(currentUser, kbId);
-        List<KbNode> allNodes = kbNodeMapper.selectList(
-                new LambdaQueryWrapper<KbNode>()
-                        .eq(KbNode::getKbId, kbId)
-                        .orderByAsc(KbNode::getParentId)
-                        .orderByAsc(KbNode::getSortOrder)
-                        .orderByAsc(KbNode::getId)
-        );
+        String kw = keyword != null ? keyword.trim().toLowerCase(Locale.ROOT) : "";
+        LambdaQueryWrapper<KbNode> nodeQuery = new LambdaQueryWrapper<KbNode>()
+                .eq(KbNode::getKbId, kbId)
+                .orderByAsc(KbNode::getParentId)
+                .orderByAsc(KbNode::getSortOrder)
+                .orderByAsc(KbNode::getId);
+        // 轻量目录模式跳过 content_markdown / content_json 超大字段，将详情页首屏载荷从 500KB+ 压缩至 ~10KB
+        if (!includeContent && kw.isEmpty()) {
+            nodeQuery.select(KbNode.class, info -> {
+                String col = info.getColumn();
+                return !"content_markdown".equalsIgnoreCase(col) && !"content_json".equalsIgnoreCase(col);
+            });
+        }
+        List<KbNode> allNodes = kbNodeMapper.selectList(nodeQuery);
         if (allNodes.isEmpty()) {
             return new KnowledgeBaseDtos.KbOutlineResponse(String.valueOf(kbId), 0, List.of());
         }
@@ -562,7 +616,6 @@ public class KnowledgeBaseService {
             childrenMap.computeIfAbsent(pid, k -> new ArrayList<>()).add(node);
         }
 
-        String kw = keyword != null ? keyword.trim().toLowerCase(Locale.ROOT) : "";
         Set<Long> visibleIds = null;
         if (!kw.isEmpty()) {
             visibleIds = new HashSet<>();
@@ -849,8 +902,47 @@ public class KnowledgeBaseService {
         return sourceFileMapper.selectById(entity.getId());
     }
 
+    private record KbStats(long fileCount, long totalSize, long nodeCount) {}
+
+    private Map<Long, KbStats> batchLoadKbStats(List<KnowledgeBase> kbs) {
+        if (kbs == null || kbs.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> kbIds = kbs.stream().map(KnowledgeBase::getId).toList();
+        Map<Long, long[]> fileAgg = new HashMap<>();
+        List<KbSourceFile> allFiles = sourceFileMapper.selectList(
+                new LambdaQueryWrapper<KbSourceFile>()
+                        .select(KbSourceFile::getKbId, KbSourceFile::getFileSizeBytes)
+                        .in(KbSourceFile::getKbId, kbIds)
+        );
+        if (allFiles != null) {
+            for (KbSourceFile f : allFiles) {
+                long[] pair = fileAgg.computeIfAbsent(f.getKbId(), k -> new long[2]);
+                pair[0] += 1;
+                pair[1] += (f.getFileSizeBytes() != null ? f.getFileSizeBytes() : 0L);
+            }
+        }
+        Map<Long, Long> nodeAgg = new HashMap<>();
+        List<KbNode> allNodes = kbNodeMapper.selectList(
+                new LambdaQueryWrapper<KbNode>()
+                        .select(KbNode::getKbId)
+                        .in(KbNode::getKbId, kbIds)
+        );
+        if (allNodes != null) {
+            for (KbNode n : allNodes) {
+                nodeAgg.merge(n.getKbId(), 1L, Long::sum);
+            }
+        }
+        Map<Long, KbStats> out = new HashMap<>(kbIds.size());
+        for (Long id : kbIds) {
+            long[] f = fileAgg.getOrDefault(id, new long[2]);
+            out.put(id, new KbStats(f[0], f[1], nodeAgg.getOrDefault(id, 0L)));
+        }
+        return out;
+    }
+
     private KnowledgeBaseDtos.KbResponse buildKbResponse(KnowledgeBase kb, String modifierName) {
-        return buildKbResponse(null, kb, modifierName, KbPermissionService.AccessLevel.OWNER);
+        return buildKbResponse(null, kb, modifierName, KbPermissionService.AccessLevel.OWNER, null);
     }
 
     private KnowledgeBaseDtos.KbResponse buildKbResponse(
@@ -859,18 +951,37 @@ public class KnowledgeBaseService {
             String modifierName,
             KbPermissionService.AccessLevel level
     ) {
-        List<KbSourceFile> files = sourceFileMapper.selectList(
-                new LambdaQueryWrapper<KbSourceFile>()
-                        .select(KbSourceFile::getId, KbSourceFile::getFileSizeBytes)
-                        .eq(KbSourceFile::getKbId, kb.getId())
-        );
-        long fileCount = files.size();
-        long totalSize = files.stream()
-                .mapToLong(f -> f.getFileSizeBytes() != null ? f.getFileSizeBytes() : 0L)
-                .sum();
-        Long nodeCount = kbNodeMapper.selectCount(
-                new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kb.getId())
-        );
+        return buildKbResponse(currentUser, kb, modifierName, level, null);
+    }
+
+    private KnowledgeBaseDtos.KbResponse buildKbResponse(
+            AuthenticatedUser currentUser,
+            KnowledgeBase kb,
+            String modifierName,
+            KbPermissionService.AccessLevel level,
+            KbStats preloadedStats
+    ) {
+        long fileCount;
+        long totalSize;
+        Long nodeCount;
+        if (preloadedStats != null) {
+            fileCount = preloadedStats.fileCount();
+            totalSize = preloadedStats.totalSize();
+            nodeCount = preloadedStats.nodeCount();
+        } else {
+            List<KbSourceFile> files = sourceFileMapper.selectList(
+                    new LambdaQueryWrapper<KbSourceFile>()
+                            .select(KbSourceFile::getId, KbSourceFile::getFileSizeBytes)
+                            .eq(KbSourceFile::getKbId, kb.getId())
+            );
+            fileCount = files.size();
+            totalSize = files.stream()
+                    .mapToLong(f -> f.getFileSizeBytes() != null ? f.getFileSizeBytes() : 0L)
+                    .sum();
+            nodeCount = kbNodeMapper.selectCount(
+                    new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kb.getId())
+            );
+        }
         KbPermissionService.AccessLevel eff = level != null ? level : KbPermissionService.AccessLevel.OWNER;
         boolean canDirectManage = (currentUser == null || kbPermissionService == null)
                 ? eff.atLeast(KbPermissionService.AccessLevel.MANAGE)
@@ -1091,6 +1202,8 @@ public class KnowledgeBaseService {
             String filename,
             String mimeType,
             long contentLength,
-            InputStream stream
+            InputStream stream,
+            String etag,
+            boolean notModified
     ) {}
 }

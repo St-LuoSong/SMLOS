@@ -179,8 +179,10 @@ export async function fetchKnowledgeBases(params?: {
   return data.data
 }
 
-export async function fetchKnowledgeBaseDetail(kbId: string): Promise<KnowledgeBaseItem> {
-  const { data } = await http.get<ApiEnvelope<KnowledgeBaseItem>>(`/api/v1/knowledge-bases/${kbId}`)
+export async function fetchKnowledgeBaseDetail(kbId: string, signal?: AbortSignal): Promise<KnowledgeBaseItem> {
+  const { data } = await http.get<ApiEnvelope<KnowledgeBaseItem>>(`/api/v1/knowledge-bases/${kbId}`, {
+    signal,
+  })
   return data.data
 }
 
@@ -216,9 +218,10 @@ export async function deleteKnowledgeBase(kbId: string): Promise<void> {
   await http.delete(`/api/v1/knowledge-bases/${kbId}`)
 }
 
-export async function fetchKbSourceFiles(kbId: string): Promise<KbSourceFileItem[]> {
+export async function fetchKbSourceFiles(kbId: string, signal?: AbortSignal): Promise<KbSourceFileItem[]> {
   const { data } = await http.get<ApiEnvelope<KbSourceFileItem[]>>(
     `/api/v1/knowledge-bases/${kbId}/files`,
+    { signal },
   )
   return data.data
 }
@@ -257,13 +260,19 @@ export async function fetchKbSourceFileBlob(
   kbId: string,
   fileId: string,
   signal?: AbortSignal,
+  onProgress?: (loaded: number, total: number) => void,
 ): Promise<Blob> {
   const response = await http.get<Blob>(
     `/api/v1/knowledge-bases/${kbId}/files/${fileId}/download`,
     {
       responseType: 'blob',
-      timeout: 120000,
+      timeout: 180000,
       signal,
+      onDownloadProgress: (evt) => {
+        if (onProgress) {
+          onProgress(evt.loaded || 0, evt.total || 0)
+        }
+      },
     },
   )
   return response.data
@@ -309,10 +318,19 @@ export async function deleteKbSourceFile(
 export async function fetchKbOutline(
   kbId: string,
   keyword?: string,
+  includeContent = true,
+  signal?: AbortSignal,
 ): Promise<KbOutlineResponse> {
+  const params: Record<string, unknown> = {}
+  if (keyword && keyword.trim()) {
+    params.keyword = keyword.trim()
+  }
+  if (!includeContent) {
+    params.includeContent = false
+  }
   const { data } = await http.get<ApiEnvelope<KbOutlineResponse>>(
     `/api/v1/knowledge-bases/${kbId}/nodes`,
-    { params: keyword ? { keyword } : undefined },
+    { params: Object.keys(params).length > 0 ? params : undefined, signal },
   )
   return data.data
 }

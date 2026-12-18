@@ -176,7 +176,7 @@ async function loadPptxNative(blob: Blob, token: number) {
   const buf = await blob.arrayBuffer()
   if (token !== loadToken) return
 
-  const metaPromise = parsePptxMetadata(buf.slice(0))
+  const metaBuf = buf.slice(0)
   const { init } = await import('pptx-preview')
   if (token !== loadToken) return
 
@@ -196,32 +196,39 @@ async function loadPptxNative(blob: Blob, token: number) {
 
   const count = Math.max(1, Number(previewer.slideCount || 1))
   totalSlides.value = count
-  const parsedMeta = await metaPromise
-  if (token !== loadToken) return
-
-  slidesMeta.value = Array.from({ length: count }, (_, idx) => {
-    const found = parsedMeta[idx]
-    return (
-      found || {
-        index: idx + 1,
-        title: `第 ${idx + 1} 页幻灯片`,
-        plainText: '',
-        notes: '',
-      }
-    )
-  })
-
-  emit(
-    'outline-loaded',
-    slidesMeta.value.map((s) => ({
-      title: `${String(s.index).padStart(2, '0')} · ${s.title}`,
-      pageNo: s.index,
-      children: [],
-    })),
-  )
+  // 先以轻量占位元数据立刻渲染首张幻灯片，再后台异步解包全部 slide XML，避免大 PPTX 阻塞首屏
+  slidesMeta.value = Array.from({ length: count }, (_, idx) => ({
+    index: idx + 1,
+    title: `第 ${idx + 1} 页幻灯片`,
+    plainText: '',
+    notes: '',
+  }))
 
   const initial = clampSlide(props.targetPage || 1)
   await goToSlide(initial)
+
+  void parsePptxMetadata(metaBuf).then((parsedMeta) => {
+    if (token !== loadToken) return
+    slidesMeta.value = Array.from({ length: count }, (_, idx) => {
+      const found = parsedMeta[idx]
+      return (
+        found || {
+          index: idx + 1,
+          title: `第 ${idx + 1} 页幻灯片`,
+          plainText: '',
+          notes: '',
+        }
+      )
+    })
+    emit(
+      'outline-loaded',
+      slidesMeta.value.map((s) => ({
+        title: `${String(s.index).padStart(2, '0')} · ${s.title}`,
+        pageNo: s.index,
+        children: [],
+      })),
+    )
+  })
 }
 
 async function loadPdfAsSlides(blob: Blob, token: number) {

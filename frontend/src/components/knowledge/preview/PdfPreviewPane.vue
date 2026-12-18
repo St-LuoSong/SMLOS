@@ -39,6 +39,9 @@ export type PdfLayoutMode = 'fit-width' | 'single' | 'spread'
 export interface PdfOutlineNode {
   title: string
   pageNo: number
+  level?: number
+  anchorId?: string
+  locationBadge?: string
   children: PdfOutlineNode[]
 }
 

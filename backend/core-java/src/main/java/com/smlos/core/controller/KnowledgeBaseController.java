@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -123,11 +124,20 @@ public class KnowledgeBaseController {
     @GetMapping("/{kbId}/files/{fileId}/download")
     public ResponseEntity<InputStreamResource> downloadFile(
             @PathVariable Long kbId,
-            @PathVariable Long fileId
+            @PathVariable Long fileId,
+            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch
     ) {
         AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
         KnowledgeBaseService.DownloadedSourceFile downloaded =
-                knowledgeBaseService.openSourceFileForDownload(currentUser, kbId, fileId);
+                knowledgeBaseService.openSourceFileForDownload(currentUser, kbId, fileId, ifNoneMatch);
+
+        CacheControl privateCache = CacheControl.maxAge(5, TimeUnit.MINUTES).cachePrivate().mustRevalidate();
+        if (downloaded.notModified()) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.NOT_MODIFIED)
+                    .cacheControl(privateCache)
+                    .eTag(downloaded.etag())
+                    .build();
+        }
 
         ContentDisposition disposition = ContentDisposition.attachment()
                 .filename(downloaded.filename(), StandardCharsets.UTF_8)
@@ -140,6 +150,8 @@ public class KnowledgeBaseController {
             mediaType = MediaType.APPLICATION_OCTET_STREAM;
         }
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
+                .cacheControl(privateCache)
+                .eTag(downloaded.etag())
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .header("X-Content-Type-Options", "nosniff")
                 .contentType(mediaType);
@@ -171,10 +183,11 @@ public class KnowledgeBaseController {
     @GetMapping("/{kbId}/nodes")
     public ApiResponse<KnowledgeBaseDtos.KbOutlineResponse> listNodes(
             @PathVariable Long kbId,
-            @RequestParam(required = false) String keyword
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "true") boolean includeContent
     ) {
         AuthenticatedUser currentUser = SecurityContextHelper.requireCurrentUser();
-        return ApiResponse.ok(knowledgeBaseService.listKnowledgeBaseNodes(currentUser, kbId, keyword));
+        return ApiResponse.ok(knowledgeBaseService.listKnowledgeBaseNodes(currentUser, kbId, keyword, includeContent));
     }
 
     @GetMapping("/{kbId}/nodes/{nodeId}")

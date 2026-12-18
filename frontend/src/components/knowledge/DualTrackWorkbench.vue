@@ -156,9 +156,10 @@ function formatFullLabel(fmt: string): string {
   }
 }
 
-// PDF 内置书签大纲 & 自编文档 H1/H2/H3 双向大纲
+// 原件原生目录（PDF 书签 / PPT 幻灯片 / DOCX XML 标题 / MD 标题）与 ScrollSpy 激活锚点
 const pdfOutlineByFile = ref<Record<string, PdfOutlineNode[]>>({})
 const expandedPdfOutlineIds = ref<Record<string, boolean>>({})
+const activeSourceAnchorByFile = ref<Record<string, string>>({})
 const activeNoteHeadings = ref<EditorHeadingItem[]>([])
 const activeHeadingIndex = ref(-1)
 
@@ -420,6 +421,29 @@ function handlePdfOutlineLoaded(fileId: string, outline: PdfOutlineNode[]) {
       expandedPdfOutlineIds.value = { ...expandedPdfOutlineIds.value, [fileId]: true }
     }
   }
+}
+
+function handleSourceActiveOutlineChange(fileId: string, anchorId: string) {
+  if (!anchorId) return
+  if (activeSourceAnchorByFile.value[fileId] !== anchorId) {
+    activeSourceAnchorByFile.value = { ...activeSourceAnchorByFile.value, [fileId]: anchorId }
+  }
+}
+
+function jumpToSourceOutlineItem(file: KbSourceFileItem, item: PdfOutlineNode) {
+  if (item.anchorId) {
+    activeSourceAnchorByFile.value = { ...activeSourceAnchorByFile.value, [file.id]: item.anchorId }
+    if (activeFileId.value !== file.id || activeTrack.value !== 'source') {
+      selectSourceFile(file, item.pageNo)
+      window.setTimeout(() => {
+        sourcePreviewRef.value?.jumpToAnchor?.(item.anchorId!)
+      }, 260)
+    } else {
+      sourcePreviewRef.value?.jumpToAnchor?.(item.anchorId)
+    }
+    return
+  }
+  jumpToPdfBookmark(file, item.pageNo)
 }
 
 function jumpToPdfBookmark(file: KbSourceFileItem, pageNo: number) {
@@ -912,32 +936,46 @@ watch(
                 </div>
               </div>
 
-              <!-- PDF 内置书签真实目录展开 -->
+              <!-- 原件原生结构目录展开（统一支持 PDF / PPTX / DOCX / MD 多级目录与 ScrollSpy 高亮） -->
               <div
                 v-if="expandedPdfOutlineIds[f.id] && (pdfOutlineByFile[f.id]?.length || 0) > 0"
                 class="dtw-sub-outline"
               >
-                <template v-for="(bm, idx) in pdfOutlineByFile[f.id]" :key="idx">
+                <template v-for="(bm, idx) in pdfOutlineByFile[f.id]" :key="bm.anchorId || idx">
                   <button
                     type="button"
                     class="dtw-outline-link"
-                    :title="`${bm.title} (第 ${bm.pageNo} 页)`"
-                    @click="jumpToPdfBookmark(f, bm.pageNo)"
+                    :class="{ 'is-active': Boolean(bm.anchorId && activeSourceAnchorByFile[f.id] === bm.anchorId) }"
+                    :title="bm.locationBadge ? `${bm.title} (${bm.locationBadge})` : `${bm.title} (第 ${bm.pageNo} 页)`"
+                    @click="jumpToSourceOutlineItem(f, bm)"
                   >
                     <span class="dtw-ol-text">{{ bm.title }}</span>
-                    <span class="dtw-ol-page">P{{ bm.pageNo }}</span>
+                    <span class="dtw-ol-page">{{ bm.locationBadge || `P${bm.pageNo}` }}</span>
                   </button>
-                  <button
-                    v-for="(child, cIdx) in bm.children"
-                    :key="`${idx}-${cIdx}`"
-                    type="button"
-                    class="dtw-outline-link is-l2"
-                    :title="`${child.title} (第 ${child.pageNo} 页)`"
-                    @click="jumpToPdfBookmark(f, child.pageNo)"
-                  >
-                    <span class="dtw-ol-text">{{ child.title }}</span>
-                    <span class="dtw-ol-page">P{{ child.pageNo }}</span>
-                  </button>
+                  <template v-for="(child, cIdx) in bm.children" :key="child.anchorId || `${idx}-${cIdx}`">
+                    <button
+                      type="button"
+                      class="dtw-outline-link is-l2"
+                      :class="{ 'is-active': Boolean(child.anchorId && activeSourceAnchorByFile[f.id] === child.anchorId) }"
+                      :title="child.locationBadge ? `${child.title} (${child.locationBadge})` : `${child.title} (第 ${child.pageNo} 页)`"
+                      @click="jumpToSourceOutlineItem(f, child)"
+                    >
+                      <span class="dtw-ol-text">{{ child.title }}</span>
+                      <span class="dtw-ol-page">{{ child.locationBadge || `P${child.pageNo}` }}</span>
+                    </button>
+                    <button
+                      v-for="(grand, gIdx) in child.children"
+                      :key="grand.anchorId || `${idx}-${cIdx}-${gIdx}`"
+                      type="button"
+                      class="dtw-outline-link is-l3"
+                      :class="{ 'is-active': Boolean(grand.anchorId && activeSourceAnchorByFile[f.id] === grand.anchorId) }"
+                      :title="grand.locationBadge ? `${grand.title} (${grand.locationBadge})` : `${grand.title} (第 ${grand.pageNo} 页)`"
+                      @click="jumpToSourceOutlineItem(f, grand)"
+                    >
+                      <span class="dtw-ol-text">{{ grand.title }}</span>
+                      <span class="dtw-ol-page">{{ grand.locationBadge || `P${grand.pageNo}` }}</span>
+                    </button>
+                  </template>
                 </template>
               </div>
             </div>
@@ -1056,6 +1094,7 @@ watch(
             "
             @page-change="(p) => (currentPreviewPage = p)"
             @outline-loaded="handlePdfOutlineLoaded"
+            @active-outline-change="handleSourceActiveOutlineChange"
             @ask-ai="handleAskAiFromPreview"
             @add-highlight="emit('add-highlight', $event)"
             @excerpt-to-note="handleExcerptToNote"

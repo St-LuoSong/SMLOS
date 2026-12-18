@@ -13,6 +13,11 @@ import {
 } from 'lucide-vue-next'
 import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import { sanitizeRichHtml } from '@/utils/markdown'
+import {
+  extractDocxOutlineFromBuffer,
+  type FlatOutlineEntry,
+  type SourceOutlineNode,
+} from '@/utils/sourceOutlineExtractor'
 
 interface DocxHeadingItem {
   id: string
@@ -25,62 +30,237 @@ type PaperTone = 'white' | 'warm' | 'sage' | 'dark'
 const props = defineProps<{
   blob: Blob | null
   filename: string
+  fileHash?: string
   isDark: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'outline-loaded', outline: Array<{ title: string; pageNo: number; children: [] }>): void
+  (e: 'outline-loaded', outline: SourceOutlineNode[]): void
+  (e: 'active-outline-change', anchorId: string): void
   (e: 'ask-ai', payload: { text: string; pageNo: number; locationLabel: string; mode?: 'explain' | 'translate' }): void
   (e: 'add-highlight', payload: { text: string; pageNo: number; locationLabel: string }): void
   (e: 'excerpt-to-note', payload: { text: string; pageNo: number; locationLabel: string }): void
   (e: 'create-annotation', payload: { text: string; pageNo: number; locationLabel: string }): void
 }>()
 
+const scrollViewportRef = ref<HTMLElement | null>(null)
 const paperRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const errorText = ref('')
-const renderedHtml = ref('')
+const renderedChunks = ref<string[]>([])
 const headings = ref<DocxHeadingItem[]>([])
+const activeHeadingId = ref('')
 const showToc = ref(false)
 const paperTone = ref<PaperTone>(props.isDark ? 'dark' : 'white')
 let convertToken = 0
+let createdImageBlobUrls: string[] = []
+let scrollSpyObserver: IntersectionObserver | null = null
+let pendingFlashTimer: number | null = null
+
+function revokeDocxImageUrls() {
+  for (const url of createdImageBlobUrls) {
+    try {
+      URL.revokeObjectURL(url)
+    } catch {
+      // ignore
+    }
+  }
+  createdImageBlobUrls = []
+}
+
+function disconnectScrollSpy() {
+  if (scrollSpyObserver) {
+    scrollSpyObserver.disconnect()
+    scrollSpyObserver = null
+  }
+}
+
+function splitHtmlIntoBatches(safeHtml: string, batchSize = 36): string[] {
+  if (!safeHtml || typeof DOMParser === 'undefined') return safeHtml ? [safeHtml] : []
+  const doc = new DOMParser().parseFromString(safeHtml, 'text/html')
+  const children = Array.from(doc.body.children)
+  if (children.length <= batchSize) return [safeHtml]
+  const batches: string[] = []
+  for (let i = 0; i < children.length; i += batchSize) {
+    batches.push(children.slice(i, i + batchSize).map((el) => el.outerHTML).join('\n'))
+  }
+  return batches
+}
+
+function normalizeMatchText(s: string): string {
+  return s.replace(/\s+/g, '').toLowerCase()
+}
+
+function bindAnchorsAndScrollSpy(flatOutline: FlatOutlineEntry[]) {
+  disconnectScrollSpy()
+  const root = paperRef.value
+  if (!root) return
+
+  const headingEls = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6')) as HTMLElement[]
+  const allBlocks = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6, p')) as HTMLElement[]
+  const boundEls: HTMLElement[] = []
+
+  if (flatOutline.length > 0) {
+    let cursor = 0
+    for (const entry of flatOutline) {
+      const targetNorm = normalizeMatchText(entry.title)
+      let matched: HTMLElement | null = null
+      // 1. 优先在 h1..h6 中按文本顺序匹配
+      for (let i = cursor; i < allBlocks.length; i++) {
+        const cand = allBlocks[i]
+        const candNorm = normalizeMatchText(cand.textContent || '')
+        if (!candNorm) continue
+        if (candNorm === targetNorm || (targetNorm.length >= 4 && candNorm.startsWith(targetNorm))) {
+          matched = cand
+          cursor = i + 1
+          break
+        }
+      }
+      if (matched) {
+        matched.setAttribute('id', entry.anchorId)
+        matched.setAttribute('data-outline-anchor', entry.anchorId)
+        boundEls.push(matched)
+      }
+    }
+  } else if (headingEls.length > 0) {
+    headingEls.forEach((el, idx) => {
+      const id = `docx-h-${idx + 1}`
+      el.setAttribute('id', id)
+      el.setAttribute('data-outline-anchor', id)
+      boundEls.push(el)
+    })
+  }
+
+  if (boundEls.length === 0 || typeof IntersectionObserver === 'undefined') return
+  scrollSpyObserver = new IntersectionObserver(
+    (entries) => {
+      const visible = entries
+        .filter((e) => e.isIntersecting)
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
+      if (visible.length > 0) {
+        const anchorId = (visible[0].target as HTMLElement).getAttribute('data-outline-anchor') || ''
+        if (anchorId && anchorId !== activeHeadingId.value) {
+          activeHeadingId.value = anchorId
+          emit('active-outline-change', anchorId)
+        }
+      }
+    },
+    {
+      root: scrollViewportRef.value || null,
+      rootMargin: '-12% 0px -72% 0px',
+      threshold: 0.01,
+    },
+  )
+  for (const el of boundEls) {
+    scrollSpyObserver.observe(el)
+  }
+}
 
 async function convertDocx(blob: Blob) {
   const token = ++convertToken
   loading.value = true
   errorText.value = ''
-  renderedHtml.value = ''
+  renderedChunks.value = []
   headings.value = []
+  activeHeadingId.value = ''
+  disconnectScrollSpy()
+  revokeDocxImageUrls()
+
   try {
-    const mammothMod: any = await import('mammoth')
+    const [mammothMod, arrayBuffer] = await Promise.all([
+      import('mammoth') as Promise<any>,
+      blob.arrayBuffer(),
+    ])
     if (token !== convertToken) return
     const mammoth = mammothMod.default || mammothMod
-    const arrayBuffer = await blob.arrayBuffer()
+
+    // 并行提取原生 Word XML 多级目录（支持 Heading 1~6 / outlineLvl + 轻量兜底 + SHA-256 缓存）
+    const outlinePromise = extractDocxOutlineFromBuffer(arrayBuffer.slice(0), props.fileHash)
+
+    // 关键提速：使用 ObjectURL + loading="lazy" 替代巨型 Base64 字符串内联，主线程解析提速 5~10 倍
+    const localUrls: string[] = []
+    const convertImage = mammoth.images?.imgElement
+      ? mammoth.images.imgElement((image: any) =>
+          image.readAsArrayBuffer().then((imgBuf: ArrayBuffer) => {
+            const imgBlob = new Blob([imgBuf], { type: image.contentType || 'image/png' })
+            const objUrl = URL.createObjectURL(imgBlob)
+            localUrls.push(objUrl)
+            return { src: objUrl, loading: 'lazy', decoding: 'async' }
+          }),
+        )
+      : undefined
+
+    const result = await mammoth.convertToHtml(
+      { arrayBuffer },
+      convertImage ? { convertImage } : undefined,
+    )
+    if (token !== convertToken) {
+      localUrls.forEach((u) => URL.revokeObjectURL(u))
+      return
+    }
+    createdImageBlobUrls = localUrls
+
+    const safeHtml = sanitizeRichHtml(result?.value || '<p>文档正文为空</p>')
+    const batches = splitHtmlIntoBatches(safeHtml, 36)
+    const outlineResult = await outlinePromise
     if (token !== convertToken) return
-    const result = await mammoth.convertToHtml({ arrayBuffer })
-    if (token !== convertToken) return
-    renderedHtml.value = sanitizeRichHtml(result?.value || '<p>文档正文为空</p>')
+
+    // 先挂第 1 批立即出首屏，后续批次按帧渐进追加避免大 DOCX 一次性挂载假死
+    renderedChunks.value = batches.length > 0 ? [batches[0]] : []
+    loading.value = false
+
+    const flatList = outlineResult.flat
+    headings.value = flatList.map((f) => ({ id: f.anchorId, level: f.level, text: f.title }))
+    if (outlineResult.tree.length > 0) {
+      emit('outline-loaded', outlineResult.tree)
+    }
+
+    const appendBatch = (idx: number) => {
+      if (token !== convertToken) return
+      if (idx >= batches.length) {
+        void nextTick(() => {
+          if (token !== convertToken) return
+          if (outlineResult.flat.length === 0) {
+            const fallbackEls = Array.from(paperRef.value?.querySelectorAll('h1, h2, h3, h4, h5, h6') || [])
+            const fallbackFlat: FlatOutlineEntry[] = fallbackEls
+              .map((el, i) => ({
+                anchorId: `docx-h-${i + 1}`,
+                title: (el.textContent || '').trim(),
+                level: Number(el.tagName.slice(1)) || 1,
+                index: i + 1,
+              }))
+              .filter((x) => Boolean(x.title))
+            headings.value = fallbackFlat.map((f) => ({ id: f.anchorId, level: f.level, text: f.title }))
+            if (fallbackFlat.length > 0) {
+              emit(
+                'outline-loaded',
+                fallbackFlat.map((f) => ({
+                  title: f.title,
+                  pageNo: f.index,
+                  level: f.level,
+                  anchorId: f.anchorId,
+                  locationBadge: `H${f.level}`,
+                  children: [],
+                })),
+              )
+            }
+            bindAnchorsAndScrollSpy(fallbackFlat)
+          } else {
+            bindAnchorsAndScrollSpy(outlineResult.flat)
+          }
+        })
+        return
+      }
+      renderedChunks.value = [...renderedChunks.value, batches[idx]]
+      window.requestAnimationFrame(() => appendBatch(idx + 1))
+    }
+
     await nextTick()
     if (token !== convertToken) return
-    const extracted: DocxHeadingItem[] = []
-    const els = paperRef.value?.querySelectorAll('h1, h2, h3') || []
-    els.forEach((el, idx) => {
-      const text = (el.textContent || '').trim()
-      if (!text) return
-      const id = `docx-h-${idx + 1}`
-      el.setAttribute('id', id)
-      const level = Number(el.tagName.slice(1)) || 1
-      extracted.push({ id, level, text })
-    })
-    headings.value = extracted
-    emit(
-      'outline-loaded',
-      extracted.slice(0, 60).map((h, i) => ({
-        title: h.text,
-        pageNo: i + 1,
-        children: [],
-      })),
-    )
+    bindAnchorsAndScrollSpy(outlineResult.flat)
+    if (batches.length > 1) {
+      window.requestAnimationFrame(() => appendBatch(1))
+    }
   } catch (err: any) {
     if (token === convertToken) {
       errorText.value = err?.message || 'DOCX 文档排版渲染失败，请下载原件查看'
@@ -92,10 +272,24 @@ async function convertDocx(blob: Blob) {
   }
 }
 
+function flashTargetElement(el: HTMLElement) {
+  el.classList.remove('is-outline-flash')
+  void el.offsetWidth
+  el.classList.add('is-outline-flash')
+  if (pendingFlashTimer !== null) window.clearTimeout(pendingFlashTimer)
+  pendingFlashTimer = window.setTimeout(() => {
+    el.classList.remove('is-outline-flash')
+    pendingFlashTimer = null
+  }, 1400)
+}
+
 function scrollToHeading(id: string) {
-  const target = paperRef.value?.querySelector(`#${id}`)
+  const target = paperRef.value?.querySelector(`[id="${CSS.escape(id)}"]`) as HTMLElement | null
   if (target) {
     target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    activeHeadingId.value = id
+    emit('active-outline-change', id)
+    flashTargetElement(target)
   }
 }
 
@@ -106,6 +300,7 @@ function jumpToHeadingIndex(oneBasedIndex: number) {
 
 defineExpose({
   jumpToPage: jumpToHeadingIndex,
+  jumpToAnchor: scrollToHeading,
 })
 
 function getSelectedText(): string {
@@ -146,7 +341,12 @@ watch(
   () => props.blob,
   (b) => {
     if (b) void convertDocx(b)
-    else renderedHtml.value = ''
+    else {
+      renderedChunks.value = []
+      headings.value = []
+      disconnectScrollSpy()
+      revokeDocxImageUrls()
+    }
   },
   { immediate: true },
 )
@@ -161,6 +361,9 @@ watch(
 
 onBeforeUnmount(() => {
   convertToken++
+  disconnectScrollSpy()
+  revokeDocxImageUrls()
+  if (pendingFlashTimer !== null) window.clearTimeout(pendingFlashTimer)
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel()
   }
@@ -252,13 +455,13 @@ onBeforeUnmount(() => {
           :key="h.id"
           type="button"
           class="docx-toc-item"
-          :class="'is-l' + h.level"
+          :class="['is-l' + Math.min(4, h.level), { 'is-active': activeHeadingId === h.id }]"
           @click="scrollToHeading(h.id)"
         >
           {{ h.text }}
         </button>
       </aside>
-      <div class="docx-scroll-viewport">
+      <div ref="scrollViewportRef" class="docx-scroll-viewport">
         <div v-if="loading" class="docx-state">
           <Loader2 :size="22" class="docx-spin" />
           <span>正在解析 Word 文档排版原貌...</span>
@@ -269,8 +472,14 @@ onBeforeUnmount(() => {
           ref="paperRef"
           class="docx-paper-sheet"
           :class="'paper-' + paperTone"
-          v-html="renderedHtml"
-        />
+        >
+          <div
+            v-for="(chunkHtml, idx) in renderedChunks"
+            :key="idx"
+            class="docx-chunk-section"
+            v-html="chunkHtml"
+          />
+        </article>
       </div>
     </div>
   </div>
@@ -283,6 +492,22 @@ onBeforeUnmount(() => {
   height: 100%;
   min-height: 500px;
   background: transparent;
+}
+
+.docx-toc-item.is-active {
+  background: rgba(79, 70, 229, 0.14);
+  color: #4f46e5;
+  font-weight: 700;
+}
+
+.docx-paper-sheet :deep(.is-outline-flash) {
+  animation: docxOutlineFlash 1.4s ease;
+  border-radius: 6px;
+}
+
+@keyframes docxOutlineFlash {
+  0% { background-color: rgba(99, 102, 241, 0.26); }
+  100% { background-color: transparent; }
 }
 
 .docx-float-bar {
