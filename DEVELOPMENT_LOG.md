@@ -82,8 +82,9 @@
   - **前端 `pdf.js` 原生 Range 流式加载与下载进度条（`frontend/`）**：
     - `PdfPreviewPane.vue` 新增 `streamUrl` 模式，通过 `pdfjs.getDocument({ url, httpHeaders, rangeChunkSize: 65536, disableAutoFetch: true, disableStream: false })` 实现按页 64 KB 分片流式加载（附 401 单飞刷新重试与实时字节/百分比进度提示），彻底消除低带宽下必须等整份 11 MB PDF 下完才能出第 1 页的卡顿；
     - `SourcePreviewWorkbench.vue` 与 `services/knowledge.ts`：PDF 原件直走 Range 流式预览，其余整包格式接入 `onDownloadProgress` 展示实时下载进度条与字节数。
-  - **Nginx 透传与全量 Gzip（`deploy/prod/nginx.prod.conf` & 云端 `/etc/nginx/sites-available/smlos`）**：
-    - 为 `/preview` 路径增设独立 `proxy_buffering off` 与 `Range`/`If-Range`/`If-None-Match` 透传块；云端宿主机 Nginx 开启 `gzip on; gzip_proxied any;`（含 `application/json` / JS / CSS）并热重载生效。
+  - **Nginx 透传、`.mjs` MIME 修复与全量 Gzip（`deploy/prod/nginx.prod.conf` & 云端 `/etc/nginx/sites-available/smlos`）**：
+    - 为 `/preview` 路径增设独立 `proxy_buffering off` 与 `Range`/`If-Range`/`If-None-Match` 透传块；云端宿主机 Nginx 开启 `gzip on; gzip_proxied any;`（含 `application/json` / JS / CSS）并热重载生效；
+    - 为 `^/assets/.*\.mjs$` 显式声明 `application/javascript` MIME，修复 `nginx:1.27-alpine` 默认将 `pdf.worker.min.mjs` 返为 `application/octet-stream` 导致浏览器在 `nosniff` 下拒绝加载 PDF Worker 的报错，并顺带开启对 1.27 MB Worker 的 Gzip 压缩。
   - **全栈与云端实测验收**：
     - 本地：`mvn package -DskipITs` **99 / 99 通过**（含新增 `parseSingleByteRange` 单测）、`npm --prefix frontend run build`（严格 `vue-tsc`）0 错误通过；
     - 云端（`120.26.141.112`）对 316 页 11 MB 真实 PDF 实测：`Range: bytes=0-65535` → **`HTTP 206`（65,536 B，427ms）**、`If-None-Match` → **`HTTP 304`（64ms）**、`/nodes` 响应头确认 **`Content-Encoding: gzip`**。
