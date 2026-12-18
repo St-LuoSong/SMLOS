@@ -22,6 +22,11 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-vue-next'
+import {
+  ACCESS_TOKEN_KEY,
+  notifyAuthExpired,
+  refreshAccessTokenSingleFlight,
+} from '@/services/http'
 import type {
   NormalizedRect,
   SourceAnnotationColor,
@@ -70,7 +75,8 @@ const HIGHLIGHT_COLORS: Array<{ key: SourceAnnotationColor; label: string; dot: 
 ]
 
 const props = defineProps<{
-  blob: Blob | null
+  blob?: Blob | null
+  streamUrl?: string | null
   filename: string
   targetPage?: number | null
   highlightPulseSeq?: number
@@ -118,6 +124,7 @@ const emit = defineEmits<{
 const pdfDocRef = shallowRef<any>(null)
 const pdfModuleRef = shallowRef<any>(null)
 const loading = ref(false)
+const loadingHint = ref('正在按页流式加载原件...')
 const loadError = ref<string | null>(null)
 const totalPages = ref(0)
 const currentPage = ref(1)
@@ -387,8 +394,68 @@ function computeAdaptiveScale(mode: PdfLayoutMode): number {
   return Math.max(0.75, Math.min(1.6, Number((Math.min(availWidth, 820) / baseW).toFixed(2))))
 }
 
-async function loadPdfBlob(blob: Blob) {
+function formatLoadedSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
+
+async function openPdfDocumentFromStream(pdfjs: any, url: string, allowRetry = true): Promise<any> {
+  let token = localStorage.getItem(ACCESS_TOKEN_KEY)
+  if (!token) {
+    token = await refreshAccessTokenSingleFlight()
+  }
+  if (!token) {
+    notifyAuthExpired()
+    throw new Error('登录状态已失效，请重新登录')
+  }
+
+  const loadingTask = pdfjs.getDocument({
+    url,
+    httpHeaders: { Authorization: `Bearer ${token}` },
+    rangeChunkSize: 65536,
+    disableAutoFetch: true,
+    disableStream: false,
+  })
+  loadingTask.onProgress = (progress: { loaded?: number; total?: number }) => {
+    const loaded = Number(progress?.loaded || 0)
+    const total = Number(progress?.total || 0)
+    if (loaded > 0) {
+      if (total > 0) {
+        const pct = Math.min(100, Math.round((loaded / total) * 100))
+        loadingHint.value = `按页分片流式加载中（已拉取 ${formatLoadedSize(loaded)} / ${formatLoadedSize(total)} · ${pct}%）...`
+      } else {
+        loadingHint.value = `按页分片流式加载中（已拉取 ${formatLoadedSize(loaded)}）...`
+      }
+    }
+  }
+  try {
+    return await loadingTask.promise
+  } catch (err: any) {
+    if (allowRetry && Number(err?.status) === 401) {
+      const refreshed = await refreshAccessTokenSingleFlight()
+      if (refreshed) {
+        return openPdfDocumentFromStream(pdfjs, url, false)
+      }
+      notifyAuthExpired()
+    }
+    throw err
+  }
+}
+
+async function loadPdfSource() {
+  const streamUrl = props.streamUrl?.trim() || ''
+  const blob = props.blob || null
+  if (!streamUrl && !blob) {
+    await destroyCurrentDocument()
+    totalPages.value = 0
+    return
+  }
+
   loading.value = true
+  loadingHint.value = streamUrl
+    ? '正在建立 HTTP 206 按页分片流，首屏仅加载目录与第 1 页...'
+    : '正在高保真解析并渲染原件页面...'
   loadError.value = null
   totalPages.value = 0
   await destroyCurrentDocument()
@@ -396,11 +463,16 @@ async function loadPdfBlob(blob: Blob) {
 
   try {
     const pdfjs = await ensurePdfjsLoaded()
-    const bytes = new Uint8Array(await blob.arrayBuffer())
-    if (gen !== activeRenderGeneration) return
-
-    const loadingTask = pdfjs.getDocument({ data: bytes })
-    const doc = await loadingTask.promise
+    let doc: any
+    if (streamUrl) {
+      doc = await openPdfDocumentFromStream(pdfjs, streamUrl, true)
+    } else if (blob) {
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      if (gen !== activeRenderGeneration) return
+      const loadingTask = pdfjs.getDocument({ data: bytes })
+      doc = await loadingTask.promise
+    }
+    if (!doc) return
     if (gen !== activeRenderGeneration) {
       await doc.destroy()
       return
@@ -1163,14 +1235,9 @@ function setupResizeWatcher() {
 }
 
 watch(
-  () => props.blob,
-  (blob) => {
-    if (blob) {
-      void loadPdfBlob(blob)
-    } else {
-      void destroyCurrentDocument()
-      totalPages.value = 0
-    }
+  () => [props.streamUrl, props.blob] as const,
+  () => {
+    void loadPdfSource()
   },
   { immediate: true },
 )
@@ -1450,7 +1517,7 @@ defineExpose({
         >
           <div v-if="loading" class="pdf-state-panel">
             <Loader2 :size="24" class="pdf-spin" />
-            <span>正在高保真解析并渲染原件页面...</span>
+            <span>{{ loadingHint }}</span>
           </div>
           <div v-else-if="loadError" class="pdf-state-panel is-error">{{ loadError }}</div>
 

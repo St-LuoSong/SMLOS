@@ -34,6 +34,7 @@ import SpreadsheetPreviewPane from './SpreadsheetPreviewPane.vue'
 const PptxPreviewPane = defineAsyncComponent(() => import('./PptxPreviewPane.vue'))
 import { extractApiError } from '@/services/http'
 import {
+  buildSourcePreviewStreamUrl,
   downloadKbSourceFile,
   explainPreviewCropVision,
   fetchKbSourceFileBlob,
@@ -121,6 +122,9 @@ const previewState = ref<
   'IDLE' | 'LOADING' | 'CONVERTING' | 'READY' | 'DOCX_HTML' | 'PPTX_NATIVE' | 'UNAVAILABLE'
 >('IDLE')
 const previewBlob = ref<Blob | null>(null)
+const pdfStreamUrl = ref<string | null>(null)
+const downloadProgressText = ref('')
+const downloadProgressPct = ref<number | null>(null)
 const docxFallbackBlob = ref<Blob | null>(null)
 const pptxFallbackBlob = ref<Blob | null>(null)
 const previewError = ref('')
@@ -224,10 +228,19 @@ async function tryLoadPptxNativeFallback(mySerial: number) {
   }
 }
 
+function formatDownloadSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
+
 async function loadPreview(serial?: number) {
   const mySerial = serial ?? ++loadSerial
   cleanupPreviewResources()
   previewBlob.value = null
+  pdfStreamUrl.value = null
+  downloadProgressText.value = ''
+  downloadProgressPct.value = null
   docxFallbackBlob.value = null
   pptxFallbackBlob.value = null
   textContent.value = ''
@@ -242,10 +255,32 @@ async function loadPreview(serial?: number) {
     return
   }
 
+  // 原生 PDF 直接走 HTTP 206 Range 分片流式预览，不再整包等待下载整份文件（300+ 页大文件在低带宽下可数秒首屏开屏）
+  if (fileExtLower.value === 'pdf') {
+    pdfStreamUrl.value = buildSourcePreviewStreamUrl(props.kbId, props.file.id)
+    previewState.value = 'READY'
+    return
+  }
+
   previewState.value = 'LOADING'
   activeAbortController = new AbortController()
   try {
-    const res = await fetchSourcePreviewBlob(props.kbId, props.file.id, activeAbortController.signal)
+    const res = await fetchSourcePreviewBlob(
+      props.kbId,
+      props.file.id,
+      activeAbortController.signal,
+      (loaded, total) => {
+        if (mySerial !== loadSerial) return
+        const totalHint = total > 0 ? total : Number(props.file.fileSizeBytes || 0)
+        if (totalHint > 0) {
+          const pct = Math.min(100, Math.round((loaded / totalHint) * 100))
+          downloadProgressPct.value = pct
+          downloadProgressText.value = `已加载 ${formatDownloadSize(loaded)} / ${formatDownloadSize(totalHint)} · ${pct}%`
+        } else if (loaded > 0) {
+          downloadProgressText.value = `已加载 ${formatDownloadSize(loaded)}...`
+        }
+      },
+    )
     if (mySerial !== loadSerial) return
 
     if (res.status === 'CONVERTING') {
@@ -645,6 +680,10 @@ defineExpose({
       <div v-if="previewState === 'LOADING'" class="spw-state-panel">
         <Loader2 :size="28" class="spw-spin is-accent" />
         <p class="spw-state-title">正在加载原件预览流...</p>
+        <p v-if="downloadProgressText" class="spw-state-desc">{{ downloadProgressText }}</p>
+        <div v-if="downloadProgressPct !== null" class="spw-progress-track">
+          <div class="spw-progress-fill" :style="{ width: `${downloadProgressPct}%` }" />
+        </div>
       </div>
 
       <div v-else-if="previewState === 'CONVERTING'" class="spw-state-panel">
@@ -741,10 +780,11 @@ defineExpose({
         "
       />
 
-      <!-- PDF / DOCX(PDF流) 统一无框 pdf.js 书籍阅读器预览 -->
+      <!-- PDF / DOCX(PDF流) 统一无框 pdf.js 书籍阅读器预览（PDF 原件原生 206 Range 按页流式加载） -->
       <PdfPreviewPane
-        v-else-if="previewKind === 'pdf' && previewBlob"
+        v-else-if="previewKind === 'pdf' && (pdfStreamUrl || previewBlob)"
         ref="pdfPaneRef"
+        :stream-url="pdfStreamUrl"
         :blob="previewBlob"
         :filename="file.originalFilename"
         :target-page="targetPage"
@@ -1184,6 +1224,22 @@ defineExpose({
   font-size: 13px;
   color: #64748b;
   line-height: 1.6;
+}
+
+.spw-progress-track {
+  width: 240px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.spw-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6366f1, #38bdf8);
+  transition: width 0.2s ease;
 }
 
 .spw-state-actions {

@@ -1051,10 +1051,16 @@ export type SourcePreviewFetchResult =
       statusCode: number
     }
 
+export function buildSourcePreviewStreamUrl(kbId: string, fileId: string): string {
+  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
+  return `${baseURL}/api/v1/knowledge-bases/${kbId}/files/${fileId}/preview`
+}
+
 export async function fetchSourcePreviewBlob(
   kbId: string,
   fileId: string,
   signal?: AbortSignal,
+  onProgress?: (loaded: number, total: number) => void,
 ): Promise<SourcePreviewFetchResult> {
   try {
     const resp = await http.get<Blob>(`/api/v1/knowledge-bases/${kbId}/files/${fileId}/preview`, {
@@ -1062,6 +1068,11 @@ export async function fetchSourcePreviewBlob(
       timeout: 120000,
       signal,
       validateStatus: (code) => code === 200 || code === 202,
+      onDownloadProgress: (evt) => {
+        if (onProgress) {
+          onProgress(evt.loaded || 0, evt.total || 0)
+        }
+      },
     })
     if (resp.status === 202) {
       const retryHeader = Number(resp.headers['retry-after'] || 3)

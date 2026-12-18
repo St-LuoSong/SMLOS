@@ -78,4 +78,23 @@ class Phase2HardeningTest {
         assertThat(conflict.getBody()).isNotNull();
         assertThat(conflict.getBody().code()).isEqualTo(40900);
     }
+
+    @Test
+    void sourcePreviewRangeHeaderParsingAnd206StreamingWorks() {
+        // 1. 合法区间解析
+        assertThat(SourcePreviewService.parseSingleByteRange("bytes=0-65535", 10_000_000L))
+                .containsExactly(0L, 65535L);
+        assertThat(SourcePreviewService.parseSingleByteRange("bytes=9990000-", 10_000_000L))
+                .containsExactly(9_990_000L, 9_999_999L);
+        assertThat(SourcePreviewService.parseSingleByteRange("bytes=-1024", 10_000_000L))
+                .containsExactly(9_998_976L, 9_999_999L);
+        // 超尾端自动夹紧至 totalLength - 1
+        assertThat(SourcePreviewService.parseSingleByteRange("bytes=9999000-20000000", 10_000_000L))
+                .containsExactly(9_999_000L, 9_999_999L);
+        // 非法或越界返回 null（触发 416）
+        assertThat(SourcePreviewService.parseSingleByteRange("bytes=10000000-10000010", 10_000_000L)).isNull();
+        assertThat(SourcePreviewService.parseSingleByteRange("bytes=500-100", 10_000_000L)).isNull();
+        assertThat(SourcePreviewService.parseSingleByteRange("bytes=0-10,20-30", 10_000_000L)).isNull();
+        assertThat(SourcePreviewService.parseSingleByteRange("items=0-10", 10_000_000L)).isNull();
+    }
 }

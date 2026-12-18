@@ -74,6 +74,20 @@
 
 ### 2026-12-18
 
+- **低带宽大 PDF 预览秒开三项优化（HTTP 206 Range 分片流 + 私有协商缓存 + 进度条 + Gzip）并同步更新云端**
+  - **后端 `HTTP 206 Range` 与 `ETag` 私有缓存（`backend/core-java/`）**：
+    - `MinioStorageService` 新增 `statObjectLength`、`statCachedPreviewLength` 与 `downloadRangeStream(offset, length)`，按需从 MinIO 精确读取请求字节分片；
+    - `SourcePreviewService` 新增 `openRange` 与 RFC 9110 `parseSingleByteRange`（支持 `bytes=start-end`/`start-`/`-suffix` 及越界 `416`）；
+    - `SourcePreviewController` 透出 `Accept-Ranges: bytes`、`Content-Range`、`ETag` 与 `Cache-Control: private, max-age=300, must-revalidate`（支持 `If-None-Match` 命中返回 `304 Not Modified`）。
+  - **前端 `pdf.js` 原生 Range 流式加载与下载进度条（`frontend/`）**：
+    - `PdfPreviewPane.vue` 新增 `streamUrl` 模式，通过 `pdfjs.getDocument({ url, httpHeaders, rangeChunkSize: 65536, disableAutoFetch: true, disableStream: false })` 实现按页 64 KB 分片流式加载（附 401 单飞刷新重试与实时字节/百分比进度提示），彻底消除低带宽下必须等整份 11 MB PDF 下完才能出第 1 页的卡顿；
+    - `SourcePreviewWorkbench.vue` 与 `services/knowledge.ts`：PDF 原件直走 Range 流式预览，其余整包格式接入 `onDownloadProgress` 展示实时下载进度条与字节数。
+  - **Nginx 透传与全量 Gzip（`deploy/prod/nginx.prod.conf` & 云端 `/etc/nginx/sites-available/smlos`）**：
+    - 为 `/preview` 路径增设独立 `proxy_buffering off` 与 `Range`/`If-Range`/`If-None-Match` 透传块；云端宿主机 Nginx 开启 `gzip on; gzip_proxied any;`（含 `application/json` / JS / CSS）并热重载生效。
+  - **全栈与云端实测验收**：
+    - 本地：`mvn package -DskipITs` **99 / 99 通过**（含新增 `parseSingleByteRange` 单测）、`npm --prefix frontend run build`（严格 `vue-tsc`）0 错误通过；
+    - 云端（`120.26.141.112`）对 316 页 11 MB 真实 PDF 实测：`Range: bytes=0-65535` → **`HTTP 206`（65,536 B，427ms）**、`If-None-Match` → **`HTTP 304`（64ms）**、`/nodes` 响应头确认 **`Content-Encoding: gzip`**。
+
 - **云端生产环境（`120.26.141.112`，2C 3.5G）平滑升级至 V2（`TASK-027` 阶段 2 收口，关闭 `ISSUE-006`）**
   - **备份与迁移演练**：云端执行完整 `mysqldump` 备份至 `/opt/smlos/backups/smlos_prod_clean_v7.sql.gz`（23 表），并在隔离临时库 `smlos_drill_v15` 上完成真实生产数据副本的 `V8`~`V15` 全量迁移演练（34 表，存量数据 100% 完好，零报错）。
   - **滚动平滑升级**：保留 MySQL / Valkey / Qdrant / MinIO / LiteLLM 全套基础设施与持久卷零停机，滚动重建 `ai-python`（非 root `smlos` 用户 + `wqy-zenhei.ttc` 中文字体）、`ai-worker`、`core-java`（自动执行 `V8`~`V15` + 14,930 词 ECDICT + 18 套文档模板 + 4 套试卷模板冷启入库）与 `web`（最新 V2 前端分包），48 秒内全部进入 `healthy`。

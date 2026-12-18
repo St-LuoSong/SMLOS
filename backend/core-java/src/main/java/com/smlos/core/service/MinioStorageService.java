@@ -10,6 +10,8 @@ import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
 import io.minio.Result;
+import io.minio.StatObjectArgs;
+import io.minio.StatObjectResponse;
 import io.minio.errors.ErrorResponseException;
 import io.minio.messages.Item;
 import org.slf4j.Logger;
@@ -81,6 +83,61 @@ public class MinioStorageService {
             log.warn("Preview storage unavailable for {}", key, ex);
         }
         throw BusinessException.internalError("预览存储暂不可用，请稍后重试");
+    }
+
+    /** 查询对象总字节数（用于 HTTP 206 Range 预览分片计算）。 */
+    public long statObjectLength(String bucket, String objectKey) {
+        try {
+            StatObjectResponse stat = minioClient.statObject(
+                    StatObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(objectKey)
+                            .build()
+            );
+            return stat != null ? stat.size() : -1L;
+        } catch (Exception ex) {
+            log.error("MinIO stat failed for bucket={} key={}", bucket, objectKey, ex);
+            throw BusinessException.notFound(40420, "对象存储中未找到该原始文件");
+        }
+    }
+
+    /** 查询缓存预览 PDF 总字节数；对象不存在返回 -1。 */
+    public long statCachedPreviewLength(String bucket, String key) {
+        try {
+            StatObjectResponse stat = minioClient.statObject(
+                    StatObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(key)
+                            .build()
+            );
+            return stat != null ? stat.size() : -1L;
+        } catch (ErrorResponseException ex) {
+            if ("NoSuchKey".equals(ex.errorResponse().code())) {
+                return -1L;
+            }
+            log.warn("Preview storage rejected stat for {}", key, ex);
+        } catch (Exception ex) {
+            log.warn("Preview storage unavailable for stat {}", key, ex);
+        }
+        throw BusinessException.internalError("预览存储暂不可用，请稍后重试");
+    }
+
+    /** 按字节范围（offset + length）从 MinIO 精确读取分片流，供 pdf.js HTTP 206 Range 流式预览使用。 */
+    public InputStream downloadRangeStream(String bucket, String objectKey, long offset, long length) {
+        try {
+            return minioClient.getObject(
+                    GetObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(objectKey)
+                            .offset(offset)
+                            .length(length)
+                            .build()
+            );
+        } catch (Exception ex) {
+            log.error("MinIO range download failed for bucket={} key={} offset={} len={}",
+                    bucket, objectKey, offset, length, ex);
+            throw BusinessException.notFound(40420, "对象存储中未找到该原始文件");
+        }
     }
 
     public InputStream downloadStream(String bucket, String objectKey) {
