@@ -1,3 +1,11 @@
+# Multi-stage build: 无需宿主机预先安装 JDK 21 / Maven 即可直接从源码构建生产 JAR
+FROM maven:3.9.9-eclipse-temurin-21-alpine AS builder
+WORKDIR /build
+COPY pom.xml /build/pom.xml
+RUN mvn -B -q dependency:go-offline
+COPY src /build/src
+RUN mvn -B -q package -DskipTests
+
 FROM eclipse-temurin:21-jre-alpine
 
 RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories \
@@ -7,7 +15,7 @@ RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
     && addgroup -S smlos && adduser -S smlos -G smlos
 
 WORKDIR /app
-COPY target/smlos-core-java-0.1.0-SNAPSHOT.jar /app/app.jar
+COPY --from=builder /build/target/smlos-core-java-*.jar /app/app.jar
 RUN chown -R smlos:smlos /app
 
 USER smlos

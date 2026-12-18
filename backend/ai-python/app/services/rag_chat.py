@@ -238,6 +238,70 @@ def _estimate_tokens(text: str) -> int:
     return max(1, int(len(text) / 2.2))
 
 
+async def rerank_hits_with_litellm(
+    query: str,
+    hits: list[dict[str, Any]],
+    *,
+    top_n: int,
+    rerank_provider: ProviderRuntime | None,
+) -> list[dict[str, Any]]:
+    """
+    可选 LiteLLM /v1/rerank 精排（支持 Cohere / Jina AI / 兼容 Reranker 网关）。
+    未配置、候选不足或上游异常时零感知优雅回退至原有混合 RRF 排序，绝不阻断问答主流程。
+    """
+    if rerank_provider is None or len(hits) < 2:
+        return hits[:top_n]
+
+    settings = get_settings()
+    url = f"{settings.litellm_base_url.rstrip('/')}/v1/rerank"
+    headers = {
+        "Authorization": f"Bearer {settings.litellm_master_key}",
+        "Content-Type": "application/json",
+    }
+    documents = [str(h.get("text") or "")[:1600] for h in hits]
+    payload: dict[str, Any] = {
+        "model": rerank_provider.litellm_model,
+        "query": query,
+        "documents": documents,
+        "top_n": min(max(1, top_n), len(hits)),
+    }
+    if rerank_provider.api_base:
+        payload["api_base"] = rerank_provider.api_base
+    if rerank_provider.api_key:
+        payload["api_key"] = rerank_provider.api_key
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0, trust_env=False) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+        if resp.status_code >= 400:
+            logger.warning("LiteLLM rerank rejected (%s), falling back to RRF order", resp.status_code)
+            return hits[:top_n]
+        data = resp.json()
+        results = data.get("results") or []
+        if not isinstance(results, list) or not results:
+            return hits[:top_n]
+
+        reranked: list[dict[str, Any]] = []
+        seen_idx: set[int] = set()
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            idx = item.get("index")
+            if not isinstance(idx, int) or idx < 0 or idx >= len(hits) or idx in seen_idx:
+                continue
+            seen_idx.add(idx)
+            cloned = dict(hits[idx])
+            rel_score = item.get("relevance_score")
+            if isinstance(rel_score, (int, float)):
+                cloned["rerank_score"] = round(float(rel_score), 4)
+                cloned["score"] = round(float(rel_score), 4)
+            reranked.append(cloned)
+        return reranked[:top_n] if reranked else hits[:top_n]
+    except Exception as exc:
+        logger.warning("LiteLLM rerank failed, falling back to RRF order: %s", exc)
+        return hits[:top_n]
+
+
 async def stream_rag_chat(
     *,
     query: str,
@@ -249,8 +313,9 @@ async def stream_rag_chat(
     top_k: int,
     chat_provider: ChatProviderRuntime,
     embedding_provider: ProviderRuntime | None,
+    rerank_provider: ProviderRuntime | None = None,
 ) -> AsyncIterator[str]:
-    """执行知识库混合检索并通过 LiteLLM 流式生成回答，输出内部标准 SSE 事件流。"""
+    """执行知识库混合检索（可选 LiteLLM Reranker 精排）并通过 LiteLLM 流式生成回答，输出内部标准 SSE 事件流。"""
     started = time.perf_counter()
     citations: list[dict[str, Any]] = []
     hit_texts: list[str] = []
@@ -259,18 +324,32 @@ async def stream_rag_chat(
     strict_refused = False
 
     if kb_id:
+        recall_k = min(18, max(top_k, top_k * 3)) if rerank_provider is not None else top_k
         try:
             raw_hits = await search_kb_chunks(
                 kb_id=kb_id,
                 query=query,
-                top_k=top_k,
+                top_k=recall_k,
                 embedding_provider=embedding_provider,
             )
         except Exception as exc:
             logger.warning("Qdrant search failed for kb_id=%s: %s", kb_id, exc)
             raw_hits = []
 
-        confident_hits = filter_confident_hits(query, raw_hits, max_citations=top_k)
+        confident_hits = filter_confident_hits(
+            query,
+            raw_hits,
+            max_citations=recall_k if rerank_provider is not None else top_k,
+        )
+        if rerank_provider is not None and len(confident_hits) >= 2:
+            confident_hits = await rerank_hits_with_litellm(
+                query,
+                confident_hits,
+                top_n=top_k,
+                rerank_provider=rerank_provider,
+            )
+        else:
+            confident_hits = confident_hits[:top_k]
         citations = build_citations(confident_hits)
         hit_texts = [str(h.get("text") or "") for h in confident_hits]
         kb_hit = len(citations) > 0

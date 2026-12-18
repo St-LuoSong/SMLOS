@@ -264,6 +264,7 @@ public class ChatService {
         }
         AiProviderService.ResolvedProviderRuntime chatRuntime = resolveChatProvider(currentUser, effectiveProviderId);
         AiProviderService.ResolvedProviderRuntime embeddingRuntime = tryResolveEmbeddingProvider(currentUser);
+        AiProviderService.ResolvedProviderRuntime rerankRuntime = tryResolveRerankProvider(currentUser);
 
         boolean effectiveStrictMode = req.strictKbMode() != null
                 ? req.strictKbMode()
@@ -321,7 +322,8 @@ public class ChatService {
                 effectiveEffort,
                 topK,
                 chatRuntime,
-                embeddingRuntime
+                embeddingRuntime,
+                rerankRuntime
         );
 
         SseEmitter emitter = new SseEmitter(300_000L);
@@ -521,6 +523,14 @@ public class ChatService {
         }
     }
 
+    private AiProviderService.ResolvedProviderRuntime tryResolveRerankProvider(AuthenticatedUser currentUser) {
+        try {
+            return aiProviderService.resolveRuntimeProvider(currentUser, "RERANKER", null, "RAG_RERANK");
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     private Map<String, Object> buildPythonRagPayload(
             String query,
             List<Map<String, String>> history,
@@ -530,7 +540,8 @@ public class ChatService {
             String reasoningEffort,
             int topK,
             AiProviderService.ResolvedProviderRuntime chatRuntime,
-            AiProviderService.ResolvedProviderRuntime embeddingRuntime
+            AiProviderService.ResolvedProviderRuntime embeddingRuntime,
+            AiProviderService.ResolvedProviderRuntime rerankRuntime
     ) {
         AiProviderConfig chatCfg = chatRuntime.config();
         Map<String, Object> chatProviderMap = new LinkedHashMap<>();
@@ -576,6 +587,13 @@ public class ChatService {
             embMap.put("api_base", embeddingRuntime.config().getBaseUrl());
             embMap.put("api_key", embeddingRuntime.decryptedApiKey());
             payload.put("embedding_provider", embMap);
+        }
+        if (rerankRuntime != null) {
+            Map<String, Object> rerankMap = new LinkedHashMap<>();
+            rerankMap.put("litellm_model", rerankRuntime.litellmModel());
+            rerankMap.put("api_base", rerankRuntime.config().getBaseUrl());
+            rerankMap.put("api_key", rerankRuntime.decryptedApiKey());
+            payload.put("rerank_provider", rerankMap);
         }
         return payload;
     }

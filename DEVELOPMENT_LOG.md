@@ -74,6 +74,16 @@
 
 ### 2026-12-18
 
+- **第三阶段演进：全栈接入 LiteLLM Reranker 精排、沙箱单测护城河与生产 Multi-Stage Docker 化（`docs/PROJECT_ANALYSIS.md` Phase 3）**
+  - **RAG 检索精排闭环（`backend/core-java/` & `backend/ai-python/`）**：
+    - `ChatService.java` 自动解析当前用户可用的默认 `RERANKER` Provider（Cohere / Jina AI / 兼容网关）并透传 `rerank_provider`；
+    - `rag_chat.py` 与 `app/main.py` 在配置 `RERANKER` 时自动扩大初筛召回（最多 18 条）并调用 LiteLLM `/v1/rerank` 重排至 `top_k`，上游未配置或异常时零感知降级回混合 RRF。
+  - **测试护城河补强（`backend/ai-python/tests/`）**：
+    - 新增 `test_office_preview.py`（5 项沙箱安全测试：ZIP 炸弹、VBA 宏、非超链接外部 SSRF `.rels`、加密压缩包、缺失核心部件与合法包放行）与 `test_rag_chat.py` Reranker 重排/异常降级单测。
+  - **生产容器化升级（`deploy/prod/` & `.dockerignore`）**：
+    - `Dockerfile.core-java` 与 `Dockerfile.web` 升级为 Multi-Stage 从源码构建（干净环境无需宿主机预装 JDK/Maven/Node）；`Dockerfile.ai-python` 切换为非 root 用户 `smlos`；`docker-compose.prod.yml` 统一缓存为 `valkey/valkey:8-alpine`、锁定 `qdrant/qdrant:v1.13.4` 并补齐 `minio-init` 自动建桶；同步刷新 `frontend/package-lock.json` 确保 Docker `npm ci` 一致性。
+  - **验收结果**：Python `pytest` **57 / 57 通过**、Java `mvn test` **98 / 98 通过**、Frontend `vue-tsc` 0 错误通过。
+
 - **第二阶段稳定性、数据一致性与性能重构落地（`docs/PROJECT_ANALYSIS.md` Phase 2）**
   - **Python 侧可靠性（`backend/ai-python/`）**：
     - `callback.py` 补齐指数退避重试（3 次重试 5xx/408/429/网络异常，不重试 4xx）；全 `app/` 12 处 `httpx.AsyncClient` 统一启用 `trust_env=False` 防止代理环境污染内网调用；

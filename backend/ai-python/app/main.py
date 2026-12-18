@@ -267,6 +267,7 @@ class RagChatStreamRequest(BaseModel):
     top_k: int = Field(default=6, ge=1, le=12)
     chat_provider: ChatProviderPayload
     embedding_provider: ProviderRuntimePayload | None = None
+    rerank_provider: ProviderRuntimePayload | None = None
 
 
 class ExamQuestionSpecPayload(BaseModel):
@@ -465,6 +466,15 @@ async def internal_rag_chat_stream(payload: RagChatStreamRequest) -> StreamingRe
         if payload.embedding_provider
         else None
     )
+    rerank_runtime = (
+        ProviderRuntime(
+            litellm_model=payload.rerank_provider.litellm_model,
+            api_base=payload.rerank_provider.api_base,
+            api_key=payload.rerank_provider.api_key,
+        )
+        if payload.rerank_provider
+        else None
+    )
     node_ctx = (
         KbNodeContext(
             node_id=payload.kb_node_context.node_id,
@@ -487,6 +497,7 @@ async def internal_rag_chat_stream(payload: RagChatStreamRequest) -> StreamingRe
         top_k=payload.top_k,
         chat_provider=chat_runtime,
         embedding_provider=emb_runtime,
+        rerank_provider=rerank_runtime,
     )
     return StreamingResponse(
         event_stream,

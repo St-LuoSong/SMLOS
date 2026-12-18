@@ -191,3 +191,50 @@ def test_rag_preserves_full_formatted_chunk_and_accepts_pure_semantic_hit():
     sys_prompt = msgs[0]["content"]
     assert "```python\ndef dijkstra(graph, start):" in sys_prompt
     assert "$$T(n) = O((V + E) \\log V)$$" in sys_prompt
+
+
+@pytest.mark.asyncio
+async def test_litellm_reranker_reorders_and_gracefully_falls_back(monkeypatch):
+    from app.services.parser import ProviderRuntime
+    from app.services.rag_chat import rerank_hits_with_litellm
+
+    hits = [
+        {"id": "h0", "score": 0.80, "text": "第一条普通背景介绍"},
+        {"id": "h1", "score": 0.60, "text": "第二条精准命中目标公式与推导"},
+        {"id": "h2", "score": 0.50, "text": "第三条无关补充"},
+    ]
+    provider = ProviderRuntime(litellm_model="jina_ai/jina-reranker-v2-base-multilingual")
+
+    class FakeOkResp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"results": [{"index": 1, "relevance_score": 0.96}, {"index": 0, "relevance_score": 0.71}]}
+
+    class FakeOkClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def post(self, _url, **_kwargs):
+            return FakeOkResp()
+
+    monkeypatch.setattr(rag_chat.httpx, "AsyncClient", FakeOkClient)
+    reordered = await rerank_hits_with_litellm("核心公式推导", hits, top_n=2, rerank_provider=provider)
+    assert [h["id"] for h in reordered] == ["h1", "h0"]
+    assert reordered[0]["rerank_score"] == 0.96
+
+    # 上游异常时优雅降级回原 RRF 顺序
+    class FakeFailClient(FakeOkClient):
+        async def post(self, _url, **_kwargs):
+            raise RuntimeError("rerank upstream timeout")
+
+    monkeypatch.setattr(rag_chat.httpx, "AsyncClient", FakeFailClient)
+    fallback = await rerank_hits_with_litellm("核心公式推导", hits, top_n=2, rerank_provider=provider)
+    assert [h["id"] for h in fallback] == ["h0", "h1"]

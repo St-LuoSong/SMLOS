@@ -11,7 +11,6 @@ scripts/
 **/.venv
 **/__pycache__
 **/*.pyc
-backend/core-java/src
+backend/core-java/target
 backend/ai-python/tests
-frontend/src
-frontend/public
+frontend/dist

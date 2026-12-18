@@ -34,11 +34,11 @@ services:
       start_period: 25s
 
   valkey:
-    image: redis:7-alpine
+    image: valkey/valkey:8-alpine
     container_name: smlos-valkey
     restart: unless-stopped
     command:
-      - redis-server
+      - valkey-server
       - --appendonly
       - "yes"
       - --maxmemory
@@ -52,13 +52,13 @@ services:
     networks:
       - smlos-net
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${VALKEY_PASSWORD:?required}", "ping"]
+      test: ["CMD", "valkey-cli", "-a", "${VALKEY_PASSWORD:?required}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.13.4
     container_name: smlos-qdrant
     restart: unless-stopped
     volumes:
@@ -88,6 +88,29 @@ services:
       interval: 10s
       timeout: 5s
       retries: 8
+
+  minio-init:
+    image: pgsty/mc:latest
+    container_name: smlos-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $${MINIO_ROOT_USER:-smlosadmin} $${MINIO_ROOT_PASSWORD};
+      mc mb --ignore-existing local/$${MINIO_BUCKET_RAW:-smlos-raw-files};
+      mc mb --ignore-existing local/$${MINIO_BUCKET_EXPORTS:-smlos-exports};
+      mc mb --ignore-existing local/$${MINIO_BUCKET_TEMP:-smlos-temp-chat};
+      exit 0;
+      "
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-smlosadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+      MINIO_BUCKET_RAW: ${MINIO_BUCKET_RAW:-smlos-raw-files}
+      MINIO_BUCKET_EXPORTS: ${MINIO_BUCKET_EXPORTS:-smlos-exports}
+      MINIO_BUCKET_TEMP: ${MINIO_BUCKET_TEMP:-smlos-temp-chat}
+    networks:
+      - smlos-net
 
   litellm:
     build:
