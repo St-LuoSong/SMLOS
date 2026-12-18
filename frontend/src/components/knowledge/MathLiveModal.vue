@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import katex from 'katex'
+import { renderSafeLatex } from '@/utils/markdown'
 import { Check, Sigma, Sparkles, X } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -36,16 +36,7 @@ const renderedPreviewHtml = computed(() => {
   if (!expr) {
     return '<span class="ml-empty-preview">在上方 MathLive 公式框或下方 LaTeX 源码中输入公式</span>'
   }
-  try {
-    return katex.renderToString(expr, {
-      displayMode: displayMode.value === 'block',
-      throwOnError: false,
-      strict: 'ignore',
-      trust: false,
-    })
-  } catch {
-    return `<code>${expr}</code>`
-  }
+  return renderSafeLatex(expr, displayMode.value === 'block')
 })
 
 async function ensureMathliveLoaded() {

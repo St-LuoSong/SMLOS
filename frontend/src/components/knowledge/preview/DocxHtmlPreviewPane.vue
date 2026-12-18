@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   Highlighter,
@@ -43,19 +43,25 @@ const renderedHtml = ref('')
 const headings = ref<DocxHeadingItem[]>([])
 const showToc = ref(false)
 const paperTone = ref<PaperTone>(props.isDark ? 'dark' : 'white')
+let convertToken = 0
 
 async function convertDocx(blob: Blob) {
+  const token = ++convertToken
   loading.value = true
   errorText.value = ''
   renderedHtml.value = ''
   headings.value = []
   try {
     const mammothMod: any = await import('mammoth')
+    if (token !== convertToken) return
     const mammoth = mammothMod.default || mammothMod
     const arrayBuffer = await blob.arrayBuffer()
+    if (token !== convertToken) return
     const result = await mammoth.convertToHtml({ arrayBuffer })
+    if (token !== convertToken) return
     renderedHtml.value = sanitizeRichHtml(result?.value || '<p>文档正文为空</p>')
     await nextTick()
+    if (token !== convertToken) return
     const extracted: DocxHeadingItem[] = []
     const els = paperRef.value?.querySelectorAll('h1, h2, h3') || []
     els.forEach((el, idx) => {
@@ -76,9 +82,13 @@ async function convertDocx(blob: Blob) {
       })),
     )
   } catch (err: any) {
-    errorText.value = err?.message || 'DOCX 文档排版渲染失败，请下载原件查看'
+    if (token === convertToken) {
+      errorText.value = err?.message || 'DOCX 文档排版渲染失败，请下载原件查看'
+    }
   } finally {
-    loading.value = false
+    if (token === convertToken) {
+      loading.value = false
+    }
   }
 }
 
@@ -148,6 +158,13 @@ watch(
     else if (!dark && paperTone.value === 'dark') paperTone.value = 'white'
   },
 )
+
+onBeforeUnmount(() => {
+  convertToken++
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel()
+  }
+})
 </script>
 
 <template>

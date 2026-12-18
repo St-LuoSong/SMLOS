@@ -130,14 +130,18 @@ function providerTypeLabel(type: ProviderType): string {
 }
 
 function handleProviderTypeChange(nextType: ProviderType) {
-  if (dialogMode.value === 'create') {
-    const preset = providerTypeOptions.find((t) => t.value === nextType)
-    if (preset) {
-      form.baseUrl = preset.defaultUrl
-      if (!form.modelName) {
-        form.modelName = preset.sampleModel
-      }
-    }
+  const preset = providerTypeOptions.find((t) => t.value === nextType)
+  if (!preset) return
+
+  const trimmedUrl = form.baseUrl.trim()
+  const isKnownPresetUrl =
+    !trimmedUrl || providerTypeOptions.some((opt) => opt.defaultUrl === trimmedUrl)
+
+  if (dialogMode.value === 'create' || isKnownPresetUrl) {
+    form.baseUrl = preset.defaultUrl
+  }
+  if (dialogMode.value === 'create' && !form.modelName.trim()) {
+    form.modelName = preset.sampleModel
   }
 }
 

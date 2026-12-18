@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import katex from 'katex'
+import { renderSafeLatex } from '@/utils/markdown'
 import {
   AlertTriangle,
   ArrowDown,
@@ -118,17 +118,7 @@ const activeSlide = computed<SlideCardItem | null>(
 )
 
 function renderFormulaHtml(latex: string): string {
-  const cleaned = (latex || '').trim()
-  if (!cleaned) return ''
-  try {
-    return katex.renderToString(cleaned, {
-      displayMode: true,
-      throwOnError: false,
-      strict: false,
-    })
-  } catch {
-    return cleaned
-  }
+  return renderSafeLatex(latex, true)
 }
 
 function layoutBadgeLabel(layout: SlideLayoutKind): string {

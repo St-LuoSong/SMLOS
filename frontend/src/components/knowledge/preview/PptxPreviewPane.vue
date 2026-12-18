@@ -313,23 +313,72 @@ function clampSlide(n: number): number {
 
 async function goToSlide(slideNo: number) {
   const safe = clampSlide(slideNo)
+  if (viewMode.value !== 'slide') {
+    await ensureSlideStageVisibleAndRendered(safe)
+    return
+  }
   currentSlide.value = safe
   emit('page-change', safe, totalSlides.value)
   await nextTick()
 
   if (props.renderSource === 'pdf') {
     await renderPdfSlidePage(safe)
-  } else if (pptxPreviewer) {
+  } else if (pptxPreviewer && pptxHostRef.value && pptxHostRef.value.childElementCount > 0) {
     try {
       pptxPreviewer.renderSingleSlide(safe - 1)
     } catch {
-      // ignore
+      if (props.blob) {
+        await reload()
+      }
     }
+  } else if (props.blob) {
+    await reload()
   }
 }
 
 function stepSlide(delta: -1 | 1) {
   void goToSlide(currentSlide.value + delta)
+}
+
+async function ensureSlideStageVisibleAndRendered(targetSlide?: number) {
+  viewMode.value = 'slide'
+  const safe = clampSlide(targetSlide ?? currentSlide.value)
+  currentSlide.value = safe
+  emit('page-change', safe, totalSlides.value)
+  await nextTick()
+
+  if (props.renderSource === 'pdf') {
+    if (pdfDoc) {
+      await renderPdfSlidePage(safe)
+    } else if (props.blob) {
+      await reload()
+    }
+    return
+  }
+
+  if (pptxPreviewer && pptxHostRef.value && pptxHostRef.value.childElementCount > 0) {
+    try {
+      pptxPreviewer.renderSingleSlide(safe - 1)
+    } catch {
+      if (props.blob) {
+        await reload()
+      }
+    }
+  } else if (props.blob) {
+    await reload()
+  }
+}
+
+function toggleOverviewMode() {
+  if (viewMode.value === 'slide') {
+    viewMode.value = 'filmstrip'
+  } else {
+    void ensureSlideStageVisibleAndRendered(currentSlide.value)
+  }
+}
+
+function selectSlideFromOverview(slideNo: number) {
+  void ensureSlideStageVisibleAndRendered(slideNo)
 }
 
 async function adjustZoom(delta: number) {
@@ -417,6 +466,7 @@ function handleKeydown(evt: KeyboardEvent) {
 async function reload() {
   const token = ++loadToken
   destroyEngines()
+  viewMode.value = 'slide'
   loading.value = true
   errorText.value = ''
   totalSlides.value = 0
@@ -531,7 +581,7 @@ defineExpose({
           class="pptx-pill-btn"
           :class="{ 'is-active': viewMode === 'filmstrip' }"
           title="在单页放映与全页总览间切换"
-          @click="viewMode = viewMode === 'slide' ? 'filmstrip' : 'slide'"
+          @click="toggleOverviewMode"
         >
           <Columns2 :size="13" />
           <span>{{ viewMode === 'slide' ? '总览' : '返回放映' }}</span>
@@ -606,58 +656,60 @@ defineExpose({
         <span>{{ errorText }}</span>
       </div>
 
-      <!-- 全页目录卡片总览视图 -->
-      <div v-else-if="viewMode === 'filmstrip'" class="pptx-overview-grid smlos-thin-scroll">
-        <button
-          v-for="s in slidesMeta"
-          :key="s.index"
-          type="button"
-          class="pptx-ov-card"
-          :class="{ 'is-active': s.index === currentSlide }"
-          @click="viewMode = 'slide'; goToSlide(s.index)"
-        >
-          <div class="pptx-ov-head">
-            <span class="pptx-ov-no">P{{ String(s.index).padStart(2, '0') }}</span>
-            <Maximize2 :size="12" class="pptx-ov-jump" />
-          </div>
-          <div class="pptx-ov-title">{{ s.title }}</div>
-          <p class="pptx-ov-snippet">{{ s.plainText.slice(0, 96) || '图形 / 视觉版式页' }}</p>
-        </button>
-      </div>
-
-      <!-- 单页 16:9 放映主舞台 -->
       <template v-else>
-        <button
-          v-if="totalSlides > 1"
-          type="button"
-          class="pptx-side-arrow is-prev"
-          :disabled="currentSlide <= 1"
-          title="上一页 (←)"
-          @click="stepSlide(-1)"
-        >
-          <ChevronLeft :size="20" />
-        </button>
-
-        <div class="pptx-canvas-center">
-          <div
-            class="pptx-frame-card"
-            :style="renderSource === 'pptx' ? { transform: `scale(${zoomFactor})`, transformOrigin: 'center center' } : undefined"
+        <!-- 全页目录卡片总览视图（与单页舞台通过 v-show 共存，防止卸载 pptx-preview 挂载容器导致切回空白） -->
+        <div v-show="viewMode === 'filmstrip'" class="pptx-overview-grid smlos-thin-scroll">
+          <button
+            v-for="s in slidesMeta"
+            :key="s.index"
+            type="button"
+            class="pptx-ov-card"
+            :class="{ 'is-active': s.index === currentSlide }"
+            @click="selectSlideFromOverview(s.index)"
           >
-            <canvas v-if="renderSource === 'pdf'" ref="pdfCanvasRef" class="pptx-pdf-canvas" />
-            <div v-else ref="pptxHostRef" class="pptx-native-host" />
-          </div>
+            <div class="pptx-ov-head">
+              <span class="pptx-ov-no">P{{ String(s.index).padStart(2, '0') }}</span>
+              <Maximize2 :size="12" class="pptx-ov-jump" />
+            </div>
+            <div class="pptx-ov-title">{{ s.title }}</div>
+            <p class="pptx-ov-snippet">{{ s.plainText.slice(0, 96) || '图形 / 视觉版式页' }}</p>
+          </button>
         </div>
 
-        <button
-          v-if="totalSlides > 1"
-          type="button"
-          class="pptx-side-arrow is-next"
-          :disabled="currentSlide >= totalSlides"
-          title="下一页 (→)"
-          @click="stepSlide(1)"
-        >
-          <ChevronRight :size="20" />
-        </button>
+        <!-- 单页 16:9 放映主舞台（始终保活在 DOM 中，切回总览秒现且不丢失渲染实例） -->
+        <div v-show="viewMode === 'slide'" class="pptx-slide-stage-body">
+          <button
+            v-if="totalSlides > 1"
+            type="button"
+            class="pptx-side-arrow is-prev"
+            :disabled="currentSlide <= 1"
+            title="上一页 (←)"
+            @click="stepSlide(-1)"
+          >
+            <ChevronLeft :size="20" />
+          </button>
+
+          <div class="pptx-canvas-center">
+            <div
+              class="pptx-frame-card"
+              :style="renderSource === 'pptx' ? { transform: `scale(${zoomFactor})`, transformOrigin: 'center center' } : undefined"
+            >
+              <canvas v-if="renderSource === 'pdf'" ref="pdfCanvasRef" class="pptx-pdf-canvas" />
+              <div v-else ref="pptxHostRef" class="pptx-native-host" />
+            </div>
+          </div>
+
+          <button
+            v-if="totalSlides > 1"
+            type="button"
+            class="pptx-side-arrow is-next"
+            :disabled="currentSlide >= totalSlides"
+            title="下一页 (→)"
+            @click="stepSlide(1)"
+          >
+            <ChevronRight :size="20" />
+          </button>
+        </div>
       </template>
     </div>
 
@@ -842,6 +894,14 @@ defineExpose({
   justify-content: center;
   overflow: auto;
   padding: 8px 46px;
+}
+
+.pptx-slide-stage-body {
+  width: 100%;
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .pptx-canvas-center {

@@ -72,6 +72,17 @@
 
 ## 2. 已完成任务记录（Changelog）
 
+### 2026-12-18
+
+- **前端四阶段本地安全与可维护性加固（`docs/LOCAL_HARDENING_PLAN.md`）+ PPT 总览/AI 表单 Bug 修复**
+  - **紧急交互修复**：
+    - 修复 `PptxPreviewPane.vue` 点击「总览」再切回放映时 `v-else-if` 销毁 `pptx-preview` 挂载宿主导致页面永久空白的 Bug（改为 `v-show` 保活切换 + 切回自动重绘/自愈 + `reload()` 复位放映态）；
+    - 修复 `ProviderCenterView.vue` 编辑态切换厂商协议时未同步替换其他厂商预设 `baseUrl` 导致请求误发 `api.openai.com` 报 `HTTP 401` 的交互缺陷。
+  - **步骤 1（P0 安全加固）**：引入 `dompurify` 收口加固 `frontend/src/utils/markdown.ts` 的 `sanitizeRichHtml`、`renderSafeMarkdown` 与新增 `renderSafeLatex`（含协议/样式/按钮严格白名单 Hook），并封堵 `MathLiveModal.vue` 与 `SlideDeckEditor.vue` 两处公式回退直出 XSS 漏洞。
+  - **步骤 2（P1 死代码清理 + 卸载核查 + Vite 分包）**：删除 0 引用历史组件 `KnowledgeDocEditor.vue`（2,456 行）与 `KnowledgeTreeWorkbench.vue`（1,559 行）；补齐 `DocxHtmlPreviewPane.vue` `onBeforeUnmount` 语音清理与 `convertToken` 防竞态；在 `frontend/vite.config.ts` 增加零循环依赖 `manualChunks`（`index` 主包 `1,186 kB → 39.5 kB`，`DashboardView` `1,161 kB → 31.7 kB`，`KnowledgeDetailView` `680 kB → 208.5 kB`）。
+  - **步骤 3 & 4（P2 样式外置与核心组件解耦）**：外置 `ExamCenterView.vue`（-51%）、`ExamTakingView.vue`（-50%）、`KnowledgeListView.vue`（-49%）样式至 `src/styles/pages/`；抽离 `DualTrackContextMenu.vue` 并外置 `DualTrackWorkbench.vue`（-38%）、`TiptapNodeEditor.vue`（-36%）、`PdfPreviewPane.vue`（-29%）样式至 `src/styles/components/`。
+  - **验收结果**：`npm --prefix frontend run build`（含严格 `vue-tsc -p tsconfig.app.json --noEmit`）0 错误通过。
+
 ### 2026-12-17
 
 - **首页 Dashboard 英语学习板块、顶部导航栏升级与全角色 RBAC 越权 E2E 回归（`TASK-027` 阶段 1）**

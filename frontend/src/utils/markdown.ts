@@ -1,3 +1,4 @@
+import DOMPurify, { type Config as DomPurifyConfig } from 'dompurify'
 import katex from 'katex'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
@@ -685,7 +686,27 @@ function renderSafeMarkdownInternal(
   closeLists()
   closeQuote()
 
-  return html.join('\n')
+  return sanitizeMarkdownOutputHtml(html.join('\n'))
+}
+
+/**
+ * 安全渲染单条 LaTeX 公式（供 MathLiveModal、SlideDeckEditor 等独立公式预览复用）。
+ * 强制 trust: false、catch 分支 HTML 转义，并经 DOMPurify 白名单兜底，杜绝公式报错回退直出 XSS。
+ */
+export function renderSafeLatex(latex: string, displayMode = true): string {
+  const cleaned = (latex || '').trim()
+  if (!cleaned) return ''
+  try {
+    const rendered = katex.renderToString(cleaned, {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+    })
+    return sanitizeRichHtml(rendered)
+  } catch {
+    return `<code>${escapeHtml(cleaned)}</code>`
+  }
 }
 
 /**
@@ -797,6 +818,7 @@ const RICH_HTML_ALLOWED_TAGS = new Set([
   'munderover',
   'mpadded',
   'mstyle',
+  'menclose',
   'annotation',
   'svg',
   'path',
@@ -829,7 +851,9 @@ const RICH_HTML_ALLOWED_ATTRS = new Set([
   'encoding',
   'xmlns',
   'viewbox',
+  'viewBox',
   'preserveaspectratio',
+  'preserveAspectRatio',
   'd',
   'fill',
   'stroke',
@@ -857,6 +881,95 @@ const RICH_HTML_ALLOWED_ATTRS = new Set([
   'data-latex',
   'data-block',
 ])
+
+const MARKDOWN_OUTPUT_ALLOWED_TAGS = [...Array.from(RICH_HTML_ALLOWED_TAGS), 'button']
+const MARKDOWN_OUTPUT_ALLOWED_ATTRS = [...Array.from(RICH_HTML_ALLOWED_ATTRS), 'type', 'aria-label']
+
+const RICH_HTML_PURIFY_CONFIG: DomPurifyConfig = {
+  ALLOWED_TAGS: Array.from(RICH_HTML_ALLOWED_TAGS),
+  ALLOWED_ATTR: Array.from(RICH_HTML_ALLOWED_ATTRS),
+  FORBID_TAGS: Array.from(RICH_HTML_DROP_TAGS),
+  ALLOW_DATA_ATTR: false,
+  KEEP_CONTENT: true,
+}
+
+const MARKDOWN_OUTPUT_PURIFY_CONFIG: DomPurifyConfig = {
+  ALLOWED_TAGS: MARKDOWN_OUTPUT_ALLOWED_TAGS,
+  ALLOWED_ATTR: MARKDOWN_OUTPUT_ALLOWED_ATTRS,
+  FORBID_TAGS: Array.from(RICH_HTML_DROP_TAGS),
+  ALLOW_DATA_ATTR: false,
+  KEEP_CONTENT: true,
+}
+
+let purifyHooksInstalled = false
+
+function ensureDomPurifyHooks() {
+  if (purifyHooksInstalled || typeof window === 'undefined') return
+  DOMPurify.removeAllHooks()
+
+  DOMPurify.addHook('uponSanitizeAttribute', (_node, data) => {
+    const attrName = (data.attrName || '').toLowerCase()
+    if (attrName.startsWith('on')) {
+      data.keepAttr = false
+      return
+    }
+    if (attrName === 'href') {
+      if (!isSafeRichUrl(data.attrValue || '', true)) {
+        data.keepAttr = false
+      }
+      return
+    }
+    if (attrName === 'src' || attrName === 'data-auth-src') {
+      if (!isSafeRichUrl(data.attrValue || '', false)) {
+        data.keepAttr = false
+      }
+      return
+    }
+    if (attrName === 'style') {
+      const safeStyle = sanitizeInlineStyle(data.attrValue || '')
+      if (!safeStyle) {
+        data.keepAttr = false
+      } else {
+        data.attrValue = safeStyle
+      }
+      return
+    }
+    if (attrName === 'target') {
+      const val = (data.attrValue || '').toLowerCase()
+      if (val !== '_blank' && val !== '_self') {
+        data.keepAttr = false
+      }
+    }
+  })
+
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (!('tagName' in node) || typeof node.tagName !== 'string') return
+    const tag = node.tagName.toLowerCase()
+    if (tag === 'a' && node.getAttribute('href')) {
+      node.setAttribute('rel', 'noopener noreferrer')
+    }
+    if (tag === 'button') {
+      const isAllowedUiButton =
+        node.hasAttribute('data-copy-code') || node.hasAttribute('data-cite-index')
+      if (!isAllowedUiButton) {
+        node.parentNode?.removeChild(node)
+      } else {
+        node.setAttribute('type', 'button')
+      }
+    }
+  })
+
+  purifyHooksInstalled = true
+}
+
+function sanitizeMarkdownOutputHtml(renderedHtml: string): string {
+  if (!renderedHtml) return ''
+  if (typeof window === 'undefined' || !DOMPurify.isSupported) {
+    return renderedHtml
+  }
+  ensureDomPurifyHooks()
+  return String(DOMPurify.sanitize(renderedHtml, MARKDOWN_OUTPUT_PURIFY_CONFIG))
+}
 
 function isSafeRichUrl(rawUrl: string, allowHash = false): boolean {
   const cleaned = rawUrl.replace(/[\u0000-\u0020]+/g, '').toLowerCase()
@@ -893,72 +1006,15 @@ function sanitizeInlineStyle(rawStyle: string): string {
 }
 
 /**
- * 基于浏览器原生 DOMParser 的富文本白名单 XSS 清洗器（用于清洗本地修订草稿与可编辑画布 HTML）。
- * 彻底剥离 script/iframe/事件处理器 on* / 危险协议与 CSS 注入，同时保留排版、表格、图片与 KaTeX 公式结构。
+ * 基于 DOMPurify 的富文本白名单 XSS 清洗器（用于清洗 DOCX 预览、富文本草稿与受信任 HTML 片段）。
+ * 抵御 mXSS / 命名空间绕过，彻底剥离 script/iframe/事件处理器 on* / 危险协议与 CSS 注入，
+ * 同时保留排版、表格、图片、站内鉴权资源 data-auth-src 与 KaTeX 公式结构。
  */
 export function sanitizeRichHtml(rawHtml: string): string {
   if (!rawHtml) return ''
-  if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
+  if (typeof window === 'undefined' || !DOMPurify.isSupported) {
     return escapeHtml(rawHtml)
   }
-  const parser = new DOMParser()
-  const doc = parser.parseFromString(rawHtml, 'text/html')
-
-  const cleanNode = (node: Node) => {
-    const children = Array.from(node.childNodes)
-    for (const child of children) {
-      if (child.nodeType === Node.COMMENT_NODE) {
-        child.parentNode?.removeChild(child)
-        continue
-      }
-      if (child.nodeType !== Node.ELEMENT_NODE) {
-        continue
-      }
-      const el = child as Element
-      const tag = el.tagName.toLowerCase()
-      if (RICH_HTML_DROP_TAGS.has(tag)) {
-        el.parentNode?.removeChild(el)
-        continue
-      }
-      if (!RICH_HTML_ALLOWED_TAGS.has(tag)) {
-        // 未知标签展开其子节点（先清洗子节点再提升）
-        cleanNode(el)
-        while (el.firstChild) {
-          el.parentNode?.insertBefore(el.firstChild, el)
-        }
-        el.parentNode?.removeChild(el)
-        continue
-      }
-
-      for (const attr of Array.from(el.attributes)) {
-        const attrName = attr.name.toLowerCase()
-        if (attrName.startsWith('on') || !RICH_HTML_ALLOWED_ATTRS.has(attrName)) {
-          el.removeAttribute(attr.name)
-          continue
-        }
-        if (attrName === 'href') {
-          if (!isSafeRichUrl(attr.value, true)) {
-            el.removeAttribute(attr.name)
-          } else {
-            el.setAttribute('rel', 'noopener noreferrer')
-          }
-        } else if (attrName === 'src' || attrName === 'data-auth-src') {
-          if (!isSafeRichUrl(attr.value, false)) {
-            el.removeAttribute(attr.name)
-          }
-        } else if (attrName === 'style') {
-          const safeStyle = sanitizeInlineStyle(attr.value)
-          if (safeStyle) {
-            el.setAttribute('style', safeStyle)
-          } else {
-            el.removeAttribute('style')
-          }
-        }
-      }
-      cleanNode(el)
-    }
-  }
-
-  cleanNode(doc.body)
-  return doc.body.innerHTML
+  ensureDomPurifyHooks()
+  return String(DOMPurify.sanitize(rawHtml, RICH_HTML_PURIFY_CONFIG))
 }
