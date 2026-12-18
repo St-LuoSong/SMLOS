@@ -44,6 +44,23 @@ async function refreshAccessToken(): Promise<string | null> {
   }
 }
 
+export async function refreshAccessTokenSingleFlight(): Promise<string | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = refreshAccessToken().finally(() => {
+      refreshInFlight = null
+    })
+  }
+  return refreshInFlight
+}
+
+export function notifyAuthExpired(): void {
+  localStorage.removeItem(ACCESS_TOKEN_KEY)
+  localStorage.removeItem(REFRESH_TOKEN_KEY)
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT))
+  }
+}
+
 http.interceptors.request.use((config) => {
   const token = localStorage.getItem(ACCESS_TOKEN_KEY)
   if (token && !config.headers.Authorization) {
@@ -66,19 +83,12 @@ http.interceptors.response.use(
 
     if (status === 401 && originalRequest && !originalRequest._retry && !isAuthEndpoint) {
       originalRequest._retry = true
-      if (!refreshInFlight) {
-        refreshInFlight = refreshAccessToken().finally(() => {
-          refreshInFlight = null
-        })
-      }
-      const nextToken = await refreshInFlight
+      const nextToken = await refreshAccessTokenSingleFlight()
       if (nextToken) {
         originalRequest.headers.Authorization = `Bearer ${nextToken}`
         return http(originalRequest)
       }
-      localStorage.removeItem(ACCESS_TOKEN_KEY)
-      localStorage.removeItem(REFRESH_TOKEN_KEY)
-      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT))
+      notifyAuthExpired()
     }
 
     return Promise.reject(error)

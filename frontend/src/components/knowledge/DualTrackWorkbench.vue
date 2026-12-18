@@ -33,7 +33,9 @@ import type { PdfOutlineNode } from '@/components/knowledge/preview/PdfPreviewPa
 import SourcePreviewWorkbench, {
   type CompanionTab,
 } from '@/components/knowledge/preview/SourcePreviewWorkbench.vue'
-import TiptapNodeEditor from '@/components/knowledge/TiptapNodeEditor.vue'
+const TiptapNodeEditor = defineAsyncComponent(
+  () => import('@/components/knowledge/TiptapNodeEditor.vue'),
+)
 import type { NativeDocFormat } from '@/utils/nativeDocConverters'
 
 const UniverSpreadsheetEditor = defineAsyncComponent(

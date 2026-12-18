@@ -1,4 +1,10 @@
-import { ACCESS_TOKEN_KEY, http, type ApiEnvelope } from './http'
+import {
+  ACCESS_TOKEN_KEY,
+  http,
+  notifyAuthExpired,
+  refreshAccessTokenSingleFlight,
+  type ApiEnvelope,
+} from './http'
 
 export interface ChatCitationItem {
   index: number
@@ -171,21 +177,36 @@ export async function streamChatMessage(
   },
 ): Promise<void> {
   const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-  const token = localStorage.getItem(ACCESS_TOKEN_KEY)
+  let token = localStorage.getItem(ACCESS_TOKEN_KEY)
   if (!token) {
+    token = await refreshAccessTokenSingleFlight()
+  }
+  if (!token) {
+    notifyAuthExpired()
     throw new ChatStreamError('登录状态已失效，请重新登录', 401, 40100)
   }
 
-  const response = await fetch(`${baseURL}/api/v1/chat/sessions/${sessionId}/messages/stream`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream, application/json',
-    },
-    body: JSON.stringify(payload),
-    signal: handlers.signal,
-  })
+  const doStreamFetch = (authToken: string) =>
+    fetch(`${baseURL}/api/v1/chat/sessions/${sessionId}/messages/stream`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: handlers.signal,
+    })
+
+  let response = await doStreamFetch(token)
+  if (response.status === 401) {
+    const refreshed = await refreshAccessTokenSingleFlight()
+    if (refreshed) {
+      response = await doStreamFetch(refreshed)
+    } else {
+      notifyAuthExpired()
+    }
+  }
 
   if (!response.ok) {
     let errMsg = `请求失败（HTTP ${response.status}）`

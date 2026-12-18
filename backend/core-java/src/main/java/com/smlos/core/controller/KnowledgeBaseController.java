@@ -133,9 +133,16 @@ public class KnowledgeBaseController {
                 .filename(downloaded.filename(), StandardCharsets.UTF_8)
                 .build();
 
+        MediaType mediaType;
+        try {
+            mediaType = MediaType.parseMediaType(downloaded.mimeType());
+        } catch (Exception ignored) {
+            mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        }
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
-                .contentType(MediaType.parseMediaType(downloaded.mimeType()));
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(mediaType);
         if (downloaded.contentLength() >= 0) {
             builder.contentLength(downloaded.contentLength());
         }
@@ -323,6 +330,7 @@ public class KnowledgeBaseController {
                 knowledgeDocumentService.openKbImage(currentUser, kbId, imageId);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache().cachePrivate())
+                .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.parseMediaType(image.mimeType()))
                 .body(new InputStreamResource(image.stream()));
     }
@@ -338,6 +346,7 @@ public class KnowledgeBaseController {
                 knowledgeDocumentService.openParsedAsset(currentUser, kbId, fileId, assetName);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePrivate())
+                .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.parseMediaType(asset.mimeType()))
                 .body(new InputStreamResource(asset.stream()));
     }

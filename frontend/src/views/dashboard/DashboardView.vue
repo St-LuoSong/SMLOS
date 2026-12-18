@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+
+echarts.use([LineChart, BarChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 import {
   AlertTriangle,
   ArrowRight,
@@ -118,13 +123,13 @@ const vocabWeekStrip = computed(() => {
   return days.slice(-7)
 })
 
-// 迷你柱状图高度（优先使用真实近期答题数，无数据时展示平稳基线）
+// 迷你柱状图高度（使用真实近期答题数；无数据时展示均匀低平空基线，不伪造波动）
 const miniBarHeights = computed<number[]>(() => {
   const pts = diagnosis.value?.scoreTrend || []
-  if (pts.length === 0) return [28, 42, 36, 52, 46]
+  if (pts.length === 0) return [14, 14, 14, 14, 14]
   const slice = pts.slice(-5)
   const maxVal = Math.max(1, ...slice.map((p) => p.answeredCount || 1))
-  const heights = slice.map((p) => Math.max(22, Math.round(((p.answeredCount || 1) / maxVal) * 100)))
+  const heights = slice.map((p) => Math.max(18, Math.round(((p.answeredCount || 0) / maxVal) * 100)))
   while (heights.length < 5) {
     heights.unshift(24)
   }

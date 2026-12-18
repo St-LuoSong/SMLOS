@@ -89,10 +89,10 @@ def select_target_pages(
     if lo > hi:
         lo, hi = hi, lo
 
-    if only_complex and complex_pages:
-        selected = sorted({p for p in complex_pages if lo <= p <= hi})
-        if selected:
-            return selected
+    if only_complex:
+        if not complex_pages:
+            return []
+        return sorted({p for p in complex_pages if lo <= p <= hi})
     return list(range(lo, hi + 1))
 
 
@@ -293,7 +293,7 @@ async def enhance_pdf_pages_with_vision(
     total_count = len(page_images)
     cancelled = False
 
-    async with httpx.AsyncClient(timeout=75.0) as client:
+    async with httpx.AsyncClient(timeout=75.0, trust_env=False) as client:
         async def _worker(pno: int, img_bytes: bytes) -> None:
             nonlocal done_count, cancelled
             if cancelled:
@@ -398,7 +398,7 @@ async def explain_crop_with_vision(
 
     url = f"{settings.litellm_base_url.rstrip('/')}/v1/chat/completions"
     headers = {"Authorization": f"Bearer {settings.litellm_master_key}"}
-    async with httpx.AsyncClient(timeout=70.0) as client:
+    async with httpx.AsyncClient(timeout=70.0, trust_env=False) as client:
         resp = await client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         data = resp.json()

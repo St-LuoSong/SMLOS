@@ -560,6 +560,7 @@ async function renderPage(pageNo: number, force = false) {
     if (gen !== activeRenderGeneration) return
 
     renderedScaleByPage.set(pageNo, targetScale)
+    evictOffscreenPdfPages(currentPage.value || pageNo)
 
     if (textLayerEl) {
       textLayerEl.innerHTML = ''
@@ -583,6 +584,31 @@ async function renderPage(pageNo: number, force = false) {
   } catch (err: any) {
     if (err?.name !== 'RenderingCancelledException') {
       console.warn(`Render PDF page ${pageNo} failed:`, err)
+    }
+  }
+}
+
+const MAX_RENDERED_PDF_CANVASES = 26
+
+function evictOffscreenPdfPages(anchorPage: number) {
+  if (renderedScaleByPage.size <= MAX_RENDERED_PDF_CANVASES) return
+  const candidates = Array.from(renderedScaleByPage.keys())
+    .filter((p) => Math.abs(p - anchorPage) > 10)
+    .sort((a, b) => Math.abs(b - anchorPage) - Math.abs(a - anchorPage))
+
+  for (const pageNo of candidates) {
+    if (renderedScaleByPage.size <= MAX_RENDERED_PDF_CANVASES) break
+    const task = activeRenderTasks.get(pageNo)
+    if (task) continue
+    renderedScaleByPage.delete(pageNo)
+    const canvas = canvasRefs.get(pageNo)
+    if (canvas) {
+      canvas.width = 0
+      canvas.height = 0
+    }
+    const textLayerEl = textLayerRefs.get(pageNo)
+    if (textLayerEl) {
+      textLayerEl.innerHTML = ''
     }
   }
 }

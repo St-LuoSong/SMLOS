@@ -196,6 +196,7 @@ const resolvingConflict = ref(false)
 let autoSaveTimer: number | null = null
 let heartbeatTimer: number | null = null
 let suppressDirty = false
+let loadSerial = 0
 
 const otherActiveEditors = computed(() =>
   activeEditors.value.filter((item) => !item.self),
@@ -316,9 +317,11 @@ async function appendMarkdownBlock(markdown: string) {
 const isInTable = computed(() => Boolean(editor.value?.isActive('table')))
 
 async function loadDocument() {
+  const serial = ++loadSerial
   loadingDoc.value = true
   try {
     const detail = await fetchNodeDocument(props.kbId, props.nodeId)
+    if (serial !== loadSerial) return
     applyServerDocument(detail)
     void sendHeartbeat()
   } catch (error) {
@@ -837,7 +840,14 @@ watch(showMarkdownPreview, async (open) => {
 
 watch(
   () => props.nodeId,
-  () => {
+  (_nextId, prevId) => {
+    if (autoSaveTimer !== null) {
+      window.clearTimeout(autoSaveTimer)
+      autoSaveTimer = null
+    }
+    if (prevId && prevId !== props.nodeId) {
+      void releaseNodeEditingHeartbeat(props.kbId, prevId).catch(() => {})
+    }
     void loadDocument()
   },
 )

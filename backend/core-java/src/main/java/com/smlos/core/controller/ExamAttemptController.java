@@ -99,6 +99,7 @@ public class ExamAttemptController {
         ExamAttemptService.HandwritingDownload dl = attemptService.openHandwritingImage(currentUser, attemptId, questionId);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType(dl.contentType()));
+        headers.set("X-Content-Type-Options", "nosniff");
         headers.setContentDisposition(ContentDisposition.inline().filename(dl.filename(), StandardCharsets.UTF_8).build());
         return ResponseEntity.ok().headers(headers).body(new InputStreamResource(dl.stream()));
     }

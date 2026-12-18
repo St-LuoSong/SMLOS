@@ -1,4 +1,10 @@
-import { ACCESS_TOKEN_KEY, http, type ApiEnvelope } from './http'
+import {
+  ACCESS_TOKEN_KEY,
+  http,
+  notifyAuthExpired,
+  refreshAccessTokenSingleFlight,
+  type ApiEnvelope,
+} from './http'
 
 export interface AsyncTaskItem {
   id: string
@@ -103,7 +109,7 @@ async function runSharedTaskStream(gen: number) {
     const controller = new AbortController()
     sharedController = controller
     try {
-      const resp = await fetch(`${baseURL}/api/v1/tasks/stream`, {
+      let resp = await fetch(`${baseURL}/api/v1/tasks/stream`, {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -111,6 +117,23 @@ async function runSharedTaskStream(gen: number) {
         },
         signal: controller.signal,
       })
+      if (resp.status === 401) {
+        const refreshed = await refreshAccessTokenSingleFlight()
+        if (refreshed && sharedRunning && gen === sharedGeneration) {
+          resp = await fetch(`${baseURL}/api/v1/tasks/stream`, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${refreshed}`,
+              Accept: 'text/event-stream',
+            },
+            signal: controller.signal,
+          })
+        } else {
+          notifyAuthExpired()
+          notifySharedConnection(false)
+          break
+        }
+      }
       if (!resp.ok || !resp.body) {
         throw new Error(`SSE status ${resp.status}`)
       }

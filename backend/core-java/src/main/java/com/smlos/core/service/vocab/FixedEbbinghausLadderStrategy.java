@@ -73,8 +73,8 @@ public class FixedEbbinghausLadderStrategy implements VocabScheduleStrategy {
                 requeueInSession = false;
             }
             case "FUZZY" -> {
-                // 模糊：回退一档（最低 0 档），并安排轮内再次复现巩固
-                nextStage = Math.max(0, curStage - 1);
+                // 模糊：回退一档（且最高回退至第 5 档“待巩固”，确保已掌握词标模糊后不再停留在 MASTERED）并安排轮内复现
+                nextStage = Math.min(5, Math.max(0, curStage - 1));
                 nextEase = clampEase(curEase.subtract(new BigDecimal("0.08")));
                 nextReps = curReps;
                 nextStreak = 0;
@@ -95,6 +95,8 @@ public class FixedEbbinghausLadderStrategy implements VocabScheduleStrategy {
         String nextStatus;
         if ("FORGOT".equals(normOutcome) || nextStage <= 2) {
             nextStatus = "LEARNING";
+        } else if ("FUZZY".equals(normOutcome)) {
+            nextStatus = "REVIEW";
         } else if (nextStage >= 6) {
             nextStatus = "MASTERED";
         } else {

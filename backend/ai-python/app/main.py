@@ -99,7 +99,7 @@ async def _probe_valkey() -> dict[str, Any]:
 
 async def _probe_http(url: str) -> dict[str, Any]:
     try:
-        async with httpx.AsyncClient(timeout=2.0) as client:
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
             resp = await client.get(url)
             return {"status": "UP" if 200 <= resp.status_code < 300 else "DOWN", "url": url}
     except Exception as exc:

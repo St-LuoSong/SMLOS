@@ -103,7 +103,7 @@ async def _call_litellm_json(
     if chat_provider.api_key:
         payload["api_key"] = chat_provider.api_key
 
-    async with httpx.AsyncClient(timeout=90.0) as client:
+    async with httpx.AsyncClient(timeout=90.0, trust_env=False) as client:
         resp = await client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         data = resp.json()

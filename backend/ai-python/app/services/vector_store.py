@@ -91,7 +91,7 @@ async def embed_texts_via_litellm(
     all_vectors: list[list[float]] = []
 
     batch_size = 16
-    async with httpx.AsyncClient(timeout=45.0) as client:
+    async with httpx.AsyncClient(timeout=45.0, trust_env=False) as client:
         for i in range(0, len(texts), batch_size):
             batch = texts[i : i + batch_size]
             payload: dict[str, Any] = {

@@ -389,7 +389,7 @@ async def stream_rag_chat(
 
     timeout = httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0)
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
             async with client.stream("POST", url, headers=headers, json=payload) as resp:
                 if resp.status_code >= 400:
                     raw_err = (await resp.aread()).decode("utf-8", errors="ignore")

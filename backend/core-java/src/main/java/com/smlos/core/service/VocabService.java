@@ -221,7 +221,8 @@ public class VocabService {
             return List.of();
         }
 
-        // 一次聚合查询全部词库在本用户的全局互通掌握度与到期复习量
+        // 一次聚合查询全部词库在本用户的全局互通掌握度与到期复习量（显式绑定当前时间，避免 JVM/MySQL 时区漂移）
+        LocalDateTime now = LocalDateTime.now();
         Map<Long, int[]> progressMap = new HashMap<>();
         String sql = """
                 SELECT vbw.book_id,
@@ -229,7 +230,7 @@ public class VocabService {
                        SUM(CASE WHEN vup.status = 'LEARNING' THEN 1 ELSE 0 END) AS learning_cnt,
                        SUM(CASE WHEN vup.status = 'REVIEW' THEN 1 ELSE 0 END) AS review_cnt,
                        SUM(CASE WHEN vup.status IS NOT NULL AND vup.status <> 'NEW'
-                                     AND vup.next_review_at IS NOT NULL AND vup.next_review_at <= NOW()
+                                     AND vup.next_review_at IS NOT NULL AND vup.next_review_at <= ?
                                 THEN 1 ELSE 0 END) AS due_cnt
                 FROM vocab_book_word vbw
                 INNER JOIN vocab_user_progress vup
@@ -244,7 +245,7 @@ public class VocabService {
                     rs.getInt("review_cnt"),
                     rs.getInt("due_cnt")
             });
-        }, currentUser.userId());
+        }, now, currentUser.userId());
 
         return books.stream()
                 .map(b -> toBookDto(currentUser, b, progressMap.getOrDefault(b.getId(), new int[]{0, 0, 0, 0})))
@@ -281,7 +282,8 @@ public class VocabService {
             where.append(" AND vup.status = ? ");
             args.add(sf);
         } else if ("DUE".equals(sf)) {
-            where.append(" AND vup.status IS NOT NULL AND vup.status <> 'NEW' AND vup.next_review_at <= NOW() ");
+            where.append(" AND vup.status IS NOT NULL AND vup.status <> 'NEW' AND vup.next_review_at <= ? ");
+            args.add(LocalDateTime.now());
         }
 
         List<Object> countArgs = new ArrayList<>();
@@ -699,7 +701,8 @@ public class VocabService {
         int dailyNewLimit = pref.getDailyNewLimit() != null ? pref.getDailyNewLimit() : 20;
         int dailyReviewLimit = pref.getDailyReviewLimit() != null ? pref.getDailyReviewLimit() : 60;
 
-        // 1. 查询本词库所有到期复习词（next_review_at <= NOW()）
+        // 1. 查询本词库所有到期复习词（与 submitReview 同源 LocalDateTime.now()，杜绝容器/数据库时区偏移）
+        LocalDateTime queryNow = LocalDateTime.now();
         String dueSql = """
                 SELECT vw.id, vw.word, vw.phonetic, vw.pos, vw.translation, vw.definition, vw.tags,
                        vup.status, vup.stage, vup.ease_factor, vup.interval_minutes, vup.repetitions, vup.lapses,
@@ -710,7 +713,7 @@ public class VocabService {
                 WHERE vbw.book_id = ?
                   AND vup.status <> 'NEW'
                   AND vup.next_review_at IS NOT NULL
-                  AND vup.next_review_at <= NOW()
+                  AND vup.next_review_at <= ?
                 ORDER BY vup.next_review_at ASC
                 LIMIT ?
                 """;
@@ -723,7 +726,7 @@ public class VocabService {
                 rs.getString("source_filename"),
                 rs.getObject("source_page_no") != null ? rs.getInt("source_page_no") : null,
                 rs.getString("source_snippet")
-        ), currentUser.userId(), resolvedBookId, dailyReviewLimit);
+        ), currentUser.userId(), resolvedBookId, queryNow, dailyReviewLimit);
 
         // 2. 查询今日剩余新词配额（支持额外加练 extraNewCount）
         int remainingNewQuota = Math.max(0, dailyNewLimit - todayNewLearned) + Math.max(0, Math.min(extraNewCount, 30));
@@ -916,9 +919,10 @@ public class VocabService {
         int dailyNewLimit = pref.getDailyNewLimit() != null ? pref.getDailyNewLimit() : 20;
         String algo = pref.getSchedulerAlgo() != null ? pref.getSchedulerAlgo() : FixedEbbinghausLadderStrategy.ALGO_CODE;
 
-        // 1. 近 30 天每日真实打卡统计与连续打卡天数
+        // 1. 近 365 天真实打卡统计（保证连续打卡不被 30 天窗口封顶）与近 30 天热力图
         LocalDate today = LocalDate.now();
         LocalDate start30 = today.minusDays(29);
+        LocalDate start365 = today.minusDays(364);
         Map<LocalDate, Integer> dailyCounts = new HashMap<>();
         jdbcTemplate.query(
                 "SELECT DATE(reviewed_at) AS d, COUNT(DISTINCT word_id) AS cnt "
@@ -929,7 +933,7 @@ public class VocabService {
                         dailyCounts.put(dt.toLocalDate(), rs.getInt("cnt"));
                     }
                 },
-                currentUser.userId(), start30.atStartOfDay()
+                currentUser.userId(), start365.atStartOfDay()
         );
 
         List<VocabDtos.HeatmapDayDto> heatmap = new ArrayList<>(30);
@@ -963,9 +967,9 @@ public class VocabService {
                 currentUser.userId()
         );
 
-        int[] curveStages = {0, 1, 2, 3, 4, 6, 7};
-        String[] curveLabels = {"5m", "30m", "12h", "1d", "2d", "7d", "15d"};
-        double[] theoretical = {96.0, 86.0, 74.0, 65.0, 58.0, 49.0, 44.0};
+        int[] curveStages = {0, 1, 2, 3, 4, 5, 6, 7};
+        String[] curveLabels = {"5m", "30m", "12h", "1d", "2d", "4d", "7d", "15d"};
+        double[] theoretical = {96.0, 86.0, 74.0, 65.0, 58.0, 53.0, 49.0, 44.0};
         List<VocabDtos.RetentionPointDto> retentionCurve = new ArrayList<>(curveStages.length);
         for (int i = 0; i < curveStages.length; i++) {
             int st = curveStages[i];
@@ -1005,8 +1009,8 @@ public class VocabService {
 
     /**
      * 按单词全局缓存 AI 助记（词根词缀/辨析/联想）与通用双语例句：同一单词全站仅调用一次 LLM。
+     * 注意：刻意不加外层 @Transactional，避免 90s 外部 LLM 阻塞占用 MySQL 事务连接。
      */
-    @Transactional
     public VocabDtos.WordAiAssistResponse getOrGenerateWordAiAssist(
             AuthenticatedUser currentUser,
             Long wordId,
@@ -1407,7 +1411,14 @@ public class VocabService {
             pref.setVoiceAccent("en-US");
             pref.setSpeechRate(new BigDecimal("1.00"));
             pref.setSchedulerAlgo(FixedEbbinghausLadderStrategy.ALGO_CODE);
-            preferenceMapper.insert(pref);
+            try {
+                preferenceMapper.insert(pref);
+            } catch (org.springframework.dao.DuplicateKeyException ignored) {
+                VocabUserPreference existing = preferenceMapper.selectById(userId);
+                if (existing != null) {
+                    return existing;
+                }
+            }
         }
         return pref;
     }
@@ -1441,8 +1452,8 @@ public class VocabService {
             Integer dc = jdbcTemplate.queryForObject("""
                     SELECT COUNT(*) FROM vocab_book_word vbw
                     INNER JOIN vocab_user_progress vup ON vup.word_id = vbw.word_id AND vup.user_id = ?
-                    WHERE vbw.book_id = ? AND vup.status <> 'NEW' AND vup.next_review_at <= NOW()
-                    """, Integer.class, userId, activeBookId);
+                    WHERE vbw.book_id = ? AND vup.status <> 'NEW' AND vup.next_review_at <= ?
+                    """, Integer.class, userId, activeBookId, LocalDateTime.now());
             dueCount = dc != null ? dc : 0;
         }
         return new VocabDtos.OverviewStatsDto(

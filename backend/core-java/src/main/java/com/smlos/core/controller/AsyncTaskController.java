@@ -126,6 +126,7 @@ public class AsyncTaskController {
                 .build();
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.parseMediaType(file.mimeType()));
         if (file.contentLength() >= 0) {
             builder.contentLength(file.contentLength());

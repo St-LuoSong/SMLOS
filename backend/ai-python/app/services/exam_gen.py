@@ -498,7 +498,7 @@ async def _call_litellm_json(
         payload["reasoning_effort"] = norm_effort
 
     started = time.perf_counter()
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with httpx.AsyncClient(timeout=120.0, trust_env=False) as client:
         resp = await client.post(url, headers=headers, json=payload)
         if resp.status_code >= 400:
             raise RuntimeError(f"LiteLLM HTTP {resp.status_code}: {resp.text[:360]}")

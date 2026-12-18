@@ -74,6 +74,22 @@
 
 ### 2026-12-18
 
+- **第二阶段稳定性、数据一致性与性能重构落地（`docs/PROJECT_ANALYSIS.md` Phase 2）**
+  - **Python 侧可靠性（`backend/ai-python/`）**：
+    - `callback.py` 补齐指数退避重试（3 次重试 5xx/408/429/网络异常，不重试 4xx）；全 `app/` 12 处 `httpx.AsyncClient` 统一启用 `trust_env=False` 防止代理环境污染内网调用；
+    - 修复 `vision_enhance.py` 当 `only_complex=True` 且区间无复杂页时错误回退发送全页调用付费 Vision LLM 的计费 Bug；清理 `pyproject.toml` 3 个未使用可选依赖（`llama-index-core`/`fastembed`/`sympy`）。
+  - **Java 侧数据一致性、异常规范与词库加固（`backend/core-java/`）**：
+    - `GlobalExceptionHandler` 补齐 `413`（超限上传）、`400`（缺参/类型错）、`405`（方法不支持）、`409`（唯一键冲突）映射；
+    - 为 5 处下载/图片接口统一补充 `X-Content-Type-Options: nosniff`，并将 `KnowledgeBaseService.resolveMimeType` 改为严格扩展名白名单映射；
+    - `VocabService` 统一使用同源 `LocalDateTime.now()` 参数绑定取代 SQL `NOW()` 消除时区偏移，`ensurePreference` 捕获 `DuplicateKeyException` 防首访并发 500，解除 `getOrGenerateWordAiAssist` 外层 `@Transactional` 包裹 90s 外部 LLM，连续打卡统计扩至 365 天且遗忘曲线补齐 4 天档；修复 `FixedEbbinghausLadderStrategy` 与 `Sm2DynamicStrategy` 标 `FUZZY` 状态机/间隔暴涨 Bug；
+    - `KnowledgeBaseService.deleteKnowledgeBase` 补齐关联版本/批注/审批暂存及事务后 MinIO `kb/{kbId}/images/` 与 `kb-staging/{kbId}/` 清理；新增 Flyway `V15__indexes_and_collation_hardening.sql` 补齐 5 个高频缺失索引并统一 `V13`/`V14` 表字符集至 `utf8mb4_0900_ai_ci`。
+  - **前端稳定性与包体减重（`frontend/`）**：
+    - `http.ts` 导出单飞 `refreshAccessTokenSingleFlight` 与 `notifyAuthExpired`，`chat.ts` 与 `tasks.ts` 原生 `fetch()` SSE 流全面接入 401 自动刷新（消灭过期 Token 3 秒死循环）；`providers.ts` 连通性测试超时放宽至 35s；
+    - `TiptapNodeEditor.vue` 切节点补充递增 `loadSerial` 防乱序覆盖、清理待发自动保存并释放旧心跳，且在 `DualTrackWorkbench.vue` 改为 `defineAsyncComponent` 懒加载；
+    - `PdfPreviewPane.vue` 新增离屏 `<canvas>` LRU 淘汰（上限 26 页）消除大 PDF 内存增长；`ExamPreviewView.vue` 补齐导出超时定时器卸载清理；
+    - `DashboardView.vue` 改为 `echarts/core` 按需引入大幅压缩 `vendor-echarts` 体积并移除空态假柱状图；移除 `package.json` 4 个零引用 Tiptap 子包；清理 `ai-assistant.css` 与 `common.css` 重复的 `.hljs-*` 高亮规则。
+  - **验收结果**：新增 6 项 Python/Java 防回归单测，全栈三端验证通过（`pytest` **51/51**、`mvn test` **98/98**、`npm --prefix frontend run build` 0 错误）。
+
 - **全面架构深度分析（`docs/PROJECT_ANALYSIS.md`）与第一阶段高危安全/主链路/部署修复落地**
   - **高危安全封堵（`backend/ai-python/` & `backend/core-java/`）**：
     - `doc_export.py` 与 `worker/tasks.py`：新增 `_sanitize_typst_font_name` 与 `_safe_font_size_pt` 并显式传递 `typst.compile(..., root=tmpdir)` 封堵 Typst 代码注入/路径越界；`_collect_minio_images` 强制校验 `allowed_kb_id` 归属并设图片数/单图上限，封堵跨知识库私有图片 IDOR 窃取；

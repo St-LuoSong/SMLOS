@@ -57,6 +57,7 @@ const publishing = ref(false)
 const startingAttempt = ref(false)
 const exportingPaper = ref(false)
 let unsubscribeExport: (() => void) | null = null
+let exportTimeoutTimer: number | null = null
 const activeQuestionId = ref<string | null>(null)
 
 const sectionedQuestions = computed(() => {
@@ -381,8 +382,13 @@ async function handleExportCommand(cmd: string) {
     const label = `${variant === 'TEACHER' ? '教师答案版' : '学生版'} ${format}`
     ElMessage.info(`已发起试卷导出（${label}），完成后将自动下载`)
     unsubscribeExport?.()
+    if (exportTimeoutTimer !== null) {
+      window.clearTimeout(exportTimeoutTimer)
+      exportTimeoutTimer = null
+    }
     let settled = false
-    const timer = window.setTimeout(() => {
+    exportTimeoutTimer = window.setTimeout(() => {
+      exportTimeoutTimer = null
       if (!settled) {
         settled = true
         unsubscribeExport?.()
@@ -396,7 +402,10 @@ async function handleExportCommand(cmd: string) {
       if (evt.taskUuid !== task.taskUuid || settled) return
       if (evt.status === 'COMPLETED') {
         settled = true
-        window.clearTimeout(timer)
+        if (exportTimeoutTimer !== null) {
+          window.clearTimeout(exportTimeoutTimer)
+          exportTimeoutTimer = null
+        }
         unsubscribeExport?.()
         unsubscribeExport = null
         void downloadExportedTaskFile(
@@ -410,7 +419,10 @@ async function handleExportCommand(cmd: string) {
           })
       } else if (evt.status === 'FAILED' || evt.status === 'CANCELLED') {
         settled = true
-        window.clearTimeout(timer)
+        if (exportTimeoutTimer !== null) {
+          window.clearTimeout(exportTimeoutTimer)
+          exportTimeoutTimer = null
+        }
         unsubscribeExport?.()
         unsubscribeExport = null
         exportingPaper.value = false
@@ -428,6 +440,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (exportTimeoutTimer !== null) {
+    window.clearTimeout(exportTimeoutTimer)
+    exportTimeoutTimer = null
+  }
   unsubscribeExport?.()
 })
 </script>

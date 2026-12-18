@@ -82,9 +82,9 @@ public class Sm2DynamicStrategy implements VocabScheduleStrategy {
                 nextInterval = LEARNING_STEPS_MINUTES[nextStage];
                 nextStatus = "LEARNING";
             } else {
-                // 已毕业词模糊：适度缩短至上次间隔的 70%（不低于 12 小时）并轮内巩固
-                nextStage = Math.max(3, curStage - 1);
-                nextInterval = Math.max(720, (int) Math.round(Math.max(ONE_DAY_MINUTES, curInterval) * 0.7));
+                // 已毕业词模糊：退回学习巩固步（stage 2）并适度收缩间隔，防止轮内复现再次答 KNOW 时立刻按旧长间隔倍增暴涨
+                nextStage = 2;
+                nextInterval = Math.max(720, (int) Math.round(Math.max(ONE_DAY_MINUTES, curInterval) * 0.5));
                 nextStatus = "LEARNING";
             }
         } else {

@@ -151,7 +151,11 @@ export async function deleteProvider(id: string): Promise<void> {
 }
 
 export async function testProviderConnection(id: string): Promise<ProviderTestResult> {
-  const { data } = await http.post<ApiEnvelope<ProviderTestResult>>(`/api/v1/providers/${id}/test`)
+  const { data } = await http.post<ApiEnvelope<ProviderTestResult>>(
+    `/api/v1/providers/${id}/test`,
+    undefined,
+    { timeout: 35000 },
+  )
   return data.data
 }
 

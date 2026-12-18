@@ -72,6 +72,9 @@ public class KnowledgeBaseService {
     @Autowired(required = false)
     private WorkgroupKbShareMapper workgroupKbShareMapper;
 
+    @Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     public KnowledgeBaseService(
             KnowledgeBaseMapper knowledgeBaseMapper,
             KbSourceFileMapper sourceFileMapper,
@@ -235,7 +238,27 @@ public class KnowledgeBaseService {
             removeSourceAfterCommit(file, true);
         }
         kbNodeMapper.delete(new LambdaQueryWrapper<KbNode>().eq(KbNode::getKbId, kbId));
+        if (jdbcTemplate != null) {
+            // 同步清理关联版本快照、原件批注与工作组暂存审批记录，消除删库后的孤儿数据
+            jdbcTemplate.update("DELETE FROM kb_node_version WHERE kb_id = ?", kbId);
+            jdbcTemplate.update("DELETE FROM kb_source_annotation WHERE kb_id = ?", kbId);
+            jdbcTemplate.update("DELETE FROM kb_file_change_request WHERE kb_id = ?", kbId);
+        }
         knowledgeBaseMapper.deleteById(kb.getId());
+        Runnable cleanupKbMinioPrefixes = () -> {
+            minioStorageService.removeObjectsByPrefixQuietly(minioStorageService.getRawBucket(), "kb/" + kbId + "/images/");
+            minioStorageService.removeObjectsByPrefixQuietly(minioStorageService.getRawBucket(), "kb-staging/" + kbId + "/");
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    cleanupKbMinioPrefixes.run();
+                }
+            });
+        } else {
+            cleanupKbMinioPrefixes.run();
+        }
         AiPythonClient pyClient = aiPythonClientProvider.getIfAvailable();
         if (pyClient != null) {
             pyClient.deleteVectorsByKbQuietly(kbId);
@@ -1039,11 +1062,9 @@ public class KnowledgeBaseService {
     }
 
     String resolveMimeType(String clientContentType, String ext) {
-        if (clientContentType != null && !clientContentType.isBlank()
-                && !"application/octet-stream".equalsIgnoreCase(clientContentType)) {
-            return clientContentType;
-        }
-        return switch (ext) {
+        // 严禁信任客户端上传的 Content-Type（防止伪造 text/html 或畸形 MIME 引发下载 500/XSS），统一按白名单扩展名映射
+        String safeExt = ext != null ? ext.trim().toLowerCase(Locale.ROOT) : "";
+        return switch (safeExt) {
             case "pdf" -> "application/pdf";
             case "md" -> "text/markdown; charset=utf-8";
             case "txt" -> "text/plain; charset=utf-8";

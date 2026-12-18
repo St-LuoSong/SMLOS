@@ -111,7 +111,7 @@ async def _transcribe_handwriting_via_vision(
         "Authorization": f"Bearer {settings.litellm_master_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=45.0) as client:
+    async with httpx.AsyncClient(timeout=45.0, trust_env=False) as client:
         resp = await client.post(url, headers=headers, json=body)
         resp.raise_for_status()
         data = resp.json()
@@ -401,7 +401,7 @@ async def _call_litellm_grade_single(
         "Authorization": f"Bearer {settings.litellm_master_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=60.0, trust_env=False) as client:
         resp = await client.post(url, headers=headers, json=body)
         resp.raise_for_status()
         data = resp.json()
