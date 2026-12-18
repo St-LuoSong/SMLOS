@@ -68,11 +68,20 @@
 ### V2 演进规划 · M8：V2 全链路回归与生产升级（P0 收口）
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-027` | 全角色 RBAC 越权 E2E、2C 3.5G 云端压测与生产平滑升级 | `REQ-007`~`012` | `all` | `IN_PROGRESS` | 6 角色全模块 RBAC E2E 回归 7/7 全过（30+ 403 断言）并推送 GitHub；待执行云端 2C 3.5G 迁移与压测 |
+| `TASK-027` | 全角色 RBAC 越权 E2E、2C 3.5G 云端压测与生产平滑升级 | `REQ-007`~`012` | `all` | `DONE` | **V2 M8 最终收口达成**：6 角色 RBAC E2E 7/7 全过、本地与架构三阶段安全/性能重构落地、云端 2C 3.5G 生产备份与 `V8`~`V15` 迁移演练通过并完成零数据丢失平滑升级（`http://120.26.141.112` 实测通过），已关闭 `ISSUE-006` |
 
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-18
+
+- **云端生产环境（`120.26.141.112`，2C 3.5G）平滑升级至 V2（`TASK-027` 阶段 2 收口，关闭 `ISSUE-006`）**
+  - **备份与迁移演练**：云端执行完整 `mysqldump` 备份至 `/opt/smlos/backups/smlos_prod_clean_v7.sql.gz`（23 表），并在隔离临时库 `smlos_drill_v15` 上完成真实生产数据副本的 `V8`~`V15` 全量迁移演练（34 表，存量数据 100% 完好，零报错）。
+  - **滚动平滑升级**：保留 MySQL / Valkey / Qdrant / MinIO / LiteLLM 全套基础设施与持久卷零停机，滚动重建 `ai-python`（非 root `smlos` 用户 + `wqy-zenhei.ttc` 中文字体）、`ai-worker`、`core-java`（自动执行 `V8`~`V15` + 14,930 词 ECDICT + 18 套文档模板 + 4 套试卷模板冷启入库）与 `web`（最新 V2 前端分包），48 秒内全部进入 `healthy`。
+  - **线上实测验收**：
+    - 2C 3.5G 资源水位稳健：9 容器合计约 `1.20 GB`，宿主机可用内存 **`1,813 MB`**、Swap 余 `3,188 MB`、磁盘余 `18 GB`；
+    - MySQL `V1`~`V15` 全绿，全库 34 表 `non_0900_collation_tables = 0`，原存量 2 用户 / 1 知识库 / 2 原件 / 208 节点 0 丢失；
+    - 云端容器实测 Typst 导出试卷 PDF 真实嵌入 `WenQuanYiZenHei` 中文字体；
+    - 公网 `http://120.26.141.112` 全链路冒烟（首页、`/api/v1/system/meta` `v2.0.0`、`/api/health`、`Dashboard`、`KnowledgeBases`、`DocTemplates (18)`、`ExamTemplates (4)`、`VocabOverview`、`VocabAnalytics`）全部 HTTP 200 / `code=0` 通过。
 
 - **第三阶段演进：全栈接入 LiteLLM Reranker 精排、沙箱单测护城河与生产 Multi-Stage Docker 化（`docs/PROJECT_ANALYSIS.md` Phase 3）**
   - **RAG 检索精排闭环（`backend/core-java/` & `backend/ai-python/`）**：
@@ -650,4 +659,4 @@
 | `ISSUE-003` | 本地无 GPU 环境下 MinerU/PaddleOCR 的内存与降级策略需在 M0 压测确认 | 中 | `ai-python` | `CLOSED` | 已定稿为 CPU 轻量基线 + LiteLLM Vision 兜底 + 可选 GPU Docker Profile（见 `ADR-005`） |
 | `ISSUE-004` | `ai-python` `/internal/v1/*` 与 `core-java` `/internal/v1/callbacks/**` 尚未落地 `X-Internal-Token` 鉴权，且 Python 暂放行前端 CORS | 高 | `core-java` / `ai-python` | `CLOSED` | 已在 `TASK-004` 中落地双向 `X-Internal-Token` 校验（单测与实机均验证未授权返回 401、合法 Token 返回 200），并移除 `ai-python` 浏览器 CORS 放行 |
 | `ISSUE-005` | LiteLLM Proxy 如何动态托管 MySQL 中 `SYSTEM/USER` 双作用域模型与个人私有 Key 尚未实测确认 | 高 | `core-java` / `deploy` | `CLOSED` | 已实测确认：无 DB 模式下 `/model/new` 不可用；改用多协议通配符路由 + `allow_client_side_credentials: true`（受内网 `master_key` 保护），Chat/Embedding 透传与 401 拦截实测通过（见 `ADR-011`） |
-| `ISSUE-006` | V8 仍需用生产数据库副本测量索引构建、回填与写入锁窗口 | 高 | `core-java` / `deploy` | `TODO` | 开发库存量副本已通过。MySQL 8.4 高于当前 Flyway 声明的验证版本；上线前由 `TASK-027` 在生产备份副本验证并准备前向补偿及恢复预案。原件只读后端与 `TASK-019` 前端入口联动发布 |
+| `ISSUE-006` | V8 仍需用生产数据库副本测量索引构建、回填与写入锁窗口 | 高 | `core-java` / `deploy` | `CLOSED` | 已在 `120.26.141.112` 云端完成生产备份（`smlos_prod_clean_v7.sql.gz`）、隔离副本库 `V8`~`V15` 演练与正式平滑升级，34 表统一 `utf8mb4_0900_ai_ci`，存量数据 0 丢失，`TASK-027` 已收口 |
