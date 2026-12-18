@@ -14,6 +14,7 @@ import '@/styles/global.css'
 import App from './App.vue'
 import { router } from './router'
 import { useThemeStore } from './stores/theme'
+import { installScrollbarHotzone } from './utils/scrollbarHotzone'
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -23,5 +24,6 @@ app.use(router)
 app.use(ElementPlus)
 
 useThemeStore(pinia).init()
+installScrollbarHotzone()
 
 app.mount('#app')

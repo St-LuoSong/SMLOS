@@ -850,24 +850,7 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 8px 8px 10px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.42) transparent;
-}
-
-.exp-tree-wrap::-webkit-scrollbar,
-.exp-right::-webkit-scrollbar {
-  width: 6px;
-}
-
-.exp-tree-wrap::-webkit-scrollbar-thumb,
-.exp-right::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.36);
-}
-
-.exp-tree-wrap::-webkit-scrollbar-thumb:hover,
-.exp-right::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.56);
+  scrollbar-gutter: stable;
 }
 
 .exp-node-tree {
@@ -923,8 +906,7 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   overflow-x: hidden;
   padding-right: 8px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.42) transparent;
+  scrollbar-gutter: stable;
 }
 
 .exp-block {

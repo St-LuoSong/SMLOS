@@ -74,6 +74,11 @@
 
 ### 2026-12-18
 
+- **全站统一极简常隐「类椭圆悬浮滑块」滚动条 UI 重构（`frontend/`）**
+  - **样式收口与双主题变量**：在 `themes.css` 新增日间/夜间双主题滚动条 CSS 变量（`--scrollbar-size` / `--scrollbar-thumb-idle` / `--scrollbar-thumb-hover` / `--scrollbar-thumb-active`）；在 `global.css` 建立全站唯一滚动条规范（`10px` 恒定交互热区 + `3px` 透明内边距 = 视觉 `4px` 全圆角类椭圆滑块，隐藏轨道/箭头/交汇角，附 Firefox `@supports (-moz-appearance: none)` 隔离兜底与 `.no-scrollbar` 工具类）。
+  - **常隐精准触发与防抖动**：新增零事件拦截、纯 `passive` 的 `src/utils/scrollbarHotzone.ts` 并在 `main.ts` 挂载（仅在指针进入边缘 `16px` 触发区或滚动期间短暂点亮滑块，空白区静止时完全隐形）；清理 `common.css` 与 `KnowledgeExportDialog.vue` 残留私有滚动条；审慎仅在主滚动视口（`.app-content`、`.message-viewport`、`.pdf-scroll-area`、弹窗主体与导出树双栏）开启 `scrollbar-gutter: stable` 防水平抖动。
+  - **验收结果**：全仓仅 `global.css` 保留统一滚动条规则，`npm --prefix frontend run build`（严格 `vue-tsc`）0 错误通过。
+
 - **低带宽大 PDF 预览秒开三项优化（HTTP 206 Range 分片流 + 私有协商缓存 + 进度条 + Gzip）并同步更新云端**
   - **后端 `HTTP 206 Range` 与 `ETag` 私有缓存（`backend/core-java/`）**：
     - `MinioStorageService` 新增 `statObjectLength`、`statCachedPreviewLength` 与 `downloadRangeStream(offset, length)`，按需从 MinIO 精确读取请求字节分片；

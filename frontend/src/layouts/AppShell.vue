@@ -35,6 +35,7 @@ import AppTopbar from '@/components/layout/AppTopbar.vue'
 .app-content {
   flex: 1;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 24px;
 }
 </style>

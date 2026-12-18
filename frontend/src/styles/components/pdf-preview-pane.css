@@ -366,6 +366,7 @@
   min-height: 0;
   position: relative;
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: 6px 24px 68px;
 }
 

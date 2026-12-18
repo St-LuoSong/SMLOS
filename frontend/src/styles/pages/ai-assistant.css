@@ -584,6 +584,7 @@
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 22px 24px 28px 42px;
 }
 
