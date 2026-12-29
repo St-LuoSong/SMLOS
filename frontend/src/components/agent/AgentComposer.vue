@@ -63,6 +63,7 @@ const emit = defineEmits<{
   stop: []
 }>()
 
+const hostRef = ref<HTMLElement | null>(null)
 const senderRef = ref<InstanceType<typeof XSender> | null>(null)
 const imageInputRef = ref<HTMLInputElement | null>(null)
 const docInputRef = ref<HTMLInputElement | null>(null)
@@ -70,6 +71,7 @@ const docInputRef = ref<HTMLInputElement | null>(null)
 const plusPopOpen = ref(false)
 const modelPopOpen = ref(false)
 const hasInputText = ref(false)
+const caretSyncTick = ref(0)
 
 // 拖拽上传状态（捕获阶段 + 浮层直承 + 全局 dragend/drop/blur 兜底，彻底绕过 XSender 内部 drop.stopPropagation）
 const isDraggingOver = ref(false)
@@ -108,21 +110,116 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', handleWindowDragEnd)
 })
 
+// ==================== 光标感知触发器：支持行首 / 段中 / 段尾触发 `/` 与 `@` ====================
+interface TriggerToken {
+  kind: 'slash' | 'mention'
+  start: number
+  end: number
+  query: string
+}
+
+function serializeFragmentWithNewlines(root: Node): string {
+  const parts: string[] = []
+  const blockTags = new Set(['DIV', 'P', 'LI', 'PRE', 'BLOCKQUOTE'])
+
+  function walk(node: Node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push((node.textContent || '').replace(/\u200B/g, ''))
+      return
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element
+      const tag = el.tagName
+      if (tag === 'BR') {
+        parts.push('\n')
+        return
+      }
+      const isBlock = blockTags.has(tag)
+      if (isBlock && parts.length > 0 && !parts[parts.length - 1]?.endsWith('\n')) {
+        parts.push('\n')
+      }
+      el.childNodes.forEach(walk)
+    }
+  }
+
+  root.childNodes.forEach(walk)
+  return parts.join('')
+}
+
+function getCaretOffsetInSender(fullText: string): number {
+  const host = hostRef.value
+  if (!host) return fullText.length
+  const richEl = host.querySelector('.chat-rich-text')
+  const sel = window.getSelection()
+  if (!richEl || !sel || sel.rangeCount === 0 || !sel.anchorNode || !richEl.contains(sel.anchorNode)) {
+    return fullText.length
+  }
+  try {
+    const range = document.createRange()
+    range.selectNodeContents(richEl)
+    range.setEnd(sel.anchorNode, sel.anchorOffset)
+    const beforeWithNl = serializeFragmentWithNewlines(range.cloneContents()).replace(/\r\n/g, '\n')
+    const normalizedFull = fullText.replace(/\r\n/g, '\n')
+    if (normalizedFull.startsWith(beforeWithNl)) {
+      return beforeWithNl.length
+    }
+    // 兜底：按非换行字符数精准对齐，防止富文本空行导致偏移
+    const targetVisible = beforeWithNl.replace(/\n/g, '').length
+    let seen = 0
+    for (let i = 0; i < normalizedFull.length; i += 1) {
+      if (normalizedFull[i] !== '\n') seen += 1
+      if (seen >= targetVisible) {
+        return beforeWithNl.endsWith('\n') && normalizedFull[i + 1] === '\n' ? i + 2 : i + 1
+      }
+    }
+    return normalizedFull.length
+  } catch {
+    return fullText.length
+  }
+}
+
+function syncCaretSoon() {
+  caretSyncTick.value += 1
+}
+
+const activeTrigger = computed<TriggerToken | null>(() => {
+  // 依赖 caretSyncTick 使光标在段中移动时即时重算
+  void caretSyncTick.value
+  const raw = props.modelValue || ''
+  if (!raw) return null
+  const caret = getCaretOffsetInSender(raw)
+  const before = raw.slice(0, caret)
+  if (!before) return null
+
+  // 从光标往前找紧邻的非空白连续段中的最后一个 `/` 或 `@`
+  const m = before.match(/([/@])([^\s/@\r\n]*)$/)
+  if (!m) return null
+  const sym = m[1]
+  const query = (m[2] || '').toLowerCase()
+  const start = before.length - m[0].length
+
+  if (sym === '/') {
+    // 排除 URL 中的 `http://` / `https://` 或路径双斜杠 `//`
+    const prevChar = start > 0 ? before[start - 1] : ''
+    if (prevChar === ':' || prevChar === '/') return null
+    return { kind: 'slash', start, end: caret, query }
+  }
+
+  return { kind: 'mention', start, end: caret, query }
+})
+
 // ==================== `/` 快捷命令与 SKILL 悬浮面板 ====================
 const slashDismissed = ref(false)
 const slashActiveIdx = ref(0)
 
-const slashQuery = computed<string | null>(() => {
-  const raw = props.modelValue || ''
-  if (!raw.startsWith('/')) return null
-  if (raw.includes('\n') || raw.includes(' ')) return null
-  return raw.slice(1).trim().toLowerCase()
-})
+const slashMatch = computed(() =>
+  activeTrigger.value?.kind === 'slash' ? activeTrigger.value : null,
+)
 
 const filteredSlashCommands = computed<SlashCommandItem[]>(() => {
-  if (slashQuery.value === null) return []
+  if (!slashMatch.value) return []
   const all = props.slashCommands ?? []
-  const q = slashQuery.value
+  const q = slashMatch.value.query
   if (!q) return all
   return all.filter(
     (c) =>
@@ -137,7 +234,7 @@ const showSlashMenu = computed(
   () =>
     !props.streaming &&
     !slashDismissed.value &&
-    slashQuery.value !== null &&
+    slashMatch.value !== null &&
     filteredSlashCommands.value.length > 0,
 )
 
@@ -145,19 +242,9 @@ const showSlashMenu = computed(
 const mentionDismissed = ref(false)
 const mentionActiveIdx = ref(0)
 
-/** 匹配行首或空白后的 `@关键词`（允许中文、英文、数字、下划线、连字符） */
-const mentionMatch = computed<{ start: number; query: string } | null>(() => {
-  const raw = props.modelValue || ''
-  if (slashQuery.value !== null) return null
-  const m = raw.match(/(?:^|\s)@([^\s@]*)$/)
-  if (!m) return null
-  const atIndex = raw.lastIndexOf('@')
-  if (atIndex < 0) return null
-  return {
-    start: atIndex,
-    query: (m[1] || '').trim().toLowerCase(),
-  }
-})
+const mentionMatch = computed(() =>
+  activeTrigger.value?.kind === 'mention' ? activeTrigger.value : null,
+)
 
 interface MentionKbOption {
   id: string | null
@@ -200,13 +287,16 @@ const showMentionMenu = computed(
     mentionMatch.value !== null,
 )
 
-watch(slashQuery, () => {
-  slashDismissed.value = false
-  slashActiveIdx.value = 0
-})
+watch(
+  () => `${slashMatch.value?.start ?? -1}:${slashMatch.value?.query ?? ''}`,
+  () => {
+    slashDismissed.value = false
+    slashActiveIdx.value = 0
+  },
+)
 
 watch(
-  () => mentionMatch.value?.query,
+  () => `${mentionMatch.value?.start ?? -1}:${mentionMatch.value?.query ?? ''}`,
   () => {
     mentionDismissed.value = false
     mentionActiveIdx.value = 0
@@ -273,33 +363,47 @@ function handleSenderChange() {
   const txt = senderRef.value?.getModelValue()?.text ?? ''
   hasInputText.value = Boolean(txt.trim())
   emit('update:modelValue', txt)
+  syncCaretSoon()
 }
 
-function pickSlashCommand(item: SlashCommandItem) {
-  slashDismissed.value = true
-  senderRef.value?.clear()
-  hasInputText.value = false
-  emit('update:modelValue', '')
-  emit('selectCommand', item)
-  senderRef.value?.focus()
-}
-
-function pickMentionKb(option: MentionKbOption) {
-  const match = mentionMatch.value
+function spliceOutTriggerToken(token: TriggerToken | null): void {
   const current = senderRef.value?.getModelValue()?.text ?? props.modelValue ?? ''
-  const nextText = match ? current.slice(0, match.start).trimEnd() : current
-  mentionDismissed.value = true
-  if (nextText) {
-    senderRef.value?.setText(nextText + ' ')
-    hasInputText.value = true
-    emit('update:modelValue', nextText + ' ')
+  if (!token) {
+    senderRef.value?.clear()
+    hasInputText.value = false
+    emit('update:modelValue', '')
+    return
+  }
+  const left = current.slice(0, token.start)
+  const right = current.slice(token.end)
+  const merged = `${left}${right}`.replace(/^\s+$/, '')
+  if (merged) {
+    senderRef.value?.setText(merged)
+    hasInputText.value = Boolean(merged.trim())
+    emit('update:modelValue', merged)
   } else {
     senderRef.value?.clear()
     hasInputText.value = false
     emit('update:modelValue', '')
   }
+}
+
+function pickSlashCommand(item: SlashCommandItem) {
+  const token = slashMatch.value
+  slashDismissed.value = true
+  spliceOutTriggerToken(token)
+  emit('selectCommand', item)
+  senderRef.value?.focus()
+  syncCaretSoon()
+}
+
+function pickMentionKb(option: MentionKbOption) {
+  const token = mentionMatch.value
+  mentionDismissed.value = true
+  spliceOutTriggerToken(token)
   emit('selectKb', option.id)
   senderRef.value?.focus()
+  syncCaretSoon()
 }
 
 function handleComposerKeydownCapture(e: KeyboardEvent) {
@@ -433,20 +537,24 @@ function triggerAtMention() {
   closeAllMenus()
   mentionDismissed.value = false
   const cur = senderRef.value?.getModelValue()?.text ?? props.modelValue ?? ''
-  const next = cur && !cur.endsWith(' ') ? `${cur} @` : `${cur}@`
+  const next = `${cur}@`
   senderRef.value?.setText(next)
   hasInputText.value = true
   emit('update:modelValue', next)
   senderRef.value?.focus()
+  syncCaretSoon()
 }
 
 function triggerSlashPalette() {
   closeAllMenus()
   slashDismissed.value = false
-  senderRef.value?.setText('/')
+  const cur = senderRef.value?.getModelValue()?.text ?? props.modelValue ?? ''
+  const next = `${cur}/`
+  senderRef.value?.setText(next)
   hasInputText.value = true
-  emit('update:modelValue', '/')
+  emit('update:modelValue', next)
   senderRef.value?.focus()
+  syncCaretSoon()
 }
 
 function handleFileInputChange(e: Event) {
@@ -526,9 +634,12 @@ function handlePasteCapture(e: ClipboardEvent) {
 
 <template>
   <div
+    ref="hostRef"
     class="epx-composer-host"
     :class="{ 'is-drag-over': isDraggingOver }"
     @keydown.capture="handleComposerKeydownCapture"
+    @keyup="syncCaretSoon"
+    @mouseup="syncCaretSoon"
     @dragenter.capture="handleDragEnter"
     @dragover.capture="handleDragOver"
     @drop.capture="handleDrop"
