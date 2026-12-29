@@ -2,6 +2,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
 
+export interface McpServerConfig {
+  id: string
+  name: string
+  command: string
+  args: string[]
+  env?: Record<string, string>
+  enabled: boolean
+  autoConnect?: boolean
+  requireApproval?: boolean
+  builtinKind?: 'local-study'
+}
+
 export interface DesktopServerConfig {
   serverBaseUrl: string
   preset: 'cloud' | 'local' | 'custom'
@@ -9,6 +21,8 @@ export interface DesktopServerConfig {
   captureShortcut: string
   disabledSkillIds?: string[]
   extraSkillDirs?: string[]
+  mcpServers?: McpServerConfig[]
+  mcpAllowedDirs?: string[]
 }
 
 export const CLOUD_DEFAULT_URL = 'http://120.26.141.112'
@@ -21,6 +35,8 @@ const DEFAULT_CONFIG: DesktopServerConfig = {
   captureShortcut: 'Alt+Shift+A',
   disabledSkillIds: [],
   extraSkillDirs: [],
+  mcpServers: [],
+  mcpAllowedDirs: [],
 }
 
 function getConfigFilePath(): string {
@@ -57,6 +73,10 @@ export function loadDesktopConfig(): DesktopServerConfig {
       extraSkillDirs: Array.isArray(parsed.extraSkillDirs)
         ? parsed.extraSkillDirs.map((x) => String(x)).filter(Boolean)
         : [],
+      mcpServers: Array.isArray(parsed.mcpServers) ? parsed.mcpServers : [],
+      mcpAllowedDirs: Array.isArray(parsed.mcpAllowedDirs)
+        ? parsed.mcpAllowedDirs.map((x) => String(x)).filter(Boolean)
+        : [],
     }
   } catch {
     return { ...DEFAULT_CONFIG }
@@ -90,6 +110,14 @@ export function saveDesktopConfig(patch: Partial<DesktopServerConfig>): DesktopS
       patch.extraSkillDirs !== undefined
         ? patch.extraSkillDirs.map((x) => String(x)).filter(Boolean)
         : (current.extraSkillDirs ?? []),
+    mcpServers:
+      patch.mcpServers !== undefined
+        ? patch.mcpServers
+        : (current.mcpServers ?? []),
+    mcpAllowedDirs:
+      patch.mcpAllowedDirs !== undefined
+        ? patch.mcpAllowedDirs.map((x) => String(x)).filter(Boolean)
+        : (current.mcpAllowedDirs ?? []),
   }
   try {
     const file = getConfigFilePath()

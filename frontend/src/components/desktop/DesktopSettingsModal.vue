@@ -11,10 +11,15 @@ import {
   Keyboard,
   Monitor,
   Palette,
+  Play,
   Plug,
+  Plus,
   RefreshCw,
   Server,
+  ShieldCheck,
   Sparkles,
+  Square,
+  Trash2,
   UserCog,
 } from 'lucide-vue-next'
 import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
@@ -23,7 +28,12 @@ import {
   setSkillEnabledState,
   type SkillDefinition,
 } from '@/services/skills'
-import { getDesktopBridge, isElectronDesktop, type DesktopMetaInfo } from '@/utils/desktop'
+import {
+  getDesktopBridge,
+  isElectronDesktop,
+  type DesktopMetaInfo,
+  type McpHostStateSnapshot,
+} from '@/utils/desktop'
 
 const props = defineProps<{
   modelValue: boolean
@@ -50,6 +60,127 @@ const saving = ref(false)
 const skillsList = ref<SkillDefinition[]>([])
 const skillsDirPath = ref('~/.smlos/skills')
 const loadingSkills = ref(false)
+
+// Electron 标准 MCP Host 管理状态（TASK-034）
+const mcpState = ref<McpHostStateSnapshot>({ servers: [], allowedDirs: [], activeTools: [] })
+const mcpBusyId = ref<string | null>(null)
+const showAddMcpForm = ref(false)
+const mcpForm = ref({
+  name: '',
+  command: 'npx',
+  argsText: '-y @modelcontextprotocol/server-filesystem',
+  requireApproval: true,
+})
+
+function notifyMcpUpdated() {
+  window.dispatchEvent(new CustomEvent('smlos:mcp-updated'))
+}
+
+async function refreshMcpState() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  try {
+    mcpState.value = await bridge.mcpGetState()
+  } catch {
+    // ignore
+  }
+}
+
+async function handleAddBuiltinStudyMcp() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  mcpBusyId.value = '__builtin__'
+  try {
+    mcpState.value = await bridge.mcpAddBuiltinStudy()
+    notifyMcpUpdated()
+    ElMessage.success('已启动内置本地课件 MCP（已自动发现 2 个沙箱只读工具）')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '启动内置 MCP 失败')
+  } finally {
+    mcpBusyId.value = null
+  }
+}
+
+async function handleSaveCustomMcp() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  const name = mcpForm.value.name.trim()
+  const command = mcpForm.value.command.trim()
+  if (!name || !command) {
+    ElMessage.warning('请填写 MCP 服务名称与启动命令')
+    return
+  }
+  const args = mcpForm.value.argsText
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  mcpBusyId.value = '__save__'
+  try {
+    mcpState.value = await bridge.mcpSaveServer({
+      name,
+      command,
+      args,
+      enabled: true,
+      autoConnect: true,
+      requireApproval: mcpForm.value.requireApproval,
+    })
+    const created = mcpState.value.servers[mcpState.value.servers.length - 1]
+    showAddMcpForm.value = false
+    mcpForm.value = { name: '', command: 'npx', argsText: '', requireApproval: true }
+    if (created) {
+      mcpState.value = await bridge.mcpConnect(created.config.id)
+    }
+    notifyMcpUpdated()
+    ElMessage.success('MCP Server 已保存并尝试建立连接')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存 MCP 配置失败')
+  } finally {
+    mcpBusyId.value = null
+  }
+}
+
+async function handleToggleMcpConnection(serverId: string, connected: boolean) {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  mcpBusyId.value = serverId
+  try {
+    mcpState.value = connected
+      ? await bridge.mcpDisconnect(serverId)
+      : await bridge.mcpConnect(serverId)
+    notifyMcpUpdated()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : 'MCP 连接操作失败')
+  } finally {
+    mcpBusyId.value = null
+  }
+}
+
+async function handleDeleteMcp(serverId: string) {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  mcpBusyId.value = serverId
+  try {
+    mcpState.value = await bridge.mcpDeleteServer(serverId)
+    notifyMcpUpdated()
+    ElMessage.success('已移除 MCP Server')
+  } finally {
+    mcpBusyId.value = null
+  }
+}
+
+async function handlePickMcpDir() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  mcpState.value = await bridge.mcpPickDir()
+  notifyMcpUpdated()
+}
+
+async function handleRemoveMcpDir(dirPath: string) {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  mcpState.value = await bridge.mcpRemoveDir(dirPath)
+  notifyMcpUpdated()
+}
 
 async function refreshSkills(forceReload = false) {
   loadingSkills.value = true
@@ -113,6 +244,7 @@ watch(
     if (open) {
       void loadMeta()
       void refreshSkills(false)
+      void refreshMcpState()
     }
   },
 )
@@ -120,6 +252,7 @@ watch(
 onMounted(() => {
   void loadMeta()
   void refreshSkills(false)
+  void refreshMcpState()
 })
 
 function selectServerPreset(preset: 'cloud' | 'local' | 'custom') {
@@ -415,20 +548,159 @@ function jumpAndClose(path: string) {
           </div>
         </template>
 
-        <!-- Tab 6: Phase 2 MCP 预留说明 -->
+        <!-- Tab 6: Electron 标准 MCP Host 管理面板（TASK-034） -->
         <template v-else>
-          <h4 class="ds-heading">标准 MCP 工具扩展（Phase 2 · TASK-034）</h4>
-          <p class="ds-desc">
-            Electron 主进程将在 Phase 2（TASK-034）接入官方 `@modelcontextprotocol/sdk` 托管本地 stdio MCP Server，
-            并在目录白名单沙箱与人工审批护栏下向 Agent 动态暴露外部工具。
-          </p>
-          <div class="ds-mcp-placeholder">
-            <Plug :size="20" style="color: var(--color-primary)" />
-            <div>
-              <strong>MCP Host 接口协议已就绪</strong>
-              <small>后端 WAITING_CLIENT_TOOL 挂起与回调链路已在 TASK-028 打通，客户端挂载面板将在 TASK-034 开放。</small>
+          <div class="ds-head-row">
+            <h4 class="ds-heading">标准 MCP 工具扩展（Stdio Host）</h4>
+            <div v-if="desktopEnv" class="ds-skill-actions">
+              <el-button
+                size="small"
+                :loading="mcpBusyId === '__builtin__'"
+                @click="handleAddBuiltinStudyMcp"
+              >
+                <Sparkles :size="12" style="margin-right: 4px" /> 一键启用内置课件 MCP
+              </el-button>
+              <el-button
+                size="small"
+                type="primary"
+                plain
+                @click="showAddMcpForm = !showAddMcpForm"
+              >
+                <Plus :size="12" style="margin-right: 3px" /> 添加自定义
+              </el-button>
             </div>
           </div>
+
+          <p v-if="!desktopEnv" class="ds-desc">
+            标准本地 stdio MCP Host 与目录白名单沙箱仅在 Electron 桌面客户端下可用。
+          </p>
+
+          <template v-else>
+            <!-- 目录白名单沙箱 -->
+            <div class="ds-mcp-box">
+              <div class="ds-mcp-box-head">
+                <span class="ds-mcp-box-title">
+                  <ShieldCheck :size="13" />
+                  <span>本地目录白名单沙箱（严防路径穿越）</span>
+                </span>
+                <button type="button" class="ds-mini-link" @click="handlePickMcpDir">
+                  + 授权目录
+                </button>
+              </div>
+              <div v-if="mcpState.allowedDirs.length === 0" class="ds-mcp-empty-inline">
+                暂未授权目录；涉及本地路径的 MCP 工具调用将被沙箱自动拦截。
+              </div>
+              <div v-else class="ds-dir-list">
+                <div v-for="dir in mcpState.allowedDirs" :key="dir" class="ds-dir-row">
+                  <code class="ds-dir-path" :title="dir">{{ dir }}</code>
+                  <button type="button" class="ds-dir-del" title="移除授权" @click="handleRemoveMcpDir(dir)">
+                    <Trash2 :size="12" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 新增自定义 Stdio MCP Server 表单 -->
+            <div v-if="showAddMcpForm" class="ds-mcp-form">
+              <div class="ds-field">
+                <label>服务名称</label>
+                <input v-model="mcpForm.name" type="text" placeholder="例如：本地文件系统 / Git / SQLite" />
+              </div>
+              <div class="ds-mcp-form-grid">
+                <div class="ds-field">
+                  <label>启动命令 (Command)</label>
+                  <input v-model="mcpForm.command" type="text" placeholder="npx / uvx / node / python" />
+                </div>
+                <div class="ds-field">
+                  <label>参数 (空格分隔)</label>
+                  <input v-model="mcpForm.argsText" type="text" placeholder="-y @modelcontextprotocol/server-filesystem D:\Courses" />
+                </div>
+              </div>
+              <div class="ds-mcp-form-foot">
+                <label class="ds-check-inline">
+                  <input v-model="mcpForm.requireApproval" type="checkbox" />
+                  <span>每次调用均弹出人工审批（写操作强制审批）</span>
+                </label>
+                <div class="ds-skill-actions">
+                  <el-button size="small" @click="showAddMcpForm = false">取消</el-button>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :loading="mcpBusyId === '__save__'"
+                    @click="handleSaveCustomMcp"
+                  >
+                    保存并连接
+                  </el-button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 已配置 MCP Server 列表 -->
+            <div class="ds-skill-list smlos-thin-scroll">
+              <div v-if="mcpState.servers.length === 0" class="ds-mcp-placeholder">
+                <Plug :size="18" style="color: var(--color-primary)" />
+                <div>
+                  <strong>尚未接入本地 MCP Server</strong>
+                  <small>点击右上角「一键启用内置课件 MCP」即可零配置体验官方 JSON-RPC Stdio 工具发现与白名单只读检索，或添加任意第三方 MCP Server。</small>
+                </div>
+              </div>
+
+              <div v-for="srv in mcpState.servers" :key="srv.config.id" class="ds-skill-card">
+                <div class="ds-skill-main">
+                  <div class="ds-skill-top">
+                    <span class="ds-mcp-dot" :class="`is-${srv.status}`" />
+                    <strong>{{ srv.config.name }}</strong>
+                    <span class="ds-skill-src" :class="{ 'is-local': srv.status === 'connected' }">
+                      {{
+                        srv.status === 'connected'
+                          ? `已连接 · ${srv.toolCount} 个工具`
+                          : srv.status === 'connecting'
+                            ? '连接中…'
+                            : srv.status === 'error'
+                              ? '连接失败'
+                              : '未连接'
+                      }}
+                    </span>
+                  </div>
+                  <p class="ds-skill-desc">
+                    <code>{{ srv.config.command }} {{ (srv.config.args || []).join(' ') }}</code>
+                  </p>
+                  <p v-if="srv.lastError" class="ds-mcp-err">{{ srv.lastError }}</p>
+                  <div v-if="srv.tools.length > 0" class="ds-skill-tools">
+                    <span
+                      v-for="t in srv.tools"
+                      :key="t.qualifiedName"
+                      class="ds-tool-pill"
+                      :title="t.description"
+                    >
+                      {{ t.rawName }} · {{ t.requiresApproval ? '需审批' : '只读' }}
+                    </span>
+                  </div>
+                </div>
+                <div class="ds-mcp-ops">
+                  <button
+                    type="button"
+                    class="ds-mcp-op-btn"
+                    :disabled="mcpBusyId === srv.config.id"
+                    :title="srv.status === 'connected' ? '断开连接' : '启动连接'"
+                    @click="handleToggleMcpConnection(srv.config.id, srv.status === 'connected')"
+                  >
+                    <Square v-if="srv.status === 'connected'" :size="12" />
+                    <Play v-else :size="12" />
+                  </button>
+                  <button
+                    type="button"
+                    class="ds-mcp-op-btn is-del"
+                    :disabled="mcpBusyId === srv.config.id"
+                    title="删除服务"
+                    @click="handleDeleteMcp(srv.config.id)"
+                  >
+                    <Trash2 :size="12" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
         </template>
       </section>
     </div>
@@ -747,5 +1019,173 @@ function jumpAndClose(path: string) {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   color: var(--color-text-muted);
+}
+
+.ds-mcp-box {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-mcp-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ds-mcp-box-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.ds-mini-link {
+  border: none;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ds-mcp-empty-inline {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+.ds-dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ds-dir-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+
+.ds-dir-path {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-dir-del {
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  padding: 2px;
+}
+
+.ds-dir-del:hover {
+  color: var(--color-danger);
+}
+
+.ds-mcp-form {
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
+  background: var(--color-surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ds-mcp-form-grid {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.ds-mcp-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.ds-mcp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.ds-mcp-dot.is-connected {
+  background: var(--color-success);
+}
+
+.ds-mcp-dot.is-connecting {
+  background: var(--color-warning);
+}
+
+.ds-mcp-dot.is-error {
+  background: var(--color-danger);
+}
+
+.ds-mcp-err {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--color-danger);
+  word-break: break-word;
+}
+
+.ds-mcp-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ds-mcp-op-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ds-mcp-op-btn:hover:not(:disabled) {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.ds-mcp-op-btn.is-del:hover:not(:disabled) {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
 }
 </style>

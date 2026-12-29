@@ -87,7 +87,7 @@ import { consumePendingAutoPrompt } from '@/services/mistakes'
 import { useAppStore } from '@/stores/app'
 import { useThemeStore } from '@/stores/theme'
 import { useWorkspaceNavStore } from '@/stores/workspaceNav'
-import { getDesktopBridge, isElectronDesktop } from '@/utils/desktop'
+import { getDesktopBridge, isElectronDesktop, type McpDiscoveredTool } from '@/utils/desktop'
 import { extractMarkdownSummary, renderSafeMarkdown } from '@/utils/markdown'
 
 interface ScenarioCard {
@@ -187,6 +187,23 @@ const sessionAttachments = ref<SessionAttachment[]>([])
 const allSkills = ref<SkillDefinition[]>([])
 const activeCommand = ref<SlashCommandItem | null>(null)
 const slashCommands = computed(() => buildSlashCommands(allSkills.value))
+const mcpActiveTools = ref<McpDiscoveredTool[]>([])
+const clientToolBusy = ref(false)
+
+async function refreshMcpActiveTools() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  try {
+    const snap = await bridge.mcpGetState()
+    mcpActiveTools.value = snap.activeTools || []
+  } catch {
+    mcpActiveTools.value = []
+  }
+}
+
+function handleMcpUpdatedEvent() {
+  void refreshMcpActiveTools()
+}
 
 async function refreshSkillsCatalog(forceReload = false) {
   try {
@@ -862,6 +879,36 @@ function buildAgentStreamHandlers(tempAssistantId: string) {
       }
       void scrollToBottom()
     },
+    onClientToolRequired: (payload: {
+      run_id: string
+      pending_client_tool: NonNullable<AgentRunDetail['pendingClientTool']>
+    }) => {
+      const pending = payload.pending_client_tool
+      if (activeRun.value) {
+        activeRun.value = {
+          ...activeRun.value,
+          status: 'WAITING_CLIENT_TOOL',
+          pendingClientTool: pending,
+        }
+      }
+      const target = messages.value.find((m) => m.id === tempAssistantId)
+      if (target) {
+        target.streaming = false
+      }
+      const meta = mcpActiveTools.value.find((t) => t.qualifiedName === pending.toolName)
+      const needsApproval = !meta || meta.requiresApproval || meta.tier === 'TIER2_WRITE'
+      if (!needsApproval && getDesktopBridge()) {
+        // 沙箱只读 MCP 工具自动执行并无感回传云端状态机续跑
+        window.setTimeout(() => {
+          void executePendingClientTool(true)
+        }, 60)
+      } else {
+        if (target && !target.content) {
+          target.content = `任务请求调用桌面端 MCP 工具「${meta?.rawName || pending.toolName}」，等待你的确认放行。`
+        }
+        void scrollToBottom()
+      }
+    },
     onArtifactCreated: (artifact: AgentArtifactItem) => {
       if (activeRun.value) {
         const exists = activeRun.value.artifacts.some((a) => a.id === artifact.id)
@@ -960,6 +1007,13 @@ async function handleSendAgentRun(text: string, sid: string, shotDataUrl: string
   abortController = new AbortController()
   const activeSkillPayload = toActiveSkillPayload(activeCommand.value?.skill)
   activeCommand.value = null
+  const clientToolsPayload = mcpActiveTools.value.map((t) => ({
+    name: t.qualifiedName,
+    description: t.description,
+    tier: t.tier,
+    target: 'MCP',
+    parameters: t.parameters,
+  }))
   try {
     await streamCreateAgentRun(
       {
@@ -969,6 +1023,7 @@ async function handleSendAgentRun(text: string, sid: string, shotDataUrl: string
         mode: shotDataUrl ? 'SPOTLIGHT_CAPTURE' : 'AGENT',
         goalText: text,
         maxSteps: 8,
+        clientTools: clientToolsPayload.length > 0 ? clientToolsPayload : undefined,
         screenshotBase64: shotDataUrl,
         activeSkill: activeSkillPayload,
       },
@@ -1021,7 +1076,12 @@ async function handleResumeActiveRun(
     lastAssistant.streaming = true
   }
 
-  activeRun.value = { ...activeRun.value, pendingApproval: null, status: 'EXECUTING_TOOL' }
+  activeRun.value = {
+    ...activeRun.value,
+    pendingApproval: null,
+    pendingClientTool: null,
+    status: 'EXECUTING_TOOL',
+  }
   try {
     await streamResumeAgentRun(runId, payload, buildAgentStreamHandlers(targetMsgId))
   } catch (err) {
@@ -1064,6 +1124,43 @@ async function handleRejectTicket(ev: { permissionScope: ApprovalPermissionScope
     permissionScope: ev.permissionScope,
     comment: ev.comment || '用户跳过本次写操作',
   })
+}
+
+async function executePendingClientTool(approved: boolean) {
+  const pending = activeRun.value?.pendingClientTool
+  if (!activeRun.value || !pending || clientToolBusy.value) return
+  clientToolBusy.value = true
+  try {
+    if (!approved) {
+      await handleResumeActiveRun({
+        action: 'SUBMIT_CLIENT_TOOL',
+        clientToolCallId: pending.toolCallId,
+        clientToolSuccess: false,
+        clientToolError: '用户拒绝在本地桌面端执行该 MCP 工具',
+      })
+      return
+    }
+    const bridge = getDesktopBridge()
+    if (!bridge) {
+      await handleResumeActiveRun({
+        action: 'SUBMIT_CLIENT_TOOL',
+        clientToolCallId: pending.toolCallId,
+        clientToolSuccess: false,
+        clientToolError: '当前非 Electron 桌面环境，无法调用本地 MCP 工具',
+      })
+      return
+    }
+    const result = await bridge.mcpCallTool(pending.toolName, pending.arguments || {})
+    await handleResumeActiveRun({
+      action: 'SUBMIT_CLIENT_TOOL',
+      clientToolCallId: pending.toolCallId,
+      clientToolSuccess: result.ok,
+      clientToolOutput: result.ok ? result.output : undefined,
+      clientToolError: result.ok ? undefined : result.error || '本地 MCP 工具执行失败',
+    })
+  } finally {
+    clientToolBusy.value = false
+  }
 }
 
 async function handlePauseRun() {
@@ -1681,7 +1778,9 @@ watch(
 
 onMounted(async () => {
   window.addEventListener('smlos:skills-updated', handleSkillsUpdatedEvent)
+  window.addEventListener('smlos:mcp-updated', handleMcpUpdatedEvent)
   void refreshSkillsCatalog()
+  void refreshMcpActiveTools()
   await loadMetaResources()
   await loadSessions(false)
   void refreshAgentSidebarData()
@@ -1721,6 +1820,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('smlos:skills-updated', handleSkillsUpdatedEvent)
+  window.removeEventListener('smlos:mcp-updated', handleMcpUpdatedEvent)
   abortController?.abort()
   turnObserver?.disconnect()
   cancelCitePreviewClose()
@@ -1962,6 +2062,36 @@ onBeforeUnmount(() => {
               @approve="handleApproveTicket"
               @reject="handleRejectTicket"
             />
+
+            <!-- Electron 本地 MCP 工具人工确认卡（WAITING_CLIENT_TOOL） -->
+            <div
+              v-if="activeRun.status === 'WAITING_CLIENT_TOOL' && activeRun.pendingClientTool"
+              class="mcp-client-approval-card"
+            >
+              <div class="mcac-head">
+                <strong>桌面端 MCP 工具调用请求</strong>
+                <code>{{ activeRun.pendingClientTool.toolName }}</code>
+              </div>
+              <pre class="mcac-args">{{ JSON.stringify(activeRun.pendingClientTool.arguments || {}, null, 2) }}</pre>
+              <div class="mcac-actions">
+                <button
+                  type="button"
+                  class="btn-primary-calm"
+                  :disabled="clientToolBusy"
+                  @click="executePendingClientTool(true)"
+                >
+                  {{ clientToolBusy ? '本地执行中…' : '允许在本地执行' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn-outline-calm"
+                  :disabled="clientToolBusy"
+                  @click="executePendingClientTool(false)"
+                >
+                  拒绝执行
+                </button>
+              </div>
+            </div>
 
             <div v-if="activeRun.artifacts.length > 0" class="artifact-delivery-list">
               <div v-for="art in activeRun.artifacts" :key="art.id" class="artifact-delivery-card">

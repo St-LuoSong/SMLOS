@@ -725,3 +725,49 @@
   border: 1px dashed var(--color-border);
   background: var(--color-surface-soft);
 }
+
+.mcp-client-approval-card {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, var(--color-border));
+  background: var(--color-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mcac-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-text);
+}
+
+.mcac-head code {
+  font-size: 11.5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.mcac-args {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  max-height: 120px;
+  overflow: auto;
+}
+
+.mcac-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

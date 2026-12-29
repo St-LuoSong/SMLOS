@@ -4,9 +4,22 @@ import https from 'node:https'
 import path from 'node:path'
 import { URL } from 'node:url'
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
-import { loadDesktopConfig, normalizeServerUrl, saveDesktopConfig, type DesktopServerConfig } from './configStore'
+import { loadDesktopConfig, normalizeServerUrl, saveDesktopConfig, type DesktopServerConfig, type McpServerConfig } from './configStore'
 import { registerCaptureIpc, startInteractiveRegionCapture } from './capture'
 import { startLocalProxyServer, type LocalProxyHandle } from './localProxy'
+import {
+  addAndConnectBuiltinStudyServer,
+  autoConnectEnabledMcpServers,
+  callMcpTool,
+  connectMcpServer,
+  deleteMcpServerConfig,
+  disconnectMcpServer,
+  getMcpStateSnapshot,
+  pickAllowedDirectory,
+  removeAllowedDirectory,
+  saveMcpServerConfig,
+  shutdownAllMcpServers,
+} from './mcpHost'
 import {
   createSampleSkill,
   listLocalSkillsSnapshot,
@@ -346,6 +359,33 @@ function registerIpcHandlers(): void {
   )
   ipcMain.handle('smlos:open-skills-dir', () => openSkillsDirectory())
   ipcMain.handle('smlos:create-sample-skill', () => createSampleSkill())
+
+  // Electron 标准 MCP Host IPC（TASK-034 / ADR-023）
+  ipcMain.handle('smlos:mcp-get-state', () => getMcpStateSnapshot())
+  ipcMain.handle(
+    'smlos:mcp-save-server',
+    (_evt, input: Partial<McpServerConfig> & { name: string; command: string }) =>
+      saveMcpServerConfig(input),
+  )
+  ipcMain.handle('smlos:mcp-delete-server', (_evt, serverId: string) =>
+    deleteMcpServerConfig(String(serverId || '')),
+  )
+  ipcMain.handle('smlos:mcp-add-builtin-study', () => addAndConnectBuiltinStudyServer())
+  ipcMain.handle('smlos:mcp-connect', (_evt, serverId: string) =>
+    connectMcpServer(String(serverId || '')),
+  )
+  ipcMain.handle('smlos:mcp-disconnect', (_evt, serverId: string) =>
+    disconnectMcpServer(String(serverId || '')),
+  )
+  ipcMain.handle('smlos:mcp-pick-dir', () => pickAllowedDirectory())
+  ipcMain.handle('smlos:mcp-remove-dir', (_evt, dirPath: string) =>
+    removeAllowedDirectory(String(dirPath || '')),
+  )
+  ipcMain.handle(
+    'smlos:mcp-call-tool',
+    (_evt, payload: { toolName: string; args?: Record<string, unknown> }) =>
+      callMcpTool(String(payload?.toolName || ''), payload?.args || {}),
+  )
 }
 
 app.on('second-instance', () => {
@@ -369,6 +409,7 @@ app.whenReady().then(async () => {
   mainWindow = createMainWindow(entryUrl)
   setupTray()
   registerGlobalShortcuts(config)
+  void autoConnectEnabledMcpServers()
 })
 
 app.on('will-quit', () => {
@@ -378,6 +419,7 @@ app.on('will-quit', () => {
 
 app.on('before-quit', async () => {
   isQuitting = true
+  await shutdownAllMcpServers()
   if (proxyHandle) {
     await proxyHandle.close()
     proxyHandle = null

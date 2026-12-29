@@ -79,12 +79,17 @@
 | `TASK-031` | Electron 极简桌面宿主、4 入口收敛导航与多环境连接 | `REQ-015` | `desktop` / `frontend` | `DONE` | `desktop/` TypeScript + 安全 Preload + `127.0.0.1` 零缓冲静态/反向代理 + 单实例锁/系统托盘 + 无边框顶栏 + 4 入口桌面壳 + 5-Tab 统一设置弹窗（`desktop` 与 `frontend` 构建均 0 错误） |
 | `TASK-032` | Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环 | `REQ-015` | `desktop` / `frontend` / `core-java` | `DONE` | `Alt+Space` 650px 磨砂悬浮条（动态撑高 + `Esc` 秒隐）、`Alt+Shift+A` `desktopCapturer` 高分屏区域截屏遮罩、Vision+RAG 解答、3 档审批与一键归档笔记/生词本（`desktop` 与 `frontend` 构建 0 错） |
 | `TASK-033` | 离线 Agent Eval 评测套件与 Windows 便携/安装包构建验收 | `REQ-014` / `REQ-015` | `ai-python` / `desktop` | `DONE` | **M10 收口达成**：28 场景离线 Eval（Mock/Live 双模式，`28/28` 全过，Tool F1 `100%`、安全拦截 `100%`、压缩降幅 `89.9%`，Python `66/66` 全绿）+ `electron-builder` 实机打包 `SMLOS-Portable-3.0.0-x64.exe`（85.13 MB） |
-| `TASK-034` | Electron 标准 MCP Host 集成与端云动态工具桥接（Phase 2） | `REQ-016` | `desktop` / `all` | `TODO` | `@modelcontextprotocol/sdk` stdio 托管 + 路径白名单沙箱 + `WAITING_CLIENT_TOOL` 回传 |
+| `TASK-034` | Electron 标准 MCP Host 集成与端云动态工具桥接（Phase 2） | `REQ-016` | `desktop` / `all` | `DONE` | 接入官方 `@modelcontextprotocol/sdk@1.32.3`（MIT）实现 stdio MCP Host + 目录白名单防穿越沙箱 + 内置本地课件只读 MCP Server + 系统设置管理面板 + `WAITING_CLIENT_TOOL` 端云自动/审批桥接（实测真实 JSON-RPC 握手与 `C:\Windows` 越界拦截通过） |
 | `TASK-035` | 本地课程目录监听与 SHA-256 去重增量同步（Phase 2） | `REQ-016` | `desktop` / `frontend` | `TODO` | `chokidar` 增量监听去重上传与系统托盘通知 |
 
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-29
+
+- **`TASK-034` Electron 标准 MCP Host 集成、目录白名单沙箱与 `WAITING_CLIENT_TOOL` 端云动态桥接落地（`desktop/` & `frontend/`）**
+  - **官方 MCP SDK 托管与防穿越沙箱（`desktop/src/main/mcpHost.ts`、`localStudyMcpServer.ts`、`configStore.ts`）**：引入官方 `@modelcontextprotocol/sdk@1.32.3`（MIT），实现通用 stdio `Client` / `StdioClientTransport` 生命周期管理、进程退出清理、命名空间化工具发现（`mcp__<serverId>__<toolName>`）、写操作风险分级以及递归路径白名单沙箱校验（`validateToolArgsAgainstSandbox`，严防 `../` 越界访问）；随包内置基于 `ELECTRON_RUN_AS_NODE=1` 运行的零配置本地课件只读 Stdio MCP Server（`list_local_study_files` / `read_local_study_text`）。
+  - **管理面板与端云运行时桥接（`DesktopSettingsModal.vue`、`AssistantView.vue`、`utils/desktop.ts`）**：在「系统设置 → MCP 工具扩展」开放目录白名单授权、一键启用内置课件 MCP、添加/启停/删除自定义 Stdio MCP Server 与已发现工具标签展示；`AssistantView` 发起自主 Agent 任务时自动上报活跃 `clientTools`，收到 `client_tool_required` 事件后对沙箱只读工具自动无感执行回传，对写/需审批工具弹出内嵌确认卡并经 `SUBMIT_CLIENT_TOOL` 续跑云端状态机。
+  - **实测结果**：真实 Stdio MCP Client 握手与 `list_local_study_files` 调用及 `C:\Windows` 越界拦截全部通过；`desktop` `tsc` 与 `frontend` `vue-tsc + vite build` 均 0 错误通过。
 
 - **`TASK-033` 离线 Agent Eval 评测套件与 Windows 免装便携版打包收口（`ai-python/` & `desktop/`，M10 里程碑达成）**
   - **28 场景离线 Agent 评测套件（`backend/ai-python/evals/`、`ADR-025`）**：落地 `scenarios.json`（覆盖工具路由与参数 8 例、跨模块多步闭环 6 例、HITL 与考前防泄密/SKILL 安全红线 6 例、引用忠实度 4 例、65% 上下文压缩与环路熔断 4 例）、`run_agent_eval.py`（支持 `--mode mock|live` 真实驱动 `agent_engine.stream_agent_step` 与 `agent_context`，自动输出 `evals/reports/latest.md` 与 `latest.json`）及 CI 回归单测 `tests/test_agent_eval.py`。

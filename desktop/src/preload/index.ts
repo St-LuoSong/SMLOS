@@ -20,6 +20,18 @@ const desktopBridge = {
     ipcRenderer.invoke('smlos:toggle-skill', skillId, enabled),
   openSkillsDir: () => ipcRenderer.invoke('smlos:open-skills-dir'),
   createSampleSkill: () => ipcRenderer.invoke('smlos:create-sample-skill'),
+  mcpGetState: () => ipcRenderer.invoke('smlos:mcp-get-state'),
+  mcpSaveServer: (input: Record<string, unknown>) =>
+    ipcRenderer.invoke('smlos:mcp-save-server', input),
+  mcpDeleteServer: (serverId: string) =>
+    ipcRenderer.invoke('smlos:mcp-delete-server', serverId),
+  mcpAddBuiltinStudy: () => ipcRenderer.invoke('smlos:mcp-add-builtin-study'),
+  mcpConnect: (serverId: string) => ipcRenderer.invoke('smlos:mcp-connect', serverId),
+  mcpDisconnect: (serverId: string) => ipcRenderer.invoke('smlos:mcp-disconnect', serverId),
+  mcpPickDir: () => ipcRenderer.invoke('smlos:mcp-pick-dir'),
+  mcpRemoveDir: (dirPath: string) => ipcRenderer.invoke('smlos:mcp-remove-dir', dirPath),
+  mcpCallTool: (toolName: string, args?: Record<string, unknown>) =>
+    ipcRenderer.invoke('smlos:mcp-call-tool', { toolName, args: args || {} }),
   onCapturedImage: (
     cb: (payload: { dataUrl: string; width: number; height: number }) => void,
   ) => {

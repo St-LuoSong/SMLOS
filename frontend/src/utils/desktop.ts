@@ -38,6 +38,51 @@ export interface LocalSkillsSnapshot {
   disabledSkillIds: string[]
 }
 
+export interface McpServerConfig {
+  id: string
+  name: string
+  command: string
+  args: string[]
+  env?: Record<string, string>
+  enabled: boolean
+  autoConnect?: boolean
+  requireApproval?: boolean
+  builtinKind?: 'local-study'
+}
+
+export interface McpDiscoveredTool {
+  qualifiedName: string
+  rawName: string
+  serverId: string
+  serverName: string
+  description: string
+  parameters: Record<string, unknown>
+  tier: 'TIER_CLIENT' | 'TIER2_WRITE'
+  target: 'MCP'
+  requiresApproval: boolean
+}
+
+export interface McpServerRuntimeInfo {
+  config: McpServerConfig
+  status: 'disconnected' | 'connecting' | 'connected' | 'error'
+  lastError: string | null
+  toolCount: number
+  tools: McpDiscoveredTool[]
+}
+
+export interface McpHostStateSnapshot {
+  servers: McpServerRuntimeInfo[]
+  allowedDirs: string[]
+  activeTools: McpDiscoveredTool[]
+}
+
+export interface McpToolExecutionResult {
+  ok: boolean
+  output?: unknown
+  error?: string
+  latencyMs: number
+}
+
 export interface SmlosDesktopBridge {
   getMeta: () => Promise<DesktopMetaInfo>
   setServerConfig: (patch: Partial<DesktopServerConfig>) => Promise<DesktopServerConfig>
@@ -54,6 +99,20 @@ export interface SmlosDesktopBridge {
   toggleLocalSkill: (skillId: string, enabled: boolean) => Promise<LocalSkillsSnapshot>
   openSkillsDir: () => Promise<string>
   createSampleSkill: () => Promise<LocalSkillsSnapshot>
+  mcpGetState: () => Promise<McpHostStateSnapshot>
+  mcpSaveServer: (
+    input: Partial<McpServerConfig> & { name: string; command: string },
+  ) => Promise<McpHostStateSnapshot>
+  mcpDeleteServer: (serverId: string) => Promise<McpHostStateSnapshot>
+  mcpAddBuiltinStudy: () => Promise<McpHostStateSnapshot>
+  mcpConnect: (serverId: string) => Promise<McpHostStateSnapshot>
+  mcpDisconnect: (serverId: string) => Promise<McpHostStateSnapshot>
+  mcpPickDir: () => Promise<McpHostStateSnapshot>
+  mcpRemoveDir: (dirPath: string) => Promise<McpHostStateSnapshot>
+  mcpCallTool: (
+    toolName: string,
+    args?: Record<string, unknown>,
+  ) => Promise<McpToolExecutionResult>
   onCapturedImage: (cb: (payload: { dataUrl: string; width: number; height: number }) => void) => () => void
   onNavigateMain: (cb: (routePath: string) => void) => () => void
 }
