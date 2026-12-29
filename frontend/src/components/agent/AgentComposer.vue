@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { XSender } from 'vue-element-plus-x'
 import {
   ArrowUp,
@@ -71,9 +71,42 @@ const plusPopOpen = ref(false)
 const modelPopOpen = ref(false)
 const hasInputText = ref(false)
 
-// 拖拽上传状态（计数避免子元素 dragleave 抖动）
-const dragDepth = ref(0)
-const isDraggingOver = computed(() => dragDepth.value > 0)
+// 拖拽上传状态（捕获阶段 + 浮层直承 + 全局 dragend/drop/blur 兜底，彻底绕过 XSender 内部 drop.stopPropagation）
+const isDraggingOver = ref(false)
+let dragResetTimer: number | null = null
+
+function clearDragState() {
+  isDraggingOver.value = false
+  if (dragResetTimer !== null) {
+    window.clearTimeout(dragResetTimer)
+    dragResetTimer = null
+  }
+}
+
+function handleWindowDragEnd() {
+  clearDragState()
+}
+
+function handleWindowDropFallback(e: DragEvent) {
+  // 防止 Electron 窗口因文件落在输入框边缘外 2px 而触发页面跳转
+  if (e.dataTransfer?.types?.includes('Files')) {
+    e.preventDefault()
+  }
+  clearDragState()
+}
+
+onMounted(() => {
+  window.addEventListener('dragend', handleWindowDragEnd)
+  window.addEventListener('drop', handleWindowDropFallback)
+  window.addEventListener('blur', handleWindowDragEnd)
+})
+
+onBeforeUnmount(() => {
+  clearDragState()
+  window.removeEventListener('dragend', handleWindowDragEnd)
+  window.removeEventListener('drop', handleWindowDropFallback)
+  window.removeEventListener('blur', handleWindowDragEnd)
+})
 
 // ==================== `/` 快捷命令与 SKILL 悬浮面板 ====================
 const slashDismissed = ref(false)
@@ -425,23 +458,45 @@ function handleFileInputChange(e: Event) {
   }
 }
 
+function hasTransferFiles(e: DragEvent): boolean {
+  const dt = e.dataTransfer
+  if (!dt) return false
+  if (dt.files && dt.files.length > 0) return true
+  if (dt.types && Array.from(dt.types).includes('Files')) return true
+  return false
+}
+
 function handleDragEnter(e: DragEvent) {
-  if (!e.dataTransfer?.types?.includes('Files')) return
-  dragDepth.value += 1
+  if (props.streaming || !hasTransferFiles(e)) return
+  e.preventDefault()
+  isDraggingOver.value = true
 }
 
 function handleDragOver(e: DragEvent) {
+  if (props.streaming || !hasTransferFiles(e)) return
+  e.preventDefault()
   if (e.dataTransfer) {
     e.dataTransfer.dropEffect = 'copy'
   }
+  isDraggingOver.value = true
+  // 若拖拽突然离开窗口未触发 dragleave，超时自动归位，永不卡死
+  if (dragResetTimer !== null) window.clearTimeout(dragResetTimer)
+  dragResetTimer = window.setTimeout(() => {
+    isDraggingOver.value = false
+    dragResetTimer = null
+  }, 600)
 }
 
-function handleDragLeave() {
-  dragDepth.value = Math.max(0, dragDepth.value - 1)
+function handleOverlayDragLeave(e: DragEvent) {
+  if (e.currentTarget === e.target) {
+    clearDragState()
+  }
 }
 
 function handleDrop(e: DragEvent) {
-  dragDepth.value = 0
+  e.preventDefault()
+  e.stopPropagation()
+  clearDragState()
   if (props.streaming) return
   const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : []
   if (files.length > 0) {
@@ -449,7 +504,7 @@ function handleDrop(e: DragEvent) {
   }
 }
 
-function handlePaste(e: ClipboardEvent) {
+function handlePasteCapture(e: ClipboardEvent) {
   if (props.streaming) return
   const items = e.clipboardData?.items
   if (!items) return
@@ -463,6 +518,7 @@ function handlePaste(e: ClipboardEvent) {
   }
   if (pastedFiles.length > 0) {
     e.preventDefault()
+    e.stopPropagation()
     emit('attachFiles', pastedFiles)
   }
 }
@@ -473,11 +529,10 @@ function handlePaste(e: ClipboardEvent) {
     class="epx-composer-host"
     :class="{ 'is-drag-over': isDraggingOver }"
     @keydown.capture="handleComposerKeydownCapture"
-    @dragenter.prevent="handleDragEnter"
-    @dragover.prevent="handleDragOver"
-    @dragleave.prevent="handleDragLeave"
-    @drop.prevent="handleDrop"
-    @paste="handlePaste"
+    @dragenter.capture="handleDragEnter"
+    @dragover.capture="handleDragOver"
+    @drop.capture="handleDrop"
+    @paste.capture="handlePasteCapture"
   >
     <!-- 隐藏文件选择器（纯会话临时附件，绝不触发入库） -->
     <input
@@ -497,9 +552,15 @@ function handlePaste(e: ClipboardEvent) {
       @change="handleFileInputChange"
     />
 
-    <!-- 拖拽释放浮层 -->
+    <!-- 拖拽释放浮层（pointer-events: auto 直接承接 drop，彻底隔离 XSender 内部拦截） -->
     <transition name="xs-fade">
-      <div v-if="isDraggingOver" class="xs-drop-overlay">
+      <div
+        v-if="isDraggingOver"
+        class="xs-drop-overlay"
+        @dragover.prevent="handleDragOver"
+        @dragleave="handleOverlayDragLeave"
+        @drop.prevent.stop="handleDrop"
+      >
         <div class="xs-drop-pill">
           <Upload :size="16" />
           <span>释放文件添加到当前会话（仅本次对话有效，不自动写入知识库）</span>
@@ -992,17 +1053,18 @@ function handlePaste(e: ClipboardEvent) {
 .xs-drop-overlay {
   position: absolute;
   inset: -4px;
-  z-index: 30;
+  z-index: 60;
   border-radius: 20px;
   border: 2px dashed var(--color-primary);
   background: color-mix(in srgb, var(--color-primary-soft) 88%, var(--color-surface));
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .xs-drop-pill {
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 8px;
