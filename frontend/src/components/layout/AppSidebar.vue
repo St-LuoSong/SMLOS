@@ -9,6 +9,7 @@ import {
   FolderKanban,
   Home,
   Languages,
+  Layers,
   ListChecks,
   PanelLeftClose,
   PanelLeftOpen,
@@ -99,8 +100,9 @@ const navGroups = computed<NavGroup[]>(() => [
   {
     title: 'AI 学习',
     items: [
-      { label: 'AI 助手', to: '/assistant', icon: Bot, badge: 'RAG', badgeType: 'accent' },
-      { label: '英语学习', to: '/english', icon: Languages, badge: 'NEW', badgeType: 'accent' },
+      { label: '智学工作台', to: '/assistant', icon: Bot, badge: 'Agent', badgeType: 'accent' },
+      { label: '工作成果', to: '/artifacts', icon: Layers },
+      { label: '英语学习', to: '/english', icon: Languages },
     ],
   },
   {

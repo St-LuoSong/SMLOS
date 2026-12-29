@@ -75,7 +75,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-028` | Agent 控制面数据模型（V16）、3 档审批/断点恢复状态机、成果索引与域内工具执行器 | `REQ-013` / `REQ-014` | `core-java` | `DONE` | Flyway `V16`（5 表 `utf8mb4_0900_ai_ci`）、12 域内真实工具 + RBAC/防考前泄密防线、3 档审批/暂停/失败断点恢复/端侧工具状态机、成果中心与长期记忆 API、Nginx SSE 零缓冲配置（Java `104/104` 全绿） |
 | `TASK-029` | 自研轻量 Agent 推理状态机、双协议 Tool Calling 与上下文压缩引擎 | `REQ-013` / `REQ-014` | `ai-python` | `DONE` | 原生 `tools` + JSON ReAct 自动降级（带 1 次自纠正重试）、65% 预算摘要压缩（保引用锚点）、重复工具环路熔断、截屏多模态注入与记忆候选安全剥离（Python `64/64` 全绿） |
-| `TASK-030` | 融合工作台 UI、工作成果中心、5 预设多主题切换与按需 3-Tab 监控面板 | `REQ-013` / `REQ-014` | `frontend` | `TODO` | `themes.css` 5 主题 + 跟随系统、智学工作台、`/artifacts` 成果中心、3 档人话审批卡、默认收起右侧 3-Tab 监控面板 |
+| `TASK-030` | 融合工作台 UI、工作成果中心、5 预设多主题切换与按需 3-Tab 监控面板 | `REQ-013` / `REQ-014` | `frontend` | `DONE` | **M9 收口达成**：`themes.css` 5 套浅/深预设主题 + 顶栏色板切换、`agent.ts` 全事件 SSE 服务、双模式智学工作台、3 档人话审批卡、默认收起右侧 3-Tab 监控面板（展开自动隐左栏）及 `/artifacts` 工作成果中心（前端 `vue-tsc` + `vite build` 0 错误通过） |
 | `TASK-031` | Electron 极简桌面宿主、4 入口收敛导航与多环境连接 | `REQ-015` | `desktop` / `frontend` | `TODO` | `desktop/` TypeScript + 安全 Preload + 无边框顶栏 + 统一设置弹窗（服务器/多主题/快捷键） |
 | `TASK-032` | Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环 | `REQ-015` | `desktop` / `frontend` / `core-java` | `TODO` | `Alt+Space` 600px 磨砂悬浮条 + `Alt+Shift+A` `desktopCapturer` 截屏 Vision+RAG 解答与归档 |
 | `TASK-033` | 离线 Agent Eval 评测套件与 Windows 便携/安装包构建验收 | `REQ-014` / `REQ-015` | `ai-python` / `desktop` | `TODO` | 25+ 场景评测集（Mock/Live）+ `electron-builder` 便携版/安装包 + 全链路回归 |
@@ -85,6 +85,12 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-29
+
+- **`TASK-030` 前端融合「智学工作台」、工作成果中心、5 预设多主题切换与按需 3-Tab 监控面板落地（`frontend/`，M9 收口达成）**
+  - **5 预设多主题切换体系（`styles/themes.css`、`stores/theme.ts`、`AppTopbar.vue`）**：在保持既有 `data-theme="light"|"dark"` 极性兼容前提下，扩展 `data-theme-preset` 5 套克制主题（`柔紫浅色 lavender` / `暖纸护眼 warm-paper` / `经典蓝白 classic` / `深空夜蓝 midnight` / `极简石墨 graphite` + 跟随系统），顶栏升级为色板预览弹窗，全站组件、Element Plus 与滚动条变量无缝联动。
+  - **Agent SSE 服务层与 Calm UI 组件（`services/agent.ts`、`components/agent/`、`styles/components/agent-workspace.css`）**：落地带 401 单飞刷新重试的 Agent 创建/恢复/重跑 SSE 客户端；新增 `AgentApprovalCard.vue`（自然语言摘要、涉及资源与影响、3 档权限 `ONCE`/`TASK_SCOPE`/`ALWAYS_ASK`、点「微调参数」才展开 JSON 编辑器）与 `AgentMonitorDrawer.vue`（默认收起，涵盖真实事件 Trace 展开、学习者长期记忆管理及暂停/继续/终止/失败断点恢复/重跑控制）。
+  - **融合工作台与工作成果中心（`AssistantView.vue`、`ArtifactsView.vue`、`router/index.ts`、`AppSidebar.vue`、`AppShell.vue`）**：`AssistantView` 升级为 `快速问答 / 自主 Agent` 双模式，空态展示 4 张垂直快捷卡与底部紧凑双栏（最近任务 / 最新工作成果），执行态采用单行折叠进度胶囊与产物直达卡，展开右侧监控面板时左栏自动收起杜绝三栏挤压；新增 `/artifacts`「工作成果中心」（纳入 `<KeepAlive>`）支持分类筛选、重命名、移除索引、来源任务回跳及复用现有编辑器预览编辑。
+  - **验收结果**：`npm --prefix frontend run build`（严格 `vue-tsc -p tsconfig.app.json --noEmit && vite build`）**0 错误通过**。
 
 - **`TASK-029` 自研轻量 Agent 单步推理状态机、双协议 Tool Calling 与上下文压缩引擎落地（`backend/ai-python/`）**
   - **上下文工程与环路熔断（`app/services/agent_context.py`）**：落地中英双语 Token 估算、单步超长工具报文结构化裁剪（保留 `kb_id`/`node_id`/`paper_id`/`page_no`/错误字段）、65% 预算自动摘要压缩（强制保留 `[citation_index]` 引用锚点且防止裸 `tool` 消息截断），以及参数键序无关的重复工具环路检测（`OK` → `WARN` → `BREAK` 熔断）与主流模型参考费用估算。

@@ -7,25 +7,26 @@ import {
   Bell,
   BookOpen,
   Bot,
+  Check,
   CheckCircle2,
   Cpu,
   FileCheck2,
   FolderKanban,
   Home,
   Languages,
+  Layers,
   ListChecks,
   Loader2,
   LogOut,
   Monitor,
-  Moon,
+  Palette,
   Search,
   Shield,
-  Sun,
   UserCog,
   Users,
   XCircle,
 } from 'lucide-vue-next'
-import { useThemeStore, type ThemeMode } from '@/stores/theme'
+import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { updateUserPreferences } from '@/services/auth'
@@ -50,11 +51,7 @@ const pageGroup = computed(() => (route.meta.group as string) || '工作台')
 const displayName = computed(() => authStore.user?.nickname || authStore.user?.username || '用户')
 const avatarLetter = computed(() => displayName.value.slice(0, 1).toUpperCase())
 
-const themeOptions: { value: ThemeMode; label: string }[] = [
-  { value: 'system', label: '跟随系统' },
-  { value: 'light', label: '日间浅色' },
-  { value: 'dark', label: '夜间深色' },
-]
+const themePresets = THEME_PRESETS
 
 // 实时任务通知（100% 来自后端 /api/v1/tasks + SSE）与英语到期提醒
 const recentTasks = ref<AsyncTaskItem[]>([])
@@ -102,7 +99,8 @@ const quickPages = [
   { label: '解析与异步任务', desc: '追踪文档解析、向量化与导出进度', to: '/tasks', icon: ListChecks },
   { label: '智能组卷与模板库', desc: '样卷结构识别、多知识库联合命题与双版导出', to: '/exams', icon: FileCheck2 },
   { label: '错题本', desc: '复盘历史错题与 AI 解析强化训练', to: '/mistakes', icon: FolderKanban },
-  { label: 'AI 学习助手', desc: '带溯源引用的课程 RAG 问答对话', to: '/assistant', icon: Bot },
+  { label: '智学工作台', desc: '快速 RAG 问答与自主规划工具 Agent 双模式', to: '/assistant', icon: Bot },
+  { label: '工作成果中心', desc: '统一管理 Agent 产出的笔记、脑图、试卷与词本', to: '/artifacts', icon: Layers },
   { label: '英语学习中心', desc: 'ECDICT 四六级/考研背词、知识库提词、SM-2 与 AI 助学', to: '/english', icon: Languages },
   { label: '我的工作组', desc: '团队共享知识库、原件审批流与组内统考', to: '/collaboration', icon: Users },
   { label: 'AI 模型配置', desc: '配置对话、向量与视觉解析大模型', to: '/settings/providers', icon: Cpu },
@@ -182,16 +180,26 @@ function handleGlobalKeydown(e: KeyboardEvent) {
   }
 }
 
-async function handleThemeSelect(command: string | number | object) {
-  if (command === 'system' || command === 'light' || command === 'dark') {
-    themeStore.setMode(command)
-    if (authStore.isAuthenticated) {
-      try {
-        const updated = await updateUserPreferences({ themePreference: command })
-        authStore.setUser(updated)
-      } catch {
-        // 本地主题已生效，后端同步失败不打断用户
-      }
+async function handlePresetSelect(presetId: ThemePresetId) {
+  themeStore.setPreset(presetId)
+  if (authStore.isAuthenticated) {
+    try {
+      const updated = await updateUserPreferences({ themePreference: themeStore.resolvedTheme })
+      authStore.setUser(updated)
+    } catch {
+      // 本地主题已生效
+    }
+  }
+}
+
+async function handleFollowSystemToggle() {
+  themeStore.setMode('system')
+  if (authStore.isAuthenticated) {
+    try {
+      const updated = await updateUserPreferences({ themePreference: 'system' })
+      authStore.setUser(updated)
+    } catch {
+      // ignore
     }
   }
 }
@@ -314,34 +322,61 @@ onBeforeUnmount(() => {
         </div>
       </el-popover>
 
-      <el-dropdown trigger="click" @command="handleThemeSelect">
-        <button type="button" class="theme-trigger" title="切换外观主题">
-          <Sun v-if="themeStore.mode === 'light'" :size="16" />
-          <Moon v-else-if="themeStore.mode === 'dark'" :size="16" />
-          <Monitor v-else :size="16" />
-          <span class="theme-text">
-            {{
-              themeStore.mode === 'system'
-                ? `跟随系统(${themeStore.resolvedTheme === 'dark' ? '深色' : '浅色'})`
-                : themeStore.mode === 'dark'
-                  ? '夜间深色'
-                  : '日间浅色'
-            }}
-          </span>
-        </button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item
-              v-for="opt in themeOptions"
-              :key="opt.value"
-              :command="opt.value"
-              :class="{ 'is-selected-theme': themeStore.mode === opt.value }"
-            >
-              {{ opt.label }}
-            </el-dropdown-item>
-          </el-dropdown-menu>
+      <el-popover
+        placement="bottom-end"
+        :width="256"
+        trigger="click"
+        popper-class="smlos-theme-popover"
+      >
+        <template #reference>
+          <button type="button" class="theme-trigger" title="切换多外观主题">
+            <Palette :size="15" />
+            <span class="theme-text">
+              {{
+                themeStore.mode === 'system'
+                  ? `跟随系统 · ${themeStore.currentPresetMeta.label}`
+                  : themeStore.currentPresetMeta.label
+              }}
+            </span>
+          </button>
         </template>
-      </el-dropdown>
+        <div class="theme-popover-body">
+          <div class="theme-pop-head">
+            <span>外观主题预设</span>
+            <button
+              type="button"
+              class="theme-sys-btn"
+              :class="{ 'is-active': themeStore.mode === 'system' }"
+              @click="handleFollowSystemToggle"
+            >
+              <Monitor :size="12" />
+              <span>跟随系统</span>
+            </button>
+          </div>
+          <div class="theme-preset-list">
+            <button
+              v-for="item in themePresets"
+              :key="item.id"
+              type="button"
+              class="theme-preset-row"
+              :class="{ 'is-active': themeStore.effectivePreset === item.id }"
+              @click="handlePresetSelect(item.id)"
+            >
+              <span
+                class="theme-swatch"
+                :style="{ background: item.bgSwatch, borderColor: item.accentSwatch }"
+              >
+                <span class="theme-swatch-dot" :style="{ background: item.accentSwatch }" />
+              </span>
+              <span class="theme-preset-text">
+                <strong>{{ item.label }}</strong>
+                <small>{{ item.desc }}</small>
+              </span>
+              <Check v-if="themeStore.effectivePreset === item.id" :size="14" class="theme-check" />
+            </button>
+          </div>
+        </div>
+      </el-popover>
 
       <el-dropdown v-if="authStore.user" trigger="click" @command="handleUserCommand">
         <button type="button" class="user-trigger">
@@ -986,5 +1021,113 @@ onBeforeUnmount(() => {
   .global-search-pill {
     display: none;
   }
+}
+
+.theme-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.theme-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.theme-sys-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.theme-sys-btn.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.theme-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.theme-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.theme-preset-row:hover {
+  background: var(--color-hover);
+}
+
+.theme-preset-row.is-active {
+  background: var(--color-primary-soft);
+  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
+}
+
+.theme-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  border: 1.5px solid;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.theme-swatch-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+}
+
+.theme-preset-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.theme-preset-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+  line-height: 1.25;
+}
+
+.theme-preset-text small {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  line-height: 1.25;
+}
+
+.theme-check {
+  color: var(--color-primary);
+  flex-shrink: 0;
 }
 </style>

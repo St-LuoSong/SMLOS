@@ -9,6 +9,7 @@ const cachedViews = [
   'TaskCenterView',
   'ExamCenterView',
   'EnglishLearningView',
+  'ArtifactsView',
 ]
 </script>
 

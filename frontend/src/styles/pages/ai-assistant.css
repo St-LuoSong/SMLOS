@@ -1,9 +1,20 @@
+@import '@/styles/components/agent-workspace.css';
+
 .assistant-page {
   display: grid;
   grid-template-columns: 266px minmax(0, 1fr);
   gap: 16px;
   height: calc(100vh - 108px);
   min-height: 580px;
+}
+
+.assistant-page.has-monitor {
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 14px;
+}
+
+.assistant-page.has-monitor .session-sidebar {
+  display: none;
 }
 
 /* 左侧历史会话栏 */

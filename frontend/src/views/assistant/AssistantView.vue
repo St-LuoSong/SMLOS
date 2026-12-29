@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  Activity,
   AlertTriangle,
   Archive,
   ArrowUpRight,
@@ -11,11 +12,14 @@ import {
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   Download,
   FileText,
+  GitBranch,
   Info,
+  Layers,
   Lightbulb,
   Lock,
   Pencil,
@@ -30,6 +34,28 @@ import {
   User,
   X,
 } from 'lucide-vue-next'
+import AgentApprovalCard from '@/components/agent/AgentApprovalCard.vue'
+import AgentMonitorDrawer from '@/components/agent/AgentMonitorDrawer.vue'
+import {
+  cancelAgentRun,
+  deleteAgentMemory,
+  fetchAgentArtifacts,
+  fetchAgentMemories,
+  fetchAgentRunDetail,
+  fetchAgentRuns,
+  pauseAgentRun,
+  streamCreateAgentRun,
+  streamRerunAgentRun,
+  streamResumeAgentRun,
+  updateAgentMemory,
+  upsertAgentMemory,
+  type AgentArtifactItem,
+  type AgentMemoryItem,
+  type AgentRunDetail,
+  type AgentRunSummary,
+  type AgentStepItem,
+  type ApprovalPermissionScope,
+} from '@/services/agent'
 import { extractApiError } from '@/services/http'
 import {
   ChatStreamError,
@@ -129,6 +155,15 @@ const copyTimers = new Map<string, number>()
 const citationHoverPreview = ref<CitationHoverPreview | null>(null)
 let citeHoverCloseTimer: number | null = null
 
+// V3 融合工作台：双模式（自主 Agent / 快速问答）+ 按需右侧 3-Tab 监控面板
+const workspaceMode = ref<'agent' | 'rag'>('agent')
+const monitorDrawerOpen = ref(false)
+const activeRun = ref<AgentRunDetail | null>(null)
+const recentRuns = ref<AgentRunSummary[]>([])
+const recentArtifacts = ref<AgentArtifactItem[]>([])
+const learnerMemories = ref<AgentMemoryItem[]>([])
+const agentApprovalBusy = ref(false)
+
 let abortController: AbortController | null = null
 
 const activeSession = computed(
@@ -201,6 +236,35 @@ const turnIndexByMsgId = computed<Record<string, number>>(() => {
 })
 
 const scenarioCards = computed<ScenarioCard[]>(() => {
+  if (workspaceMode.value === 'agent' && !selectedKbNodeTitle.value) {
+    const kbHint = selectedKbName.value ? `《${selectedKbName.value}》` : '我的课程知识库'
+    return [
+      {
+        title: '错题诊断与出卷',
+        prompt: `帮我诊断${kbHint}近期错题薄弱点和到期英语词库，生成一张复习脑图，再出一套 10 题强化卷`,
+        tone: 'purple',
+        icon: Sparkles,
+      },
+      {
+        title: '梳理课程脑图',
+        prompt: `检索${kbHint}的核心知识框架，帮我新建一张结构化章节复习思维导图`,
+        tone: 'indigo',
+        icon: GitBranch,
+      },
+      {
+        title: '沉淀考前笔记',
+        prompt: `结合${kbHint}重点概念与易错点，帮我整理并新建一篇考前冲刺复习笔记`,
+        tone: 'blue',
+        icon: FileText,
+      },
+      {
+        title: '学情与词库体检',
+        prompt: '查询我近 30 天的学习诊断报告和到期英语单词，给出本周高优先级复习计划',
+        tone: 'teal',
+        icon: Activity,
+      },
+    ]
+  }
   if (selectedKbNodeTitle.value) {
     return [
       {
@@ -581,6 +645,454 @@ async function handleClearVisibleHistory() {
   }
 }
 
+async function refreshAgentSidebarData() {
+  try {
+    const [runsRes, artRes, memRes] = await Promise.allSettled([
+      fetchAgentRuns({ limit: 6 }),
+      fetchAgentArtifacts({ limit: 6 }),
+      fetchAgentMemories(),
+    ])
+    if (runsRes.status === 'fulfilled') recentRuns.value = runsRes.value
+    if (artRes.status === 'fulfilled') recentArtifacts.value = artRes.value
+    if (memRes.status === 'fulfilled') learnerMemories.value = memRes.value
+  } catch {
+    // ignore
+  }
+}
+
+function runStatusLabel(status: string): string {
+  switch (status) {
+    case 'PLANNING':
+      return '规划中'
+    case 'EXECUTING_TOOL':
+      return '执行中'
+    case 'PAUSED':
+      return '已暂停'
+    case 'WAITING_APPROVAL':
+      return '待确认'
+    case 'WAITING_CLIENT_TOOL':
+      return '等待桌面工具'
+    case 'COMPLETED':
+      return '已完成'
+    case 'FAILED':
+      return '执行失败'
+    case 'CANCELLED':
+      return '已终止'
+    default:
+      return status
+  }
+}
+
+function runStatusDotClass(status: string): string {
+  if (status === 'COMPLETED') return 'is-ok'
+  if (status === 'WAITING_APPROVAL' || status === 'PAUSED' || status === 'WAITING_CLIENT_TOOL') return 'is-warn'
+  if (status === 'FAILED' || status === 'CANCELLED') return 'is-err'
+  return 'is-run'
+}
+
+async function openHistoricalRun(runId: string) {
+  try {
+    const detail = await fetchAgentRunDetail(runId)
+    workspaceMode.value = 'agent'
+    activeRun.value = detail
+    if (detail.sessionId) {
+      await selectSession(detail.sessionId)
+    }
+    monitorDrawerOpen.value = true
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '加载历史 Agent 任务失败'))
+  }
+}
+
+function upsertStepIntoActiveRun(step: AgentStepItem) {
+  if (!activeRun.value) return
+  const steps = [...activeRun.value.steps]
+  const idx = steps.findIndex((s) => s.id === step.id)
+  if (idx >= 0) {
+    steps[idx] = step
+  } else {
+    steps.push(step)
+  }
+  activeRun.value = {
+    ...activeRun.value,
+    steps,
+    stepCount: Math.max(activeRun.value.stepCount, step.stepNo),
+  }
+}
+
+function buildAgentStreamHandlers(tempAssistantId: string) {
+  return {
+    signal: abortController?.signal,
+    onRunMeta: (meta: { run_id: string; session_id: string; status: string; model_name: string }) => {
+      if (meta.session_id && !activeSessionId.value) {
+        activeSessionId.value = meta.session_id
+      }
+      if (!activeRun.value || activeRun.value.id !== meta.run_id) {
+        activeRun.value = {
+          id: meta.run_id,
+          sessionId: meta.session_id || activeSessionId.value,
+          kbId: selectedKbId.value,
+          mode: 'AGENT',
+          title: '智学任务执行中',
+          goalText: '',
+          status: meta.status,
+          pauseRequested: false,
+          modelName: meta.model_name,
+          protocolMode: null,
+          plan: [],
+          stepCount: 0,
+          maxSteps: 8,
+          lastStableStepNo: 0,
+          compactionCount: 0,
+          tokensSavedByCompaction: 0,
+          totalPromptTokens: 0,
+          totalCompletionTokens: 0,
+          estimatedCostUsd: 0,
+          totalLatencyMs: 0,
+          finalAnswerMessageId: null,
+          finalAnswerText: null,
+          citations: null,
+          errorMessage: null,
+          trustedTools: [],
+          alwaysAskTools: [],
+          pendingApproval: null,
+          pendingClientTool: null,
+          steps: [],
+          artifacts: [],
+          canResumeFromFailed: false,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }
+      } else {
+        activeRun.value = { ...activeRun.value, status: meta.status }
+      }
+    },
+    onPlan: (payload: { steps: AgentRunDetail['plan'] }) => {
+      if (activeRun.value) {
+        activeRun.value = { ...activeRun.value, plan: payload.steps }
+      }
+    },
+    onCompact: (payload: { tokens_saved: number }) => {
+      if (activeRun.value) {
+        activeRun.value = {
+          ...activeRun.value,
+          compactionCount: activeRun.value.compactionCount + 1,
+          tokensSavedByCompaction: activeRun.value.tokensSavedByCompaction + (payload.tokens_saved || 0),
+        }
+      }
+    },
+    onStepUpdate: (step: AgentStepItem) => {
+      upsertStepIntoActiveRun(step)
+    },
+    onApprovalRequired: (payload: { run_id: string; ticket: NonNullable<AgentRunDetail['pendingApproval']> }) => {
+      if (activeRun.value) {
+        activeRun.value = {
+          ...activeRun.value,
+          status: 'WAITING_APPROVAL',
+          pendingApproval: payload.ticket,
+        }
+      }
+      const target = messages.value.find((m) => m.id === tempAssistantId)
+      if (target) {
+        target.streaming = false
+        if (!target.content) {
+          target.content = '已完成前期信息检索，下一步写入操作需要你的确认授权。'
+        }
+      }
+      void scrollToBottom()
+    },
+    onArtifactCreated: (artifact: AgentArtifactItem) => {
+      if (activeRun.value) {
+        const exists = activeRun.value.artifacts.some((a) => a.id === artifact.id)
+        if (!exists) {
+          activeRun.value = {
+            ...activeRun.value,
+            artifacts: [...activeRun.value.artifacts, artifact],
+          }
+        }
+      }
+    },
+    onDelta: (text: string) => {
+      const target = messages.value.find((m) => m.id === tempAssistantId)
+      if (target) {
+        if (target.content === '已完成前期信息检索，下一步写入操作需要你的确认授权。') {
+          target.content = ''
+        }
+        target.content += text
+      }
+      void scrollToBottom()
+    },
+    onPaused: () => {
+      if (activeRun.value) {
+        activeRun.value = { ...activeRun.value, status: 'PAUSED', pauseRequested: false }
+      }
+      ElMessage.info('任务已在步骤边界安全暂停，可随时继续执行')
+    },
+    onCancelled: () => {
+      if (activeRun.value) {
+        activeRun.value = { ...activeRun.value, status: 'CANCELLED', pendingApproval: null }
+      }
+    },
+    onDone: async () => {
+      const target = messages.value.find((m) => m.id === tempAssistantId)
+      if (target) target.streaming = false
+      if (activeRun.value?.id) {
+        try {
+          activeRun.value = await fetchAgentRunDetail(activeRun.value.id)
+        } catch {
+          // ignore
+        }
+      }
+      await refreshAgentSidebarData()
+      await loadSessions(false)
+      void scrollToBottom()
+    },
+    onError: async (msg: string, canResume?: boolean) => {
+      const target = messages.value.find((m) => m.id === tempAssistantId)
+      if (target) {
+        target.streaming = false
+        if (!target.content) target.content = `> ⚠️ ${msg}`
+      }
+      if (activeRun.value) {
+        activeRun.value = {
+          ...activeRun.value,
+          status: 'FAILED',
+          errorMessage: msg,
+          canResumeFromFailed: Boolean(canResume),
+        }
+      }
+      ElMessage.error(msg)
+    },
+  }
+}
+
+async function handleSendAgentRun(text: string, sid: string) {
+  const nowIso = new Date().toISOString()
+  const tempUserId = `tmp-u-${Date.now()}`
+  const tempAssistantId = `tmp-a-${Date.now()}`
+  messages.value.push(
+    {
+      id: tempUserId,
+      sessionId: sid,
+      role: 'user',
+      content: text,
+      citations: [],
+      fallbackGeneralUsed: false,
+      tokenUsage: null,
+      createdAt: nowIso,
+    },
+    {
+      id: tempAssistantId,
+      sessionId: sid,
+      role: 'assistant',
+      content: '',
+      citations: [],
+      fallbackGeneralUsed: false,
+      tokenUsage: null,
+      createdAt: nowIso,
+      streaming: true,
+    },
+  )
+  await scrollToBottom()
+
+  streaming.value = true
+  abortController = new AbortController()
+  try {
+    await streamCreateAgentRun(
+      {
+        sessionId: sid,
+        kbId: selectedKbId.value || null,
+        providerId: selectedProviderId.value || null,
+        mode: 'AGENT',
+        goalText: text,
+        maxSteps: 8,
+      },
+      buildAgentStreamHandlers(tempAssistantId),
+    )
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      ElMessage.error(extractApiError(err, 'Agent 任务执行失败'))
+    }
+  } finally {
+    const target = messages.value.find((m) => m.id === tempAssistantId)
+    if (target) target.streaming = false
+    streaming.value = false
+    abortController = null
+    if (activeRun.value?.id) {
+      try {
+        activeRun.value = await fetchAgentRunDetail(activeRun.value.id)
+      } catch {
+        // ignore
+      }
+    }
+    void refreshAgentSidebarData()
+  }
+}
+
+async function handleResumeActiveRun(
+  payload: Parameters<typeof streamResumeAgentRun>[1],
+) {
+  if (!activeRun.value || streaming.value) return
+  const runId = activeRun.value.id
+  agentApprovalBusy.value = true
+  streaming.value = true
+  abortController = new AbortController()
+
+  const lastAssistant = [...messages.value].reverse().find((m) => m.role === 'assistant')
+  const targetMsgId = lastAssistant?.id || `tmp-a-${Date.now()}`
+  if (!lastAssistant) {
+    messages.value.push({
+      id: targetMsgId,
+      sessionId: activeSessionId.value || '',
+      role: 'assistant',
+      content: '',
+      citations: [],
+      fallbackGeneralUsed: false,
+      tokenUsage: null,
+      createdAt: new Date().toISOString(),
+      streaming: true,
+    })
+  } else {
+    lastAssistant.streaming = true
+  }
+
+  activeRun.value = { ...activeRun.value, pendingApproval: null, status: 'EXECUTING_TOOL' }
+  try {
+    await streamResumeAgentRun(runId, payload, buildAgentStreamHandlers(targetMsgId))
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      ElMessage.error(extractApiError(err, '恢复执行失败'))
+    }
+  } finally {
+    agentApprovalBusy.value = false
+    streaming.value = false
+    abortController = null
+    try {
+      activeRun.value = await fetchAgentRunDetail(runId)
+    } catch {
+      // ignore
+    }
+    void refreshAgentSidebarData()
+  }
+}
+
+async function handleApproveTicket(ev: {
+  permissionScope: ApprovalPermissionScope
+  editedArgs?: Record<string, unknown> | null
+}) {
+  const ticket = activeRun.value?.pendingApproval
+  if (!ticket) return
+  await handleResumeActiveRun({
+    action: ev.editedArgs ? 'EDIT_AND_APPROVE' : 'APPROVE',
+    ticketId: ticket.id,
+    permissionScope: ev.permissionScope,
+    editedArgs: ev.editedArgs || null,
+  })
+}
+
+async function handleRejectTicket(ev: { permissionScope: ApprovalPermissionScope; comment?: string }) {
+  const ticket = activeRun.value?.pendingApproval
+  if (!ticket) return
+  await handleResumeActiveRun({
+    action: 'REJECT',
+    ticketId: ticket.id,
+    permissionScope: ev.permissionScope,
+    comment: ev.comment || '用户跳过本次写操作',
+  })
+}
+
+async function handlePauseRun() {
+  if (!activeRun.value) return
+  try {
+    activeRun.value = await pauseAgentRun(activeRun.value.id)
+    ElMessage.info('已请求在当前步骤完成后安全暂停')
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '暂停任务失败'))
+  }
+}
+
+async function handleCancelRun() {
+  if (!activeRun.value) return
+  try {
+    abortController?.abort()
+    activeRun.value = await cancelAgentRun(activeRun.value.id)
+    ElMessage.success('已终止当前 Agent 任务')
+    void refreshAgentSidebarData()
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '终止任务失败'))
+  }
+}
+
+async function handleRerunActiveRun() {
+  if (!activeRun.value || streaming.value) return
+  const runId = activeRun.value.id
+  const tempId = `tmp-a-${Date.now()}`
+  messages.value.push({
+    id: tempId,
+    sessionId: activeSessionId.value || '',
+    role: 'assistant',
+    content: '',
+    citations: [],
+    fallbackGeneralUsed: false,
+    tokenUsage: null,
+    createdAt: new Date().toISOString(),
+    streaming: true,
+  })
+  streaming.value = true
+  abortController = new AbortController()
+  try {
+    await streamRerunAgentRun(runId, buildAgentStreamHandlers(tempId))
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '重新执行失败'))
+  } finally {
+    streaming.value = false
+    abortController = null
+    void refreshAgentSidebarData()
+  }
+}
+
+async function handleAddMemory(payload: { category: string; subjectTag: string; content: string }) {
+  try {
+    const saved = await upsertAgentMemory({
+      category: payload.category,
+      subjectTag: payload.subjectTag || null,
+      content: payload.content,
+      confidence: 0.95,
+      enabled: true,
+    })
+    learnerMemories.value = [saved, ...learnerMemories.value.filter((m) => m.id !== saved.id)]
+    ElMessage.success('已保存至长期学习者记忆')
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '保存记忆失败'))
+  }
+}
+
+async function handleToggleMemory(mem: AgentMemoryItem) {
+  try {
+    const updated = await updateAgentMemory(mem.id, {
+      category: mem.category,
+      subjectTag: mem.subjectTag,
+      content: mem.content,
+      confidence: mem.confidence,
+      enabled: !mem.enabled,
+    })
+    const idx = learnerMemories.value.findIndex((m) => m.id === mem.id)
+    if (idx >= 0) learnerMemories.value[idx] = updated
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '更新记忆状态失败'))
+  }
+}
+
+async function handleDeleteMemory(memoryId: string) {
+  try {
+    await deleteAgentMemory(memoryId)
+    learnerMemories.value = learnerMemories.value.filter((m) => m.id !== memoryId)
+    ElMessage.success('已彻底遗忘该条记忆')
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '删除记忆失败'))
+  }
+}
+
 function stopStreaming() {
   abortController?.abort()
   abortController = null
@@ -618,6 +1130,11 @@ async function handleSend(customQuestion?: string) {
 
   if (!customQuestion) {
     inputText.value = ''
+  }
+
+  if (workspaceMode.value === 'agent') {
+    await handleSendAgentRun(text, sid)
+    return
   }
 
   const nowIso = new Date().toISOString()
@@ -1053,6 +1570,14 @@ watch(
 onMounted(async () => {
   await loadMetaResources()
   await loadSessions(false)
+  void refreshAgentSidebarData()
+
+  const queryRunId = typeof route.query.runId === 'string' ? route.query.runId : null
+  if (queryRunId) {
+    await openHistoricalRun(queryRunId)
+    void router.replace({ name: 'assistant' })
+    return
+  }
 
   const querySessionId = typeof route.query.sessionId === 'string' ? route.query.sessionId : null
   if (querySessionId) {
@@ -1090,8 +1615,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="assistant-page" :class="{ 'is-dark': isDark }">
-    <!-- 左栏：历史会话卡片（264px, rounded-2xl） -->
+  <div class="assistant-page" :class="{ 'is-dark': isDark, 'has-monitor': monitorDrawerOpen }">
+    <!-- 左栏：历史会话卡片（264px, rounded-2xl；打开右侧监控面板时自动收起保持二宽栏） -->
     <aside class="session-sidebar">
       <div class="sidebar-top">
         <button
@@ -1202,6 +1727,29 @@ onBeforeUnmount(() => {
       <header class="chat-toolbar">
         <div class="chat-toolbar-inner">
           <div class="toolbar-group">
+          <div class="agent-mode-switch" role="tablist" aria-label="对话与 Agent 模式切换">
+            <button
+              type="button"
+              class="agent-mode-btn"
+              :class="{ 'is-active': workspaceMode === 'rag' }"
+              :disabled="streaming"
+              @click="workspaceMode = 'rag'"
+            >
+              <Bot :size="13" />
+              <span>快速问答</span>
+            </button>
+            <button
+              type="button"
+              class="agent-mode-btn"
+              :class="{ 'is-active': workspaceMode === 'agent' }"
+              :disabled="streaming"
+              @click="workspaceMode = 'agent'"
+            >
+              <Sparkles :size="13" />
+              <span>自主 Agent</span>
+            </button>
+          </div>
+
           <div class="pill-control">
             <span class="pill-label">关联知识库</span>
             <el-select
@@ -1290,14 +1838,25 @@ onBeforeUnmount(() => {
           </el-tooltip>
         </div>
 
-        <button
-          type="button"
-          class="config-model-btn"
-          @click="router.push('/settings/providers')"
-        >
-          <Settings :size="13" />
-          <span>配置 AI 模型</span>
-        </button>
+        <div style="display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0">
+          <button
+            type="button"
+            class="agent-monitor-toggle"
+            :class="{ 'is-open': monitorDrawerOpen }"
+            @click="monitorDrawerOpen = !monitorDrawerOpen"
+          >
+            <Activity :size="13" />
+            <span>运行监控</span>
+          </button>
+          <button
+            type="button"
+            class="config-model-btn"
+            @click="router.push('/settings/providers')"
+          >
+            <Settings :size="13" />
+            <span>配置 AI 模型</span>
+          </button>
+        </div>
         </div>
       </header>
 
@@ -1396,10 +1955,112 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
+
+          <!-- 融合版首页底部紧凑双栏摘要条：最近任务 + 最新工作成果 -->
+          <div v-if="workspaceMode === 'agent'" class="agent-home-strip">
+            <div class="strip-card">
+              <div class="strip-head">
+                <span>最近 Agent 任务</span>
+                <button type="button" class="strip-more" @click="monitorDrawerOpen = true">
+                  <span>监控</span>
+                  <ChevronRight :size="13" />
+                </button>
+              </div>
+              <div v-if="recentRuns.length === 0" class="strip-empty">暂无历史任务，在下方输入目标即可开始</div>
+              <button
+                v-for="r in recentRuns.slice(0, 2)"
+                :key="r.id"
+                type="button"
+                class="strip-row"
+                @click="openHistoricalRun(r.id)"
+              >
+                <span class="strip-row-left">
+                  <span class="strip-dot" :class="runStatusDotClass(r.status)" />
+                  <span class="strip-title">{{ r.title }}</span>
+                </span>
+                <span class="strip-meta">{{ runStatusLabel(r.status) }} · {{ r.stepCount }}步</span>
+              </button>
+            </div>
+
+            <div class="strip-card">
+              <div class="strip-head">
+                <span>最新工作成果</span>
+                <button type="button" class="strip-more" @click="router.push('/artifacts')">
+                  <span>全部</span>
+                  <ChevronRight :size="13" />
+                </button>
+              </div>
+              <div v-if="recentArtifacts.length === 0" class="strip-empty">Agent 生成的脑图、笔记与试卷将汇总于此</div>
+              <button
+                v-for="a in recentArtifacts.slice(0, 2)"
+                :key="a.id"
+                type="button"
+                class="strip-row"
+                @click="a.targetRoute && router.push(a.targetRoute)"
+              >
+                <span class="strip-row-left">
+                  <Layers :size="13" style="color: var(--color-primary); flex-shrink: 0" />
+                  <span class="strip-title">{{ a.title }}</span>
+                </span>
+                <span class="strip-meta">预览 →</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- 多轮历史与流式消息流 -->
         <div v-else class="messages-stack">
+          <!-- Calm UI 单行折叠 Agent 状态胶囊 + 按需 3 档审批卡 + 产物直达卡 -->
+          <div v-if="activeRun" class="agent-inline-banner">
+            <button
+              type="button"
+              class="agent-compact-pill"
+              @click="monitorDrawerOpen = !monitorDrawerOpen"
+            >
+              <span class="agent-pill-status">
+                <Sparkles :size="13" />
+                <span>{{ runStatusLabel(activeRun.status) }}</span>
+              </span>
+              <span class="agent-pill-sep">|</span>
+              <span>已执行 {{ activeRun.steps.length }} 项步骤</span>
+              <span v-if="activeRun.totalLatencyMs > 0" class="agent-pill-meta">
+                · {{ (activeRun.totalLatencyMs / 1000).toFixed(1) }}s
+              </span>
+              <span v-if="activeRun.tokensSavedByCompaction > 0" class="agent-pill-meta">
+                · 压缩省 {{ activeRun.tokensSavedByCompaction }} Tokens
+              </span>
+              <span class="agent-pill-meta">· 点击{{ monitorDrawerOpen ? '收起' : '查看' }}轨迹 ▾</span>
+            </button>
+
+            <AgentApprovalCard
+              v-if="activeRun.status === 'WAITING_APPROVAL' && activeRun.pendingApproval"
+              :ticket="activeRun.pendingApproval"
+              :busy="agentApprovalBusy"
+              @approve="handleApproveTicket"
+              @reject="handleRejectTicket"
+            />
+
+            <div v-if="activeRun.artifacts.length > 0" class="artifact-delivery-list">
+              <div v-for="art in activeRun.artifacts" :key="art.id" class="artifact-delivery-card">
+                <div class="adc-left">
+                  <span class="adc-icon"><Layers :size="15" /></span>
+                  <div class="adc-info">
+                    <span class="adc-title">{{ art.title }}</span>
+                    <span class="adc-sub">{{ art.summary || '已归档至工作成果中心' }}</span>
+                  </div>
+                </div>
+                <button
+                  v-if="art.targetRoute"
+                  type="button"
+                  class="adc-link"
+                  @click="router.push(art.targetRoute)"
+                >
+                  <span>打开查看</span>
+                  <ArrowUpRight :size="13" />
+                </button>
+              </div>
+            </div>
+          </div>
           <article
             v-for="(msg, msgIdx) in messages"
             :key="msg.id"
@@ -1654,11 +2315,13 @@ onBeforeUnmount(() => {
           <div class="composer-bottom">
             <span class="composer-mode-note">
               当前模式：{{
-                selectedKbName
-                  ? strictKbMode
-                    ? '仅基于知识库严格 RAG 模式 · 未覆盖将直接拒答'
-                    : '知识库优先 + 显式通用知识增强 RAG 模式 · 支持 Markdown 解析与页码溯源'
-                  : '通用学科辅导模式 · 支持 Markdown 结构化解析'
+                workspaceMode === 'agent'
+                  ? '自主 Agent 模式 · 多步工具规划、3 档写操作确认与成果自动归档'
+                  : selectedKbName
+                    ? strictKbMode
+                      ? '仅基于知识库严格 RAG 模式 · 未覆盖将直接拒答'
+                      : '知识库优先 + 显式通用知识增强 RAG 模式 · 支持 Markdown 解析与页码溯源'
+                    : '通用学科辅导模式 · 支持 Markdown 结构化解析'
               }}
             </span>
 
@@ -1683,6 +2346,23 @@ onBeforeUnmount(() => {
         </div>
       </footer>
     </main>
+
+    <!-- 右侧按需 3-Tab Agent 运行监控面板（默认收起，打开时左栏自动隐藏保持宽敞二栏） -->
+    <AgentMonitorDrawer
+      v-if="monitorDrawerOpen"
+      :run="activeRun"
+      :memories="learnerMemories"
+      :streaming="streaming"
+      @close="monitorDrawerOpen = false"
+      @pause="handlePauseRun"
+      @continue-paused="handleResumeActiveRun({ action: 'CONTINUE_PAUSED' })"
+      @cancel="handleCancelRun"
+      @retry-failed="handleResumeActiveRun({ action: 'RETRY_FAILED' })"
+      @rerun="handleRerunActiveRun"
+      @add-memory="handleAddMemory"
+      @toggle-memory="handleToggleMemory"
+      @delete-memory="handleDeleteMemory"
+    />
   </div>
 </template>
 

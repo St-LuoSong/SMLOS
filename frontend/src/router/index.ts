@@ -78,7 +78,13 @@ const routes: RouteRecordRaw[] = [
         path: 'assistant',
         name: 'assistant',
         component: () => import('@/views/assistant/AssistantView.vue'),
-        meta: { title: 'AI 学习助手', group: 'AI 学习' },
+        meta: { title: '智学工作台', group: 'AI 学习' },
+      },
+      {
+        path: 'artifacts',
+        name: 'artifacts',
+        component: () => import('@/views/agent/ArtifactsView.vue'),
+        meta: { title: '工作成果中心', group: 'AI 学习' },
       },
       {
         path: 'english',
