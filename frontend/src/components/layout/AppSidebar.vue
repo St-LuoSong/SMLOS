@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   BookOpen,
   Bot,
+  Check,
   ChevronDown,
   ChevronRight,
   FileCheck2,
@@ -13,7 +14,10 @@ import {
   Languages,
   Layers,
   ListChecks,
+  LogOut,
   MessageSquare,
+  Monitor,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -21,11 +25,14 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  UserCog,
   Users,
 } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
 import { useWorkspaceNavStore } from '@/stores/workspaceNav'
+import { updateUserPreferences } from '@/services/auth'
 import { fetchAsyncTasks, subscribeTaskStream } from '@/services/tasks'
 
 interface NavItem {
@@ -43,7 +50,47 @@ const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const themeStore = useThemeStore()
 const workspaceNav = useWorkspaceNavStore()
+
+const displayName = computed(() => authStore.user?.nickname || authStore.user?.username || '用户')
+const avatarLetter = computed(() => displayName.value.slice(0, 1).toUpperCase())
+
+async function handlePresetSelect(id: ThemePresetId) {
+  themeStore.setPreset(id)
+  if (authStore.isAuthenticated) {
+    try {
+      const updated = await updateUserPreferences({ themePreference: themeStore.resolvedTheme })
+      authStore.setUser(updated)
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function handleFollowSystem() {
+  themeStore.setMode('system')
+  if (authStore.isAuthenticated) {
+    try {
+      const updated = await updateUserPreferences({ themePreference: 'system' })
+      authStore.setUser(updated)
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function handleUserAction(cmd: string | number | object) {
+  if (cmd === 'profile') {
+    await router.push('/settings/profile')
+  } else if (cmd === 'settings') {
+    emit('openSettings')
+  } else if (cmd === 'logout') {
+    await authStore.logout()
+    ElMessage.success('已安全退出登录')
+    await router.replace('/login')
+  }
+}
 
 const learningSpaceExpanded = ref(false)
 const activeTaskCount = ref(0)
@@ -283,14 +330,70 @@ onBeforeUnmount(() => {
     </div>
     <div v-else style="flex: 1" />
 
-    <!-- 底部单一「系统设置」入口 -->
+    <!-- 底部紧凑控制栏（Claude Desktop / DeepChat 范式：用户头像 + 5 主题快切 + 系统设置统一沉底） -->
     <div class="dt-footer">
-      <el-tooltip content="系统设置（服务器 / 多主题 / 快捷键 / AI 模型 / MCP）" placement="right" :disabled="!collapsed">
-        <button type="button" class="dt-nav-item" @click="emit('openSettings')">
-          <Settings :size="17" class="dt-nav-ico" />
-          <span v-if="!collapsed" class="dt-nav-label">系统设置</span>
-        </button>
-      </el-tooltip>
+      <div class="dt-footer-bar" :class="{ 'is-collapsed': collapsed }">
+        <el-dropdown trigger="click" placement="top-start" @command="handleUserAction">
+          <button type="button" class="dt-user-btn" :title="displayName">
+            <span class="dt-user-avatar">{{ avatarLetter }}</span>
+            <span v-if="!collapsed" class="dt-user-name">{{ displayName }}</span>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="profile">
+                <span class="dt-drop-row"><UserCog :size="14" /> 个人中心</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="settings">
+                <span class="dt-drop-row"><Settings :size="14" /> 系统设置</span>
+              </el-dropdown-item>
+              <el-dropdown-item divided command="logout">
+                <span class="dt-drop-row is-danger"><LogOut :size="14" /> 退出登录</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <div class="dt-footer-actions">
+          <el-popover placement="top-start" :width="236" trigger="click">
+            <template #reference>
+              <button type="button" class="dt-icon-btn" title="切换多外观主题">
+                <Palette :size="15" />
+              </button>
+            </template>
+            <div class="sb-theme-pop">
+              <div class="sb-theme-head">
+                <span>外观主题</span>
+                <button
+                  type="button"
+                  class="sb-sys-btn"
+                  :class="{ 'is-active': themeStore.mode === 'system' }"
+                  @click="handleFollowSystem"
+                >
+                  <Monitor :size="11" /> 跟随系统
+                </button>
+              </div>
+              <button
+                v-for="item in THEME_PRESETS"
+                :key="item.id"
+                type="button"
+                class="sb-theme-row"
+                :class="{ 'is-active': themeStore.effectivePreset === item.id }"
+                @click="handlePresetSelect(item.id)"
+              >
+                <span class="sb-swatch" :style="{ background: item.bgSwatch, borderColor: item.accentSwatch }">
+                  <span class="sb-swatch-dot" :style="{ background: item.accentSwatch }" />
+                </span>
+                <span class="sb-theme-label">{{ item.label }}</span>
+                <Check v-if="themeStore.effectivePreset === item.id" :size="13" style="color: var(--color-primary)" />
+              </button>
+            </div>
+          </el-popover>
+
+          <button type="button" class="dt-icon-btn" title="系统设置" @click="emit('openSettings')">
+            <Settings :size="15" />
+          </button>
+        </div>
+      </div>
     </div>
   </aside>
 </template>
@@ -601,5 +704,160 @@ onBeforeUnmount(() => {
 .dt-footer {
   padding: 8px 8px 10px;
   border-top: 1px solid var(--color-border);
+}
+
+.dt-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dt-footer-bar.is-collapsed {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dt-user-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  min-width: 0;
+  max-width: 128px;
+}
+
+.dt-user-btn:hover {
+  background: var(--color-hover);
+}
+
+.dt-user-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dt-user-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dt-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dt-footer-bar.is-collapsed .dt-footer-actions {
+  flex-direction: column;
+}
+
+.dt-drop-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.dt-drop-row.is-danger {
+  color: var(--color-danger);
+}
+
+.sb-theme-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sb-theme-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding-bottom: 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.sb-sys-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sb-sys-btn.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.sb-theme-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sb-theme-row:hover {
+  background: var(--color-hover);
+}
+
+.sb-theme-row.is-active {
+  background: var(--color-primary-soft);
+}
+
+.sb-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  border: 1.5px solid;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sb-swatch-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.sb-theme-label {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--color-text);
 }
 </style>

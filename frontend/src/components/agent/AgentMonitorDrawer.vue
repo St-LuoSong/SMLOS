@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { ThoughtChain } from 'vue-element-plus-x'
 import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Clock,
   Pause,
   Play,
   Plus,
@@ -12,7 +9,6 @@ import {
   Square,
   Trash2,
   X,
-  XCircle,
 } from 'lucide-vue-next'
 import type { AgentMemoryItem, AgentRunDetail } from '@/services/agent'
 
@@ -35,10 +31,37 @@ const emit = defineEmits<{
 }>()
 
 const activeTab = ref<'trace' | 'memory' | 'details'>('trace')
-const expandedSteps = ref<Record<string, boolean>>({})
 const newMemCategory = ref('WEAK_POINT')
 const newMemSubject = ref('')
 const newMemContent = ref('')
+
+const thoughtChainItems = computed(() => {
+  if (!props.run) return []
+  return props.run.steps.map((step) => {
+    const status: 'loading' | 'success' | 'error' =
+      step.status === 'SUCCEEDED'
+        ? 'success'
+        : step.status === 'FAILED' || step.status === 'REJECTED'
+          ? 'error'
+          : 'loading'
+    const lines: string[] = []
+    if (step.toolName) lines.push(`工具：${step.toolName} (${step.toolTier || step.toolTarget})`)
+    if (step.thoughtSummary) lines.push(`说明：${step.thoughtSummary}`)
+    if (step.outputSummary) lines.push(`结果：${step.outputSummary}`)
+    if (step.errorMessage) lines.push(`错误：${step.errorMessage}`)
+    if (step.input) lines.push(`入参：${formatJsonPreview(step.input)}`)
+    const latencyStr = step.latencyMs > 0 ? ` · ${step.latencyMs}ms` : ''
+    return {
+      id: step.id,
+      title: `${step.title || step.toolName || `步骤 ${step.stepNo}`}${latencyStr}`,
+      thinkTitle: `${stepTypeLabel(step.stepType)} · ${step.status}`,
+      thinkContent: lines.join('\n') || '执行中…',
+      status,
+      isCanExpand: true,
+      isDefaultExpand: status === 'error',
+    }
+  })
+})
 
 const categoryLabels: Record<string, string> = {
   WEAK_POINT: '薄弱知识点',
@@ -63,10 +86,6 @@ const canCancel = computed(
   () => !!props.run && props.run.status !== 'COMPLETED' && props.run.status !== 'CANCELLED',
 )
 const canRetryFailed = computed(() => !!props.run && props.run.canResumeFromFailed)
-
-function toggleStep(id: string) {
-  expandedSteps.value[id] = !expandedSteps.value[id]
-}
 
 function stepTypeLabel(type: string): string {
   switch (type) {
@@ -139,54 +158,17 @@ function submitNewMemory() {
       </button>
     </header>
 
-    <!-- Tab 1: 真实执行事件 Trace 时间线 -->
+    <!-- Tab 1: 真实执行事件 Trace 时间线（复用 vue-element-plus-x ThoughtChain） -->
     <div v-if="activeTab === 'trace'" class="monitor-body smlos-thin-scroll">
       <div v-if="!run || run.steps.length === 0" class="strip-empty">
         发送自主 Agent 任务后，这里将实时展示真实步骤、工具入参、耗时与压缩统计（绝不虚构思考过程）。
       </div>
-      <div v-else class="trace-timeline">
-        <div v-for="step in run.steps" :key="step.id" class="trace-node">
-          <button type="button" class="trace-node-btn" @click="toggleStep(step.id)">
-            <span class="trace-node-left">
-              <CheckCircle2
-                v-if="step.status === 'SUCCEEDED'"
-                :size="14"
-                style="color: var(--color-success); flex-shrink: 0"
-              />
-              <XCircle
-                v-else-if="step.status === 'FAILED' || step.status === 'REJECTED'"
-                :size="14"
-                style="color: var(--color-danger); flex-shrink: 0"
-              />
-              <Clock
-                v-else
-                :size="14"
-                style="color: var(--color-warning); flex-shrink: 0"
-              />
-              <span class="trace-title">{{ step.title || step.toolName || `步骤 ${step.stepNo}` }}</span>
-            </span>
-            <span class="trace-latency">
-              {{ step.latencyMs > 0 ? `${step.latencyMs}ms` : stepTypeLabel(step.stepType) }}
-            </span>
-            <ChevronDown v-if="expandedSteps[step.id]" :size="13" style="flex-shrink: 0" />
-            <ChevronRight v-else :size="13" style="flex-shrink: 0" />
-          </button>
-
-          <div v-if="expandedSteps[step.id]" class="trace-detail">
-            <div>
-              <strong>类型：</strong>{{ stepTypeLabel(step.stepType) }}
-              <span v-if="step.toolName"> · <code>{{ step.toolName }}</code></span>
-              <span v-if="step.toolTier"> · {{ step.toolTier }}</span>
-            </div>
-            <div v-if="step.thoughtSummary"><strong>规划说明：</strong>{{ step.thoughtSummary }}</div>
-            <div v-if="step.outputSummary"><strong>执行结果：</strong>{{ step.outputSummary }}</div>
-            <div v-if="step.errorMessage" style="color: var(--color-danger)">
-              <strong>错误：</strong>{{ step.errorMessage }}
-            </div>
-            <pre v-if="step.input">{{ formatJsonPreview(step.input) }}</pre>
-          </div>
-        </div>
-      </div>
+      <ThoughtChain
+        v-else
+        :thinking-items="thoughtChainItems"
+        line-gradient
+        class="smlos-thought-chain"
+      />
     </div>
 
     <!-- Tab 2: 学习者长期记忆管理 -->

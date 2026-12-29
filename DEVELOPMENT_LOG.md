@@ -86,6 +86,11 @@
 
 ### 2026-12-29
 
+- **接入 `vue-element-plus-x`（MIT）并按 `DeepChat` / `Goose` 范式重构极净桌面工作台（`frontend/`）**
+  - **开源组件复用（零造轮子）**：经 GitHub 核实引入 `vue-element-plus-x@2.0.3`（MIT，原生适配 Vue 3 + Element Plus），复用 `XSender`（封装 `AgentComposer.vue`，以无框 Popover 轻胶囊彻底替换生硬灰色 `<el-select>`）、`Prompts`（极简一行建议胶囊替代 4 张彩色旧卡片）与 `ThoughtChain`（升级右侧监控面板真实步骤轨迹时间线）。
+  - **对标 `DeepChat` / `Jan` 极净顶栏与居中首屏**：`AppTopbar.vue` 从 7 组 Web 后台元素瘦身为透明 42px 极简顶栏（仅留搜索图标、通知铃与原生 `— □ ×`），用户头像/退出、5 套主题切换与系统设置全部优雅沉底至 `AppSidebar.vue` 底部；`AssistantView.vue` 空态改为垂直居中聚焦（渐变星标 → 问候语 → 正中 `XSender` → 紧贴下方 `Prompts` 胶囊），彻底消除底部空白断层，发送首条消息后输入框自然沉底。
+  - **验收结果**：`npm --prefix desktop run build`（1.4s）与 `npm --prefix frontend run build`（严格 `vue-tsc` + `vite build`）均 **0 错误通过**。
+
 - **`TASK-032` Raycast 风全局悬浮伴学条与跨应用区域截屏问 AI 闭环落地（`desktop/` & `frontend/`）**
   - **跨应用高分屏区域截屏与悬浮伴学窗（`desktop/src/main/capture.ts`、`spotlight.ts`、`index.ts`）**：利用 Electron `desktopCapturer` 按屏幕真实 `scaleFactor` 抓屏并弹出全屏无边框选区遮罩（实时尺寸提示 + `Esc` 取消 + 离屏 Canvas 精确裁剪，零原生 C++ 依赖）；落地 650px 透明磨砂 `Spotlight` 悬浮窗（支持随内容动态调高与托盘/全局快捷键 `Alt+Space` / `Alt+Shift+A` 唤起，配置变更实时重注册快捷键）。
   - **悬浮伴学视图与主窗截屏接入（`frontend/src/views/desktop/SpotlightView.vue`、`router/index.ts`、`AssistantView.vue`）**：新增独立轻路由 `/spotlight`，支持截屏缩略图预览、关联知识库、Vision+RAG 流式解析、内嵌 3 档审批卡以及一键「存入课程笔记 / 提取生词入词本 / 在主窗口展开」；主工作台输入框同步增加桌面态「✂ 截屏」入口。

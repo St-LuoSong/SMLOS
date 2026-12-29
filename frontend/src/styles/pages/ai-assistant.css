@@ -79,12 +79,67 @@
 }
 
 .assistant-page.is-desktop-canvas .welcome-orb {
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  box-shadow: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--color-primary) 24%, transparent);
+}
+
+/* 对标 DeepChat / Claude Desktop 垂直居中首屏 */
+.chat-welcome-centered {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 28px 56px;
+}
+
+.welcome-center-stack {
+  width: 100%;
+  max-width: 740px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.welcome-composer-slot {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.welcome-prompts-row {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.welcome-prompts-row :deep(.el-prompts-items) {
+  justify-content: center !important;
+  gap: 8px !important;
+}
+
+.welcome-prompts-row :deep(.el-prompts-item) {
+  padding: 7px 13px !important;
+  border-radius: 999px !important;
+  background: var(--color-surface) !important;
+  border: 1px solid var(--color-border) !important;
+  color: var(--color-text-secondary) !important;
+  font-size: 12.5px !important;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease !important;
+}
+
+.welcome-prompts-row :deep(.el-prompts-item:hover) {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border)) !important;
+  background: var(--color-primary-soft) !important;
+  color: var(--color-primary) !important;
+}
+
+.composer-dock-inner {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
 }
 
 .assistant-page.is-desktop-canvas .scenario-card {

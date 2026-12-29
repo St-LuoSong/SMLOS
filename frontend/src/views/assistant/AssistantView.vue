@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch, type VNode } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Prompts } from 'vue-element-plus-x'
 import { ElMessage } from 'element-plus'
 import {
   Activity,
@@ -20,17 +21,14 @@ import {
   Info,
   Layers,
   Lightbulb,
-  Lock,
   PenTool,
   RotateCcw,
-  Scissors,
-  Send,
   Sparkles,
-  Square,
   User,
   X,
 } from 'lucide-vue-next'
 import AgentApprovalCard from '@/components/agent/AgentApprovalCard.vue'
+import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentMonitorDrawer from '@/components/agent/AgentMonitorDrawer.vue'
 import {
   cancelAgentRun,
@@ -369,6 +367,46 @@ const scenarioCards = computed<ScenarioCard[]>(() => {
     },
   ]
 })
+
+const composerPlaceholder = computed(() =>
+  workspaceMode.value === 'agent'
+    ? '描述你的学习目标，例如“诊断错题并新建复习脑图、按模板组卷”…'
+    : selectedKbName.value
+      ? `向《${selectedKbName.value}》提问，支持精确页码引用…`
+      : '输入课程问题或概念疑问… Enter 发送，Shift+Enter 换行',
+)
+
+interface PromptChipItem {
+  key: string | number
+  label?: string
+  icon?: VNode
+}
+
+const promptChipItems = computed<PromptChipItem[]>(() =>
+  scenarioCards.value.map((sc, idx) => ({
+    key: String(idx),
+    label: sc.title,
+    icon: h(sc.icon as object, { size: 14, style: 'color: var(--color-primary)' }),
+  })),
+)
+
+function handlePromptChipClick(item: PromptChipItem) {
+  const idx = Number(item.key)
+  const card = scenarioCards.value[idx]
+  if (card) {
+    void handleSend(card.prompt)
+  }
+}
+
+function handleComposerSelectKb(kbId: string | null) {
+  selectedKbId.value = kbId
+  void handleKbChange(kbId)
+}
+
+function handleComposerSelectProvider(providerId: string) {
+  selectedProviderId.value = providerId
+  void handleProviderChange(providerId)
+}
 
 function formatMessageTime(raw: string | null | undefined): string {
   if (!raw) return ''
@@ -1218,13 +1256,6 @@ async function handleSend(customQuestion?: string) {
   }
 }
 
-function handleKeydown(evt: KeyboardEvent) {
-  if (evt.key === 'Enter' && !evt.shiftKey) {
-    evt.preventDefault()
-    void handleSend()
-  }
-}
-
 function toggleReasoning(msgId: string) {
   expandedReasoningIds.value[msgId] = !expandedReasoningIds.value[msgId]
 }
@@ -1653,101 +1684,117 @@ onBeforeUnmount(() => {
         </nav>
 
         <div ref="messageListRef" class="message-viewport" v-loading="loadingMessages">
-          <!-- 极简纯净欢迎画布（1:1 对齐融合版预览图） -->
-          <div v-if="messages.length === 0" class="chat-welcome">
-          <div class="welcome-orb">
-            <Sparkles :size="22" />
-          </div>
-          <h2 class="welcome-title">{{ greetingText }}</h2>
-          <p class="welcome-subtitle">
-            {{
-              selectedKbName
-                ? `已关联《${selectedKbName}》· 连接知识库与工具，自主规划学习任务并交付成果`
-                : '连接知识库与工具，自主规划学习任务并交付成果'
-            }}
-          </p>
+          <!-- 对标 DeepChat / Claude Desktop：空态整体垂直居中聚焦（问候语 -> 正中 XSender -> 1 行 Prompts 胶囊） -->
+          <div v-if="messages.length === 0 && !activeRun" class="chat-welcome-centered">
+            <div class="welcome-center-stack">
+              <div class="welcome-orb">
+                <Sparkles :size="22" />
+              </div>
+              <h2 class="welcome-title">{{ greetingText }}</h2>
+              <p class="welcome-subtitle">
+                {{
+                  selectedKbName
+                    ? `已关联《${selectedKbName}》· 连接知识库与工具，自主规划学习任务并交付成果`
+                    : '连接知识库与工具，自主规划学习任务并交付成果'
+                }}
+              </p>
 
-          <div class="scenario-section">
-            <div class="scenario-head">
-              <Lightbulb :size="14" class="sc-bulb" />
-              <span>推荐学习场景 · 点击快速提问</span>
-            </div>
+              <!-- 居中的主角智能输入框（vue-element-plus-x XSender） -->
+              <div class="welcome-composer-slot">
+                <AgentComposer
+                  v-model="inputText"
+                  v-model:workspace-mode="workspaceMode"
+                  :streaming="streaming"
+                  :selected-kb-id="selectedKbId"
+                  :selected-kb-name="selectedKbName"
+                  :knowledge-bases="knowledgeBases"
+                  :selected-provider-id="selectedProviderId"
+                  :active-provider="activeProvider"
+                  :chat-providers="chatProviders"
+                  :supports-reasoning-effort="supportsReasoningEffort"
+                  :effort-display="effortDisplay"
+                  :selected-reasoning-effort="selectedReasoningEffort"
+                  :strict-kb-mode="strictKbMode"
+                  :desktop-env="desktopEnv"
+                  :pending-screenshot="pendingScreenshot"
+                  :placeholder="composerPlaceholder"
+                  @select-kb="handleComposerSelectKb"
+                  @select-provider="handleComposerSelectProvider"
+                  @cycle-effort="cycleReasoningEffort"
+                  @toggle-strict="toggleStrictMode"
+                  @capture="handleMainRegionCapture"
+                  @clear-screenshot="pendingScreenshot = null"
+                  @submit="handleSend"
+                  @stop="stopStreaming"
+                />
+              </div>
 
-            <div class="scenario-grid">
-              <button
-                v-for="(sc, idx) in scenarioCards"
-                :key="idx"
-                type="button"
-                class="scenario-card"
-                :class="`sc-${sc.tone}`"
-                @click="handleSend(sc.prompt)"
+              <!-- 输入框正下方紧贴一行极简 Prompts 轻胶囊（彻底告别 4 张彩色旧卡片） -->
+              <Prompts
+                :items="promptChipItems"
+                wrap
+                class="welcome-prompts-row"
+                @item-click="handlePromptChipClick"
+              />
+
+              <!-- 仅有真实任务或成果时低调呈现紧凑双栏摘要条，零空洞感 -->
+              <div
+                v-if="workspaceMode === 'agent' && (recentRuns.length > 0 || recentArtifacts.length > 0)"
+                class="agent-home-strip"
               >
-                <div class="sc-top">
-                  <span class="sc-icon">
-                    <component :is="sc.icon" :size="16" />
-                  </span>
-                  <ArrowUpRight :size="15" class="sc-arrow" />
+                <div class="strip-card">
+                  <div class="strip-head">
+                    <span>最近任务</span>
+                    <button type="button" class="strip-more" @click="monitorDrawerOpen = true">
+                      <span>监控</span>
+                      <ChevronRight :size="13" />
+                    </button>
+                  </div>
+                  <div v-if="recentRuns.length === 0" class="strip-empty">暂无历史任务</div>
+                  <button
+                    v-for="r in recentRuns.slice(0, 2)"
+                    :key="r.id"
+                    type="button"
+                    class="strip-row"
+                    @click="openHistoricalRun(r.id)"
+                  >
+                    <span class="strip-row-left">
+                      <span class="strip-dot" :class="runStatusDotClass(r.status)" />
+                      <span class="strip-title">{{ r.title }}</span>
+                    </span>
+                    <span class="strip-meta">{{ runStatusLabel(r.status) }}</span>
+                  </button>
                 </div>
-                <div class="sc-title">{{ sc.title }}</div>
-                <div class="sc-desc">“{{ sc.prompt }}”</div>
-              </button>
+
+                <div class="strip-card">
+                  <div class="strip-head">
+                    <span>最新成果</span>
+                    <button type="button" class="strip-more" @click="router.push('/artifacts')">
+                      <span>全部</span>
+                      <ChevronRight :size="13" />
+                    </button>
+                  </div>
+                  <div v-if="recentArtifacts.length === 0" class="strip-empty">暂无工作成果</div>
+                  <button
+                    v-for="a in recentArtifacts.slice(0, 2)"
+                    :key="a.id"
+                    type="button"
+                    class="strip-row"
+                    @click="a.targetRoute && router.push(a.targetRoute)"
+                  >
+                    <span class="strip-row-left">
+                      <Layers :size="13" style="color: var(--color-primary); flex-shrink: 0" />
+                      <span class="strip-title">{{ a.title }}</span>
+                    </span>
+                    <span class="strip-meta">预览 →</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
-          <!-- 融合版首页底部紧凑双栏摘要条：最近任务 + 最新工作成果 -->
-          <div v-if="workspaceMode === 'agent'" class="agent-home-strip">
-            <div class="strip-card">
-              <div class="strip-head">
-                <span>最近 Agent 任务</span>
-                <button type="button" class="strip-more" @click="monitorDrawerOpen = true">
-                  <span>监控</span>
-                  <ChevronRight :size="13" />
-                </button>
-              </div>
-              <div v-if="recentRuns.length === 0" class="strip-empty">暂无历史任务，在下方输入目标即可开始</div>
-              <button
-                v-for="r in recentRuns.slice(0, 2)"
-                :key="r.id"
-                type="button"
-                class="strip-row"
-                @click="openHistoricalRun(r.id)"
-              >
-                <span class="strip-row-left">
-                  <span class="strip-dot" :class="runStatusDotClass(r.status)" />
-                  <span class="strip-title">{{ r.title }}</span>
-                </span>
-                <span class="strip-meta">{{ runStatusLabel(r.status) }} · {{ r.stepCount }}步</span>
-              </button>
-            </div>
-
-            <div class="strip-card">
-              <div class="strip-head">
-                <span>最新工作成果</span>
-                <button type="button" class="strip-more" @click="router.push('/artifacts')">
-                  <span>全部</span>
-                  <ChevronRight :size="13" />
-                </button>
-              </div>
-              <div v-if="recentArtifacts.length === 0" class="strip-empty">Agent 生成的脑图、笔记与试卷将汇总于此</div>
-              <button
-                v-for="a in recentArtifacts.slice(0, 2)"
-                :key="a.id"
-                type="button"
-                class="strip-row"
-                @click="a.targetRoute && router.push(a.targetRoute)"
-              >
-                <span class="strip-row-left">
-                  <Layers :size="13" style="color: var(--color-primary); flex-shrink: 0" />
-                  <span class="strip-title">{{ a.title }}</span>
-                </span>
-                <span class="strip-meta">预览 →</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- 多轮历史与流式消息流 -->
-        <div v-else class="messages-stack">
+          <!-- 多轮历史与流式消息流 -->
+          <div v-else class="messages-stack">
           <!-- Calm UI 单行折叠 Agent 状态胶囊 + 按需 3 档审批卡 + 产物直达卡 -->
           <div v-if="activeRun" class="agent-inline-banner">
             <button
@@ -1995,154 +2042,35 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 底部圆角悬浮智能任务输入框（所有模式/@知识库/模型控件统一收纳于此，彻底告别顶部堆叠栏） -->
-      <footer class="composer-wrap">
-        <div class="composer-card">
-          <div v-if="pendingScreenshot" style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px">
-            <img
-              :src="pendingScreenshot.dataUrl"
-              alt="待解析截屏"
-              style="height: 44px; border-radius: 7px; border: 1px solid var(--color-border)"
-            />
-            <span style="font-size: 12px; color: var(--color-text-secondary)">
-              已捕获截屏 ({{ pendingScreenshot.width }}×{{ pendingScreenshot.height }})
-            </span>
-            <button
-              type="button"
-              class="clear-node-btn"
-              title="移除截屏"
-              @click="pendingScreenshot = null"
-            >
-              <X :size="13" />
-            </button>
-          </div>
-          <textarea
+      <!-- 仅在已有对话/任务时沉底展示 XSender（空态已居中显示，彻底消除底部空洞！） -->
+      <footer v-if="messages.length > 0 || activeRun" class="composer-wrap">
+        <div class="composer-dock-inner">
+          <AgentComposer
             v-model="inputText"
-            class="composer-input"
-            rows="2"
-            :disabled="streaming"
-            :placeholder="
-              workspaceMode === 'agent'
-                ? '描述你的学习目标（如：诊断错题并新建复习脑图、按模板组卷）… Enter 发送'
-                : selectedKbName
-                  ? `向《${selectedKbName}》提问，带精确页码引用… Enter 发送`
-                  : '输入课程问题或概念疑问… Enter 发送，Shift+Enter 换行'
-            "
-            @keydown="handleKeydown"
+            v-model:workspace-mode="workspaceMode"
+            :streaming="streaming"
+            :selected-kb-id="selectedKbId"
+            :selected-kb-name="selectedKbName"
+            :knowledge-bases="knowledgeBases"
+            :selected-provider-id="selectedProviderId"
+            :active-provider="activeProvider"
+            :chat-providers="chatProviders"
+            :supports-reasoning-effort="supportsReasoningEffort"
+            :effort-display="effortDisplay"
+            :selected-reasoning-effort="selectedReasoningEffort"
+            :strict-kb-mode="strictKbMode"
+            :desktop-env="desktopEnv"
+            :pending-screenshot="pendingScreenshot"
+            :placeholder="composerPlaceholder"
+            @select-kb="handleComposerSelectKb"
+            @select-provider="handleComposerSelectProvider"
+            @cycle-effort="cycleReasoningEffort"
+            @toggle-strict="toggleStrictMode"
+            @capture="handleMainRegionCapture"
+            @clear-screenshot="pendingScreenshot = null"
+            @submit="handleSend"
+            @stop="stopStreaming"
           />
-
-          <div class="composer-bottom">
-            <div class="composer-controls-inline">
-              <div class="agent-mode-switch" role="tablist" aria-label="对话与 Agent 模式切换">
-                <button
-                  type="button"
-                  class="agent-mode-btn"
-                  :class="{ 'is-active': workspaceMode === 'rag' }"
-                  :disabled="streaming"
-                  @click="workspaceMode = 'rag'"
-                >
-                  <Bot :size="12" />
-                  <span>快速问答</span>
-                </button>
-                <button
-                  type="button"
-                  class="agent-mode-btn"
-                  :class="{ 'is-active': workspaceMode === 'agent' }"
-                  :disabled="streaming"
-                  @click="workspaceMode = 'agent'"
-                >
-                  <Sparkles :size="12" />
-                  <span>自主 Agent</span>
-                </button>
-              </div>
-
-              <el-select
-                v-model="selectedKbId"
-                placeholder="@ 关联知识库"
-                clearable
-                size="small"
-                class="inline-slim-select"
-                :disabled="streaming"
-                @change="handleKbChange"
-              >
-                <el-option
-                  v-for="kb in knowledgeBases"
-                  :key="kb.id"
-                  :label="kb.name"
-                  :value="kb.id"
-                />
-              </el-select>
-
-              <el-select
-                v-model="selectedProviderId"
-                placeholder="选择模型"
-                size="small"
-                class="inline-slim-select is-model"
-                :disabled="streaming || chatProviders.length === 0"
-                @change="handleProviderChange"
-              >
-                <el-option
-                  v-for="p in chatProviders"
-                  :key="p.id"
-                  :label="p.modelName"
-                  :value="p.id"
-                />
-              </el-select>
-
-              <button
-                v-if="supportsReasoningEffort"
-                type="button"
-                class="mini-switch-pill"
-                :class="{ 'is-on': Boolean(selectedReasoningEffort) }"
-                :disabled="streaming"
-                @click="cycleReasoningEffort"
-              >
-                <Brain :size="12" />
-                <span>{{ effortDisplay }}</span>
-              </button>
-
-              <button
-                v-if="selectedKbId && workspaceMode === 'rag'"
-                type="button"
-                class="mini-switch-pill"
-                :class="{ 'is-on': strictKbMode }"
-                :disabled="streaming"
-                @click="toggleStrictMode"
-              >
-                <Lock :size="12" />
-                <span>{{ strictKbMode ? '仅知识库' : '允许补充' }}</span>
-              </button>
-
-              <button
-                v-if="desktopEnv"
-                type="button"
-                class="mini-switch-pill"
-                :disabled="streaming"
-                title="区域截屏问 AI (Alt+Shift+A)"
-                @click="handleMainRegionCapture"
-              >
-                <Scissors :size="12" />
-                <span>截屏</span>
-              </button>
-            </div>
-
-            <div class="composer-send-group">
-              <button v-if="streaming" type="button" class="stop-btn" @click="stopStreaming">
-                <Square :size="13" />
-                <span>停止</span>
-              </button>
-              <button
-                v-else
-                type="button"
-                class="send-calm-btn"
-                :disabled="!inputText.trim() || chatProviders.length === 0"
-                @click="handleSend()"
-              >
-                <Send :size="13" />
-                <span>发送</span>
-              </button>
-            </div>
-          </div>
         </div>
       </footer>
     </main>
