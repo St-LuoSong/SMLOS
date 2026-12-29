@@ -86,6 +86,11 @@
 
 ### 2026-12-29
 
+- **云端生产环境 `http://120.26.141.112` V3 平滑升级验收达成（零数据丢失、Flyway `V16` 上线）**
+  - **升级前冷备与宿主机 Nginx 热更新**：在 `smlos-mysql` 执行全库冷备落盘 `/opt/smlos/backups/smlos_pre_v3_20261229_170037.sql.gz`（3.2 MB）；同步更新宿主机 `/etc/nginx/sites-enabled/smlos` 的 SSE 零缓冲正则以覆盖 `/api/v1/agent/runs/(stream|[^/]+/(resume|rerun)/stream)` 并通过 `nginx -t && systemctl reload nginx`。
+  - **本地预编译 + 零 OOM 滚升**：本地 JDK 21 打包 `smlos-core-java-0.1.0-SNAPSHOT.jar`（68.19 MB）与最新 `frontend/dist` 上传至云端重建 `smlos-ai-python:prod`、`smlos-core-java:prod`、`smlos-web:prod`，仅重建 `ai-python` / `ai-worker` / `core-java` / `web` 容器（`mysql` / `valkey` / `qdrant` / `minio` / `litellm` 全程不中断）。
+  - **线上实测验收**：`flyway_schema_history` 确认 `V16 (agent runtime and memory)` `success=1`；在线实测 `http://120.26.141.112` 新 Favicon `200`、管理员登录成功、`/api/v1/agent/tools` 返回全部 **12 个工具（`code=0`）**、`/runs` / `/artifacts` / `/memories` 全部返回 `code=0`。
+
 - **`TASK-035` 本地课程目录监听与 SHA-256 去重增量同步落地（`desktop/` & `frontend/`，V3 M11 全量里程碑收口）**
   - **增量监听与去重引擎（`desktop/src/main/folderWatcher.ts`、`configStore.ts`、`index.ts`、`preload/index.ts`）**：引入 `chokidar@4`（CJS/ESM 双格式）监听绑定的本机课程文件夹（`awaitWriteFinish` 防半写上传），流式计算文件 SHA-256 并持久化已同步指纹表实现零重复上传；通过本地 127.0.0.1 代理 + 内存态 JWT 鉴权直传 `/api/v1/knowledge-bases/{kbId}/files`，完成后发送原生系统托盘通知并向前端广播实时同步流水。
   - **Token 无感同步与「课程目录同步」面板（`stores/auth.ts`、`services/http.ts`、`DesktopSettingsModal.vue`、`utils/desktop.ts`）**：登录、刷新与登出自动同步内存态 Access Token 至桌面主进程（绝不落盘明文）；在系统设置新增「课程目录同步」Tab，支持选择知识库与本机目录、启停监听、一键全量去重扫描及查看最近同步记录。
