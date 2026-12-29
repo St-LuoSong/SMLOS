@@ -3,12 +3,12 @@ import { computed, ref, watch } from 'vue'
 import { XSender } from 'vue-element-plus-x'
 import {
   ArrowUp,
+  AtSign,
   BookOpen,
   Bot,
   Brain,
   Check,
   ChevronDown,
-  FileText,
   Image as ImageIcon,
   Loader2,
   Lock,
@@ -20,20 +20,11 @@ import {
   Upload,
   X,
 } from 'lucide-vue-next'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import type { KnowledgeBaseItem } from '@/services/knowledge'
 import type { ProviderItem } from '@/services/providers'
 import type { SlashCommandItem } from '@/services/skills'
-
-export interface ComposerAttachmentItem {
-  id: string
-  name: string
-  kind: 'kb-doc' | 'temp-text'
-  status: 'uploading' | 'done' | 'error'
-  progress?: number
-  kbName?: string
-  contentSnippet?: string
-  errorMsg?: string
-}
+import { formatFileSize, type SessionAttachment } from '@/utils/sessionAttachmentExtractor'
 
 const props = defineProps<{
   modelValue: string
@@ -50,8 +41,7 @@ const props = defineProps<{
   selectedReasoningEffort: 'low' | 'medium' | 'high' | null
   strictKbMode: boolean
   desktopEnv: boolean
-  pendingScreenshot: { dataUrl: string; width: number; height: number } | null
-  pendingAttachments?: ComposerAttachmentItem[]
+  sessionAttachments?: SessionAttachment[]
   slashCommands?: SlashCommandItem[]
   activeCommand?: SlashCommandItem | null
   placeholder: string
@@ -65,8 +55,7 @@ const emit = defineEmits<{
   cycleEffort: []
   toggleStrict: []
   capture: []
-  clearScreenshot: []
-  uploadFiles: [files: File[]]
+  attachFiles: [files: File[]]
   removeAttachment: [id: string]
   selectCommand: [cmd: SlashCommandItem]
   clearCommand: []
@@ -79,15 +68,14 @@ const imageInputRef = ref<HTMLInputElement | null>(null)
 const docInputRef = ref<HTMLInputElement | null>(null)
 
 const plusPopOpen = ref(false)
-const kbPopOpen = ref(false)
 const modelPopOpen = ref(false)
 const hasInputText = ref(false)
 
-// 拖拽上传状态（用计数防止子元素 dragleave 闪烁）
+// 拖拽上传状态（计数避免子元素 dragleave 抖动）
 const dragDepth = ref(0)
 const isDraggingOver = computed(() => dragDepth.value > 0)
 
-// `/` 快捷命令悬浮面板状态
+// ==================== `/` 快捷命令与 SKILL 悬浮面板 ====================
 const slashDismissed = ref(false)
 const slashActiveIdx = ref(0)
 
@@ -113,13 +101,84 @@ const filteredSlashCommands = computed<SlashCommandItem[]>(() => {
 })
 
 const showSlashMenu = computed(
-  () => !props.streaming && !slashDismissed.value && slashQuery.value !== null && filteredSlashCommands.value.length > 0,
+  () =>
+    !props.streaming &&
+    !slashDismissed.value &&
+    slashQuery.value !== null &&
+    filteredSlashCommands.value.length > 0,
+)
+
+// ==================== `@` 知识库自动联想悬浮面板 ====================
+const mentionDismissed = ref(false)
+const mentionActiveIdx = ref(0)
+
+/** 匹配行首或空白后的 `@关键词`（允许中文、英文、数字、下划线、连字符） */
+const mentionMatch = computed<{ start: number; query: string } | null>(() => {
+  const raw = props.modelValue || ''
+  if (slashQuery.value !== null) return null
+  const m = raw.match(/(?:^|\s)@([^\s@]*)$/)
+  if (!m) return null
+  const atIndex = raw.lastIndexOf('@')
+  if (atIndex < 0) return null
+  return {
+    start: atIndex,
+    query: (m[1] || '').trim().toLowerCase(),
+  }
+})
+
+interface MentionKbOption {
+  id: string | null
+  name: string
+  subtitle: string
+}
+
+const filteredMentionKbs = computed<MentionKbOption[]>(() => {
+  if (!mentionMatch.value) return []
+  const q = mentionMatch.value.query
+  const list: MentionKbOption[] = props.knowledgeBases
+    .filter((kb) => {
+      if (!q) return true
+      return (
+        kb.name.toLowerCase().includes(q) ||
+        (kb.category || '').toLowerCase().includes(q) ||
+        (kb.description || '').toLowerCase().includes(q)
+      )
+    })
+    .map((kb) => ({
+      id: kb.id,
+      name: kb.name,
+      subtitle: kb.category || (kb.description ? kb.description.slice(0, 32) : '课程知识库'),
+    }))
+
+  if (!q && props.selectedKbId) {
+    list.push({
+      id: null,
+      name: '取消关联知识库（通用模式）',
+      subtitle: '不限定单个课程库，按需全局问答',
+    })
+  }
+  return list
+})
+
+const showMentionMenu = computed(
+  () =>
+    !props.streaming &&
+    !mentionDismissed.value &&
+    mentionMatch.value !== null,
 )
 
 watch(slashQuery, () => {
   slashDismissed.value = false
   slashActiveIdx.value = 0
 })
+
+watch(
+  () => mentionMatch.value?.query,
+  () => {
+    mentionDismissed.value = false
+    mentionActiveIdx.value = 0
+  },
+)
 
 watch(
   () => props.modelValue,
@@ -133,46 +192,47 @@ watch(
   },
 )
 
-const hasHeaderContent = computed(
+const attachmentsList = computed(() => props.sessionAttachments ?? [])
+
+const hasTrayContent = computed(
   () =>
-    Boolean(props.activeCommand) ||
-    Boolean(props.pendingScreenshot) ||
-    Boolean(props.pendingAttachments && props.pendingAttachments.length > 0),
+    attachmentsList.value.length > 0 ||
+    Boolean(props.selectedKbName) ||
+    Boolean(props.activeCommand),
+)
+
+const hasReadyImage = computed(() =>
+  attachmentsList.value.some((a) => a.kind === 'image' && a.status === 'ready'),
+)
+
+const hasAnyReadingAttachment = computed(() =>
+  attachmentsList.value.some((a) => a.status === 'reading'),
 )
 
 const canSubmit = computed(() => {
-  if (props.chatProviders.length === 0) return false
+  if (props.chatProviders.length === 0 || hasAnyReadingAttachment.value) return false
   return Boolean(
     hasInputText.value ||
       props.modelValue.trim() ||
       props.activeCommand ||
-      props.pendingScreenshot ||
-      (props.pendingAttachments && props.pendingAttachments.some((a) => a.status === 'done')),
+      attachmentsList.value.some((a) => a.status === 'ready'),
   )
 })
 
-function toggleMenu(target: 'plus' | 'kb' | 'model') {
+function toggleMenu(target: 'plus' | 'model') {
   if (target === 'plus') {
     const next = !plusPopOpen.value
-    kbPopOpen.value = false
     modelPopOpen.value = false
     plusPopOpen.value = next
-  } else if (target === 'kb') {
-    const next = !kbPopOpen.value
-    plusPopOpen.value = false
-    modelPopOpen.value = false
-    kbPopOpen.value = next
   } else {
     const next = !modelPopOpen.value
     plusPopOpen.value = false
-    kbPopOpen.value = false
     modelPopOpen.value = next
   }
 }
 
 function closeAllMenus() {
   plusPopOpen.value = false
-  kbPopOpen.value = false
   modelPopOpen.value = false
 }
 
@@ -191,7 +251,26 @@ function pickSlashCommand(item: SlashCommandItem) {
   senderRef.value?.focus()
 }
 
+function pickMentionKb(option: MentionKbOption) {
+  const match = mentionMatch.value
+  const current = senderRef.value?.getModelValue()?.text ?? props.modelValue ?? ''
+  const nextText = match ? current.slice(0, match.start).trimEnd() : current
+  mentionDismissed.value = true
+  if (nextText) {
+    senderRef.value?.setText(nextText + ' ')
+    hasInputText.value = true
+    emit('update:modelValue', nextText + ' ')
+  } else {
+    senderRef.value?.clear()
+    hasInputText.value = false
+    emit('update:modelValue', '')
+  }
+  emit('selectKb', option.id)
+  senderRef.value?.focus()
+}
+
 function handleComposerKeydownCapture(e: KeyboardEvent) {
+  // 优先处理 `/` 快捷命令键盘导航
   if (showSlashMenu.value) {
     const list = filteredSlashCommands.value
     if (e.key === 'ArrowDown') {
@@ -222,14 +301,51 @@ function handleComposerKeydownCapture(e: KeyboardEvent) {
       return
     }
   }
-  // 空输入按 Backspace 快捷移除当前激活的 /command 胶囊
-  if (e.key === 'Backspace' && props.activeCommand && !(props.modelValue || '').length) {
-    emit('clearCommand')
+
+  // 处理 `@` 知识库自动联想键盘导航
+  if (showMentionMenu.value) {
+    const list = filteredMentionKbs.value
+    if (e.key === 'ArrowDown' && list.length > 0) {
+      e.preventDefault()
+      e.stopPropagation()
+      mentionActiveIdx.value = (mentionActiveIdx.value + 1) % list.length
+      return
+    }
+    if (e.key === 'ArrowUp' && list.length > 0) {
+      e.preventDefault()
+      e.stopPropagation()
+      mentionActiveIdx.value = (mentionActiveIdx.value - 1 + list.length) % list.length
+      return
+    }
+    if ((e.key === 'Enter' || e.key === 'Tab') && list.length > 0) {
+      const picked = list[mentionActiveIdx.value]
+      if (picked) {
+        e.preventDefault()
+        e.stopPropagation()
+        pickMentionKb(picked)
+        return
+      }
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      mentionDismissed.value = true
+      return
+    }
+  }
+
+  // 空输入按 Backspace 依次移除激活的 /SKILL 或 @知识库
+  if (e.key === 'Backspace' && !(props.modelValue || '').length) {
+    if (props.activeCommand) {
+      emit('clearCommand')
+    } else if (props.selectedKbId) {
+      emit('selectKb', null)
+    }
   }
 }
 
 function handleSenderSubmit() {
-  if (props.streaming) return
+  if (props.streaming || hasAnyReadingAttachment.value) return
   if (showSlashMenu.value) {
     const picked = filteredSlashCommands.value[slashActiveIdx.value]
     if (picked) {
@@ -237,19 +353,27 @@ function handleSenderSubmit() {
       return
     }
   }
+  if (showMentionMenu.value && filteredMentionKbs.value.length > 0) {
+    const picked = filteredMentionKbs.value[mentionActiveIdx.value]
+    if (picked) {
+      pickMentionKb(picked)
+      return
+    }
+  }
   const raw = (senderRef.value?.getModelValue()?.text ?? props.modelValue ?? '').trim()
-  const fallback = props.activeCommand?.defaultGoal || (props.pendingScreenshot ? '请解析这张图片内容并结合知识库讲解要点' : '')
+  const fallback =
+    props.activeCommand?.defaultGoal ||
+    (hasReadyImage.value
+      ? '请解析这张图片中的公式、题目或内容，并给出清晰解答与要点'
+      : attachmentsList.value.some((a) => a.status === 'ready')
+        ? '请结合我附带的会话文档内容进行梳理与解答'
+        : '')
   const finalTxt = raw || fallback
   if (!finalTxt) return
   emit('submit', finalTxt)
   senderRef.value?.clear()
   hasInputText.value = false
   emit('update:modelValue', '')
-}
-
-function pickKb(kbId: string | null) {
-  kbPopOpen.value = false
-  emit('selectKb', kbId)
 }
 
 function pickProvider(providerId: string) {
@@ -272,6 +396,17 @@ function triggerDocPicker() {
   docInputRef.value?.click()
 }
 
+function triggerAtMention() {
+  closeAllMenus()
+  mentionDismissed.value = false
+  const cur = senderRef.value?.getModelValue()?.text ?? props.modelValue ?? ''
+  const next = cur && !cur.endsWith(' ') ? `${cur} @` : `${cur}@`
+  senderRef.value?.setText(next)
+  hasInputText.value = true
+  emit('update:modelValue', next)
+  senderRef.value?.focus()
+}
+
 function triggerSlashPalette() {
   closeAllMenus()
   slashDismissed.value = false
@@ -286,7 +421,7 @@ function handleFileInputChange(e: Event) {
   const files = input.files ? Array.from(input.files) : []
   input.value = ''
   if (files.length > 0) {
-    emit('uploadFiles', files)
+    emit('attachFiles', files)
   }
 }
 
@@ -310,7 +445,7 @@ function handleDrop(e: DragEvent) {
   if (props.streaming) return
   const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : []
   if (files.length > 0) {
-    emit('uploadFiles', files)
+    emit('attachFiles', files)
   }
 }
 
@@ -328,7 +463,7 @@ function handlePaste(e: ClipboardEvent) {
   }
   if (pastedFiles.length > 0) {
     e.preventDefault()
-    emit('uploadFiles', pastedFiles)
+    emit('attachFiles', pastedFiles)
   }
 }
 </script>
@@ -344,10 +479,11 @@ function handlePaste(e: ClipboardEvent) {
     @drop.prevent="handleDrop"
     @paste="handlePaste"
   >
-    <!-- 隐藏文件选择器 -->
+    <!-- 隐藏文件选择器（纯会话临时附件，绝不触发入库） -->
     <input
       ref="imageInputRef"
       type="file"
+      multiple
       accept="image/png,image/jpeg,image/webp,image/gif"
       class="xs-hidden-input"
       @change="handleFileInputChange"
@@ -356,7 +492,7 @@ function handlePaste(e: ClipboardEvent) {
       ref="docInputRef"
       type="file"
       multiple
-      accept=".pdf,.docx,.pptx,.xlsx,.md,.txt,.csv"
+      accept=".pdf,.docx,.pptx,.xlsx,.md,.txt,.csv,.json,.py,.java,.ts,.js,.html,.css"
       class="xs-hidden-input"
       @change="handleFileInputChange"
     />
@@ -366,16 +502,47 @@ function handlePaste(e: ClipboardEvent) {
       <div v-if="isDraggingOver" class="xs-drop-overlay">
         <div class="xs-drop-pill">
           <Upload :size="16" />
-          <span>释放文件：图片直接识图提问，文档自动入库解析</span>
+          <span>释放文件添加到当前会话（仅本次对话有效，不自动写入知识库）</span>
         </div>
       </div>
     </transition>
 
-    <!-- `/` 快捷命令与 SKILL 悬浮面板（无白边紧凑设计） -->
+    <!-- `@` 知识库自动联想悬浮面板（弹出在输入框正上方） -->
     <transition name="xs-fade">
-      <div v-if="showSlashMenu" class="xs-slash-menu smlos-thin-scroll" role="listbox">
-        <div class="xs-slash-head">
-          <span>快捷命令与 SKILL</span>
+      <div v-if="showMentionMenu" class="xs-float-menu smlos-thin-scroll" role="listbox">
+        <div class="xs-float-head">
+          <span>@ 关联课程知识库</span>
+          <small>↑↓ 选择 · Enter 确认 · Esc 关闭</small>
+        </div>
+        <div v-if="filteredMentionKbs.length === 0" class="xs-float-empty">
+          未找到匹配的课程知识库
+        </div>
+        <button
+          v-for="(kb, idx) in filteredMentionKbs"
+          :key="kb.id ?? '__clear__'"
+          type="button"
+          class="xs-mention-row"
+          :class="{ 'is-active': idx === mentionActiveIdx }"
+          @mouseenter="mentionActiveIdx = idx"
+          @mousedown.prevent="pickMentionKb(kb)"
+        >
+          <span class="xs-mention-ico" :class="{ 'is-clear': kb.id === null }">
+            <BookOpen :size="13" />
+          </span>
+          <div class="xs-mention-body">
+            <strong>{{ kb.name }}</strong>
+            <small>{{ kb.subtitle }}</small>
+          </div>
+          <Check v-if="kb.id !== null && selectedKbId === kb.id" :size="13" class="xs-mention-check" />
+        </button>
+      </div>
+    </transition>
+
+    <!-- `/` 快捷命令与 SKILL 悬浮面板 -->
+    <transition name="xs-fade">
+      <div v-if="showSlashMenu" class="xs-float-menu smlos-thin-scroll" role="listbox">
+        <div class="xs-float-head">
+          <span>/ 快捷命令与 SKILL</span>
           <small>↑↓ 选择 · Enter 确认</small>
         </div>
         <button
@@ -399,6 +566,65 @@ function handlePaste(e: ClipboardEvent) {
       </div>
     </transition>
 
+    <!-- Codex 风格输入框上方附件与上下文托盘（文档卡片 + 图片缩略图 + @知识库 + /SKILL） -->
+    <div v-if="hasTrayContent" class="xs-codex-tray">
+      <!-- 会话上传的文档与图片卡片 -->
+      <div
+        v-for="att in attachmentsList"
+        :key="att.id"
+        class="xs-codex-card"
+        :class="[`is-${att.kind}`, `is-${att.status}`]"
+      >
+        <img
+          v-if="att.kind === 'image' && att.dataUrl"
+          :src="att.dataUrl"
+          :alt="att.name"
+          class="xs-codex-thumb"
+        />
+        <div v-else class="xs-codex-icon-box">
+          <Loader2 v-if="att.status === 'reading'" :size="16" class="xs-spin" />
+          <DocTypeIcon v-else :ext="att.ext || 'txt'" :size="20" />
+        </div>
+
+        <div class="xs-codex-meta">
+          <span class="xs-codex-name" :title="att.name">{{ att.name }}</span>
+          <small class="xs-codex-sub">
+            <template v-if="att.status === 'reading'">正在读取内容…</template>
+            <template v-else-if="att.status === 'error'">{{ att.errorMsg || '读取失败' }}</template>
+            <template v-else>{{ att.metaLabel || formatFileSize(att.sizeBytes) }}</template>
+          </small>
+        </div>
+
+        <button
+          type="button"
+          class="xs-codex-close"
+          aria-label="移除附件"
+          @click="emit('removeAttachment', att.id)"
+        >
+          <X :size="11" />
+        </button>
+      </div>
+
+      <!-- 通过 `@` 关联的课程知识库胶囊 -->
+      <div v-if="selectedKbName" class="xs-ctx-pill is-kb">
+        <AtSign :size="12" />
+        <span class="xs-ctx-text">{{ selectedKbName }}</span>
+        <button type="button" class="xs-ctx-del" aria-label="取消关联知识库" @click="emit('selectKb', null)">
+          <X :size="11" />
+        </button>
+      </div>
+
+      <!-- 通过 `/` 激活的快捷命令或 SKILL 胶囊 -->
+      <div v-if="activeCommand" class="xs-ctx-pill is-skill">
+        <Sparkles :size="12" />
+        <strong>/{{ activeCommand.command }}</strong>
+        <span class="xs-ctx-text">{{ activeCommand.label }}</span>
+        <button type="button" class="xs-ctx-del" aria-label="移除指令" @click="emit('clearCommand')">
+          <X :size="11" />
+        </button>
+      </div>
+    </div>
+
     <XSender
       ref="senderRef"
       variant="updown"
@@ -415,59 +641,14 @@ function handlePaste(e: ClipboardEvent) {
       @submit="handleSenderSubmit"
       @cancel="emit('stop')"
     >
-      <!-- 顶部插槽：激活的 /SKILL 胶囊 + 截屏缩略图 + 上传文档附件条 -->
-      <template v-if="hasHeaderContent" #header>
-        <div class="xs-header-bar">
-          <!-- 激活的 / 快捷命令或 SKILL 标签 -->
-          <div v-if="activeCommand" class="xs-skill-chip">
-            <Sparkles :size="12" />
-            <strong>/{{ activeCommand.command }}</strong>
-            <span>{{ activeCommand.label }}</span>
-            <button type="button" class="xs-chip-del" title="移除指令" @click="emit('clearCommand')">
-              <X :size="11" />
-            </button>
-          </div>
-
-          <!-- 视觉图片 / 截屏缩略图 -->
-          <div v-if="pendingScreenshot" class="xs-shot-chip">
-            <img :src="pendingScreenshot.dataUrl" alt="视觉附件" />
-            <span>视觉附件 · {{ pendingScreenshot.width }}×{{ pendingScreenshot.height }}</span>
-            <button type="button" class="xs-chip-del" title="移除图片" @click="emit('clearScreenshot')">
-              <X :size="11" />
-            </button>
-          </div>
-
-          <!-- 文档上传 / 临时上下文附件 -->
-          <div
-            v-for="att in pendingAttachments || []"
-            :key="att.id"
-            class="xs-file-chip"
-            :class="`is-${att.status}`"
-          >
-            <Loader2 v-if="att.status === 'uploading'" :size="12" class="xs-spin" />
-            <FileText v-else :size="12" />
-            <span class="xs-file-name">{{ att.name }}</span>
-            <small v-if="att.status === 'uploading'">{{ att.progress ?? 0 }}%</small>
-            <small v-else-if="att.status === 'done' && att.kind === 'kb-doc'">
-              已入库{{ att.kbName ? `·${att.kbName}` : '' }}
-            </small>
-            <small v-else-if="att.status === 'done' && att.kind === 'temp-text'">临时上下文</small>
-            <small v-else-if="att.status === 'error'">{{ att.errorMsg || '失败' }}</small>
-            <button type="button" class="xs-chip-del" title="移除" @click="emit('removeAttachment', att.id)">
-              <X :size="11" />
-            </button>
-          </div>
-        </div>
-      </template>
-
-      <!-- 左下工具栏：最左侧为 + 联合功能入口，其次模式切换、知识库、模型 -->
+      <!-- 极简左下工具栏：最左侧 +，其次模式切换与模型选择（已移除“关联知识库”按钮，统一改为 @ 触发） -->
       <template #prefix>
         <div class="xs-prefix-bar">
-          <!-- 最左侧 `+` 联合功能入口（截屏 + 上传图片 + 上传文档 + `/` 命令） -->
+          <!-- 最左侧 `+` 联合功能入口 -->
           <el-popover
             :visible="plusPopOpen"
             placement="top-start"
-            :width="220"
+            :width="228"
             :show-arrow="false"
             :offset="6"
             popper-class="smlos-clean-popover"
@@ -480,7 +661,7 @@ function handlePaste(e: ClipboardEvent) {
                 class="xs-plus-btn"
                 :class="{ 'is-open': plusPopOpen }"
                 :disabled="streaming"
-                aria-label="添加截屏、图片、文档或快捷命令"
+                aria-label="添加截屏、图片、会话文档或快捷命令"
                 @click.stop="toggleMenu('plus')"
               >
                 <Plus :size="15" />
@@ -497,15 +678,22 @@ function handlePaste(e: ClipboardEvent) {
               <button type="button" class="xs-pop-row" @click="triggerImagePicker">
                 <span class="xs-pop-ico-txt">
                   <ImageIcon :size="13" />
-                  <span>上传图片 / 题目截图</span>
+                  <span>添加图片 / 截图</span>
                 </span>
               </button>
               <button type="button" class="xs-pop-row" @click="triggerDocPicker">
                 <span class="xs-pop-ico-txt">
                   <Upload :size="13" />
-                  <span>上传课程文档</span>
+                  <span>添加会话文档</span>
                 </span>
-                <small class="xs-pop-hint">可拖拽</small>
+                <small class="xs-pop-hint">仅当前对话</small>
+              </button>
+              <button type="button" class="xs-pop-row" @click="triggerAtMention">
+                <span class="xs-pop-ico-txt">
+                  <AtSign :size="13" />
+                  <span>关联课程知识库</span>
+                </span>
+                <kbd class="xs-kbd">@</kbd>
               </button>
               <button type="button" class="xs-pop-row" @click="triggerSlashPalette">
                 <span class="xs-pop-ico-txt">
@@ -539,54 +727,6 @@ function handlePaste(e: ClipboardEvent) {
               <span>快速问答</span>
             </button>
           </div>
-
-          <!-- 无白带知识库 Popover -->
-          <el-popover
-            :visible="kbPopOpen"
-            placement="top-start"
-            :width="230"
-            :show-arrow="false"
-            :offset="6"
-            popper-class="smlos-clean-popover"
-            trigger="manual"
-            @update:visible="(v: boolean) => (kbPopOpen = v)"
-          >
-            <template #reference>
-              <button
-                type="button"
-                class="xs-ghost-pill"
-                :class="{ 'is-bound': Boolean(selectedKbName) }"
-                :disabled="streaming"
-                @click.stop="toggleMenu('kb')"
-              >
-                <BookOpen :size="12" />
-                <span class="xs-pill-txt">{{ selectedKbName || '关联知识库' }}</span>
-                <ChevronDown :size="11" />
-              </button>
-            </template>
-            <div class="xs-pop-list smlos-thin-scroll" @click.stop>
-              <button
-                type="button"
-                class="xs-pop-row"
-                :class="{ 'is-active': !selectedKbId }"
-                @click="pickKb(null)"
-              >
-                <span>全部知识库 / 通用</span>
-                <Check v-if="!selectedKbId" :size="13" />
-              </button>
-              <button
-                v-for="kb in knowledgeBases"
-                :key="kb.id"
-                type="button"
-                class="xs-pop-row"
-                :class="{ 'is-active': selectedKbId === kb.id }"
-                @click="pickKb(kb.id)"
-              >
-                <span class="xs-pop-name">{{ kb.name }}</span>
-                <Check v-if="selectedKbId === kb.id" :size="13" />
-              </button>
-            </div>
-          </el-popover>
 
           <!-- 无白带 AI 模型 Popover -->
           <el-popover
@@ -679,7 +819,7 @@ function handlePaste(e: ClipboardEvent) {
     </XSender>
 
     <!-- 点击外部时关闭手动控制的弹层 -->
-    <div v-if="plusPopOpen || kbPopOpen || modelPopOpen" class="xs-pop-backdrop" @click="closeAllMenus" />
+    <div v-if="plusPopOpen || modelPopOpen" class="xs-pop-backdrop" @click="closeAllMenus" />
   </div>
 </template>
 
@@ -700,13 +840,162 @@ function handlePaste(e: ClipboardEvent) {
   background: transparent;
 }
 
+/* ==================== Codex 风格输入框上方附件与上下文托盘 ==================== */
+.xs-codex-tray {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+
+.xs-codex-card {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 46px;
+  padding: 5px 26px 5px 7px;
+  border-radius: 11px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  max-width: 240px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.xs-codex-card:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 38%, var(--color-border));
+}
+
+.xs-codex-card.is-error {
+  border-color: color-mix(in srgb, var(--color-danger) 45%, var(--color-border));
+}
+
+.xs-codex-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  object-fit: cover;
+  border: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.xs-codex-icon-box {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--color-primary);
+}
+
+.xs-codex-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.xs-codex-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xs-codex-sub {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.xs-codex-card.is-error .xs-codex-sub {
+  color: var(--color-danger);
+}
+
+.xs-codex-close {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.xs-codex-close:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.xs-ctx-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px 0 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  max-width: 240px;
+}
+
+.xs-ctx-pill strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.xs-ctx-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.xs-ctx-del {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  cursor: pointer;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 5px;
+}
+
+.xs-ctx-del:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+
+/* ==================== 拖拽浮层 ==================== */
 .xs-drop-overlay {
   position: absolute;
   inset: -4px;
   z-index: 30;
   border-radius: 20px;
   border: 2px dashed var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary-soft) 86%, var(--color-surface));
+  background: color-mix(in srgb, var(--color-primary-soft) 88%, var(--color-surface));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -726,8 +1015,8 @@ function handlePaste(e: ClipboardEvent) {
   box-shadow: 0 8px 24px color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 
-/* `/` 快捷命令与 SKILL 悬浮面板 */
-.xs-slash-menu {
+/* ==================== `@` 知识库 & `/` 快捷命令统一悬浮面板 ==================== */
+.xs-float-menu {
   position: absolute;
   left: 0;
   right: 0;
@@ -745,7 +1034,7 @@ function handlePaste(e: ClipboardEvent) {
   gap: 2px;
 }
 
-.xs-slash-head {
+.xs-float-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -755,9 +1044,82 @@ function handlePaste(e: ClipboardEvent) {
   color: var(--color-text-muted);
 }
 
-.xs-slash-head small {
+.xs-float-head small {
   font-weight: 400;
   font-size: 10.5px;
+}
+
+.xs-float-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+.xs-mention-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.xs-mention-row.is-active,
+.xs-mention-row:hover {
+  background: var(--color-primary-soft);
+}
+
+.xs-mention-ico {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.xs-mention-ico.is-clear {
+  background: var(--color-surface-soft);
+  color: var(--color-text-muted);
+}
+
+.xs-mention-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.xs-mention-body strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xs-mention-body small {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xs-mention-check {
+  color: var(--color-primary);
+  flex-shrink: 0;
 }
 
 .xs-slash-row {
@@ -832,6 +1194,7 @@ function handlePaste(e: ClipboardEvent) {
   white-space: nowrap;
 }
 
+/* ==================== XSender 主体样式 ==================== */
 .smlos-xsender {
   --el-fill-color-blank: var(--color-surface);
   --el-border-color: var(--color-border);
@@ -862,82 +1225,6 @@ function handlePaste(e: ClipboardEvent) {
   font-size: 14.5px !important;
   line-height: 1.6 !important;
   min-height: 44px;
-}
-
-.xs-header-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 9px 14px 0;
-}
-
-.xs-skill-chip,
-.xs-shot-chip,
-.xs-file-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
-  border-radius: 9px;
-  font-size: 12px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface-soft);
-  color: var(--color-text);
-  max-width: 260px;
-}
-
-.xs-skill-chip {
-  background: var(--color-primary-soft);
-  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border));
-  color: var(--color-primary);
-}
-
-.xs-skill-chip strong {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
-}
-
-.xs-shot-chip img {
-  height: 22px;
-  width: 28px;
-  object-fit: cover;
-  border-radius: 5px;
-  border: 1px solid var(--color-border);
-}
-
-.xs-file-chip.is-error {
-  border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-border));
-  color: var(--color-danger);
-}
-
-.xs-file-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 130px;
-}
-
-.xs-file-chip small {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-
-.xs-chip-del {
-  border: none;
-  background: transparent;
-  color: inherit;
-  opacity: 0.7;
-  cursor: pointer;
-  display: inline-flex;
-  padding: 2px;
-  border-radius: 4px;
-}
-
-.xs-chip-del:hover {
-  opacity: 1;
-  background: rgba(15, 23, 42, 0.08);
 }
 
 .xs-spin {
@@ -1132,12 +1419,6 @@ function handlePaste(e: ClipboardEvent) {
 .xs-pop-hint {
   font-size: 10.5px;
   color: var(--color-text-muted);
-}
-
-.xs-pop-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .xs-pop-model {

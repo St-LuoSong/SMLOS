@@ -38,7 +38,7 @@ public final class ChatDtos {
 
     public record SendMessageRequest(
             @NotBlank(message = "提问内容不能为空")
-            @Size(max = 8000, message = "单次提问不能超过 8000 字")
+            @Size(max = 24000, message = "单次提问不能超过 24000 字")
             String content,
             String providerId,
             String reasoningEffort,

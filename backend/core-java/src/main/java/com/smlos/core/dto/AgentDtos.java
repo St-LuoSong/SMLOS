@@ -42,7 +42,7 @@ public final class AgentDtos {
             String providerId,
             @Size(max = 32) String mode,
             @NotBlank(message = "任务目标不能为空")
-            @Size(max = 4000, message = "任务目标不能超过 4000 字")
+            @Size(max = 24000, message = "任务目标不能超过 24000 字")
             String goalText,
             @Min(1) @Max(12) Integer maxSteps,
             List<ClientToolSchemaDto> clientTools,

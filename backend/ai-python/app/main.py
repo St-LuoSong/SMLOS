@@ -924,7 +924,7 @@ class ActiveSkillPayload(BaseModel):
 
 class AgentStepStreamRequest(BaseModel):
     run_id: str = Field(min_length=1, max_length=64)
-    goal: str = Field(min_length=1, max_length=4000)
+    goal: str = Field(min_length=1, max_length=24000)
     mode: str = "AGENT"
     default_kb_id: str | None = None
     step_no: int = Field(default=1, ge=1, le=20)

@@ -86,6 +86,11 @@
 
 ### 2026-12-29
 
+- **对话框纯会话级附件（Codex 风格上方托盘）与 `@` 知识库自动联想重构（`frontend/` & `backend/`）**
+  - **纯会话隔离，严禁误入知识库（`sessionAttachmentExtractor.ts`、`AgentComposer.vue`、`AssistantView.vue`）**：彻底移除对话框内的知识库直传与目标选择弹窗；对话区 `+` 上传、拖拽与 `Ctrl+V` 贴图全部复用前端已安装的 `pdfjs-dist` / `mammoth` / `jszip` / `exceljs` 与 `File.text()` 在本地轻量提取临时上下文（总预算控在 6200 字兼容老版云端），以 Codex 风格卡片陈列在输入框正上方，仅随当轮消息留存在当前会话记录中，绝不污染课程知识库。
+  - **移除底部「关联知识库」按钮，统一改为 `@` 联想触发**：在输入框内键入 `@` 自动于输入框正上方弹出支持模糊搜索与键盘 `↑↓/Enter/Esc` 导航的知识库面板，选中后在输入框上方托盘呈现 `@ 知识库名称 ×` 胶囊。
+  - **前后端长度对齐**：同步将 V3 `ChatDtos.SendMessageRequest.content`、`AgentDtos.CreateRunRequest.goalText` 与 Python `AgentStepStreamRequest.goal` 放宽至 `24000` 字以支撑多文档会话上下文。
+
 - **桌面端 8 项交互精修、全新「Prism S-Folio」品牌 Logo、`/` 快捷命令与 `SKILL.md` 端云适配体系落地（`ADR-026`）**
   - **界面洁净与布局精修（`AppSidebar.vue`、`ai-assistant.css`、`AgentComposer.vue`、`global.css`）**：移除侧边栏黑底 `el-tooltip` 悬浮提示；修正 `vue-element-plus-x` `.elx-prompts__*` 样式实现 4 张建议胶囊单行 `icon + 文案` 并居中垂直对齐；新增 `.smlos-clean-popover` 消除弹窗外圈白带并实现 `+` / 知识库 / 模型三弹层互斥关闭；收紧左侧对话圆点导航（`.turn-rail`）为贴边 `4.5px` 淡色微点，仅悬停显色与预览。
   - **全新品牌视觉与图标（`SmlosLogo.vue`、`favicon.svg`、`desktop/resources/icon.png` / `icon.ico`）**：设计「棱镜折页 × 智识星轨（Prism S-Folio）」几何矢量 Logo 并同步生成高分屏 PNG 与多尺寸 Windows ICO，全站替换旧通用四角星（侧边栏、登录窗、欢迎页、Spotlight、浏览器 Favicon 与 Electron 窗口/托盘图标）。
