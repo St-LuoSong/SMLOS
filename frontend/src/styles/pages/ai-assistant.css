@@ -78,6 +78,13 @@
   color: var(--color-danger);
 }
 
+.welcome-logo-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--color-primary) 26%, transparent));
+}
+
 .assistant-page.is-desktop-canvas .welcome-orb {
   width: 46px;
   height: 46px;
@@ -112,27 +119,71 @@
 
 .welcome-prompts-row {
   width: 100%;
-  margin-top: 2px;
+  margin-top: 4px;
+  display: flex;
+  justify-content: center;
 }
 
-.welcome-prompts-row :deep(.el-prompts-items) {
+.welcome-prompts-row :deep(.elx-prompts) {
+  width: 100%;
+  align-items: center;
+}
+
+.welcome-prompts-row :deep(.elx-prompts__items) {
+  display: flex !important;
+  flex-wrap: wrap !important;
   justify-content: center !important;
-  gap: 8px !important;
+  align-items: center !important;
+  gap: 10px !important;
+  overflow: visible !important;
 }
 
-.welcome-prompts-row :deep(.el-prompts-item) {
-  padding: 7px 13px !important;
-  border-radius: 999px !important;
+.welcome-prompts-row :deep(.elx-prompts__item) {
+  height: auto !important;
+  padding: 8px 14px !important;
+  border-radius: 11px !important;
   background: var(--color-surface) !important;
   border: 1px solid var(--color-border) !important;
-  color: var(--color-text-secondary) !important;
-  font-size: 12.5px !important;
-  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.14s ease !important;
 }
 
-.welcome-prompts-row :deep(.el-prompts-item:hover) {
+.welcome-prompts-row :deep(.elx-prompts__item-content-container) {
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.welcome-prompts-row :deep(.elx-prompts__item-content) {
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+}
+
+.welcome-prompts-row :deep(.elx-prompts__item-icon) {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  line-height: 1 !important;
+}
+
+.welcome-prompts-row :deep(.elx-prompts__item-label) {
+  color: var(--color-text-secondary) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  line-height: 1.3 !important;
+  white-space: nowrap !important;
+}
+
+.welcome-prompts-row :deep(.elx-prompts__item:hover) {
   border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border)) !important;
   background: var(--color-primary-soft) !important;
+  transform: translateY(-1px);
+}
+
+.welcome-prompts-row :deep(.elx-prompts__item:hover .elx-prompts__item-label) {
   color: var(--color-primary) !important;
 }
 
@@ -648,17 +699,23 @@
   overflow: hidden;
 }
 
-/* 左侧对话节点圆点导航器 */
+/* 左侧对话节点圆点导航器（常态贴边极淡小圆点，不占空间、不常驻强光晕，仅悬停显形） */
 .turn-rail {
   position: absolute;
-  left: 12px;
+  left: 4px;
   top: 50%;
   transform: translateY(-50%);
   z-index: 25;
-  max-height: 72%;
+  max-height: 70%;
   display: flex;
   align-items: center;
   pointer-events: auto;
+  opacity: 0.42;
+  transition: opacity 0.18s ease;
+}
+
+.turn-rail:hover {
+  opacity: 1;
 }
 
 .turn-rail-track {
@@ -666,25 +723,31 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 8px 2px;
+  gap: 5px;
+  padding: 6px 2px;
 }
 
 .turn-rail-track::before {
   content: '';
   position: absolute;
-  top: 14px;
-  bottom: 14px;
+  top: 10px;
+  bottom: 10px;
   left: 50%;
-  width: 1.5px;
+  width: 1px;
   transform: translateX(-50%);
-  background: rgba(148, 163, 184, 0.24);
+  background: rgba(148, 163, 184, 0.22);
   border-radius: 999px;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.turn-rail:hover .turn-rail-track::before {
+  opacity: 1;
 }
 
 .assistant-page.is-dark .turn-rail-track::before {
-  background: rgba(148, 163, 184, 0.2);
+  background: rgba(148, 163, 184, 0.24);
 }
 
 .turn-dot-wrap {
@@ -695,8 +758,8 @@
 }
 
 .turn-dot-btn {
-  width: 22px;
-  height: 22px;
+  width: 14px;
+  height: 14px;
   padding: 0;
   border: none;
   background: transparent;
@@ -709,38 +772,45 @@
 }
 
 .turn-dot-core {
-  width: 7px;
-  height: 7px;
+  width: 4.5px;
+  height: 4.5px;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.55);
-  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.turn-dot-btn:hover .turn-dot-core {
-  transform: scale(1.28);
-  background: #6366f1;
+  transition: transform 0.18s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .turn-dot-btn.is-active .turn-dot-core {
-  transform: scale(1.38);
-  background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%);
-  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.22);
+  width: 5px;
+  height: 5px;
+  background: color-mix(in srgb, var(--color-primary) 55%, rgba(148, 163, 184, 0.45));
+  box-shadow: none;
+}
+
+.turn-rail:hover .turn-dot-btn.is-active .turn-dot-core {
+  transform: scale(1.45);
+  background: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 22%, transparent);
+}
+
+.turn-dot-btn:hover .turn-dot-core {
+  transform: scale(1.65);
+  background: var(--color-primary);
 }
 
 /* 圆点悬停毛玻璃预览卡片 */
 .turn-hover-popover {
   position: absolute;
-  left: 28px;
+  left: 20px;
   top: 50%;
   transform: translateY(-50%);
-  width: 260px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  width: 248px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
   cursor: pointer;
   z-index: 40;
 }

@@ -27,6 +27,15 @@ public final class AgentDtos {
             Map<String, Object> parameters
     ) {}
 
+    public record ActiveSkillDto(
+            @NotBlank @Size(max = 80) String id,
+            @NotBlank @Size(max = 120) String name,
+            @Size(max = 400) String description,
+            @Size(max = 8000) String instructions,
+            List<@Size(max = 80) String> allowedTools,
+            @Size(max = 32) String source
+    ) {}
+
     public record CreateRunRequest(
             String sessionId,
             String kbId,
@@ -37,8 +46,22 @@ public final class AgentDtos {
             String goalText,
             @Min(1) @Max(12) Integer maxSteps,
             List<ClientToolSchemaDto> clientTools,
-            String screenshotBase64
-    ) {}
+            String screenshotBase64,
+            ActiveSkillDto activeSkill
+    ) {
+        public CreateRunRequest(
+                String sessionId,
+                String kbId,
+                String providerId,
+                String mode,
+                String goalText,
+                Integer maxSteps,
+                List<ClientToolSchemaDto> clientTools,
+                String screenshotBase64
+        ) {
+            this(sessionId, kbId, providerId, mode, goalText, maxSteps, clientTools, screenshotBase64, null);
+        }
+    }
 
     public record ResumeRunRequest(
             @NotBlank(message = "恢复动作不能为空")

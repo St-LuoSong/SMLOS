@@ -18,6 +18,26 @@ export interface DesktopMetaInfo {
   serverConfig: DesktopServerConfig
 }
 
+export interface LocalSkillManifest {
+  id: string
+  name: string
+  command: string
+  description: string
+  instructions: string
+  allowedTools: string[]
+  tags: string[]
+  mode: 'agent' | 'rag'
+  source: 'local'
+  filePath: string
+  enabled: boolean
+}
+
+export interface LocalSkillsSnapshot {
+  skillsDir: string
+  skills: LocalSkillManifest[]
+  disabledSkillIds: string[]
+}
+
 export interface SmlosDesktopBridge {
   getMeta: () => Promise<DesktopMetaInfo>
   setServerConfig: (patch: Partial<DesktopServerConfig>) => Promise<DesktopServerConfig>
@@ -29,6 +49,11 @@ export interface SmlosDesktopBridge {
   resizeSpotlight: (height: number) => Promise<void>
   focusMainWindow: (routePath?: string) => Promise<void>
   startRegionCapture: () => Promise<{ dataUrl: string; width: number; height: number } | null>
+  listLocalSkills: () => Promise<LocalSkillsSnapshot>
+  reloadLocalSkills: () => Promise<LocalSkillsSnapshot>
+  toggleLocalSkill: (skillId: string, enabled: boolean) => Promise<LocalSkillsSnapshot>
+  openSkillsDir: () => Promise<string>
+  createSampleSkill: () => Promise<LocalSkillsSnapshot>
   onCapturedImage: (cb: (payload: { dataUrl: string; width: number; height: number }) => void) => () => void
   onNavigateMain: (cb: (routePath: string) => void) => () => void
 }

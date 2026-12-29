@@ -86,6 +86,13 @@
 
 ### 2026-12-29
 
+- **桌面端 8 项交互精修、全新「Prism S-Folio」品牌 Logo、`/` 快捷命令与 `SKILL.md` 端云适配体系落地（`ADR-026`）**
+  - **界面洁净与布局精修（`AppSidebar.vue`、`ai-assistant.css`、`AgentComposer.vue`、`global.css`）**：移除侧边栏黑底 `el-tooltip` 悬浮提示；修正 `vue-element-plus-x` `.elx-prompts__*` 样式实现 4 张建议胶囊单行 `icon + 文案` 并居中垂直对齐；新增 `.smlos-clean-popover` 消除弹窗外圈白带并实现 `+` / 知识库 / 模型三弹层互斥关闭；收紧左侧对话圆点导航（`.turn-rail`）为贴边 `4.5px` 淡色微点，仅悬停显色与预览。
+  - **全新品牌视觉与图标（`SmlosLogo.vue`、`favicon.svg`、`desktop/resources/icon.png` / `icon.ico`）**：设计「棱镜折页 × 智识星轨（Prism S-Folio）」几何矢量 Logo 并同步生成高分屏 PNG 与多尺寸 Windows ICO，全站替换旧通用四角星（侧边栏、登录窗、欢迎页、Spotlight、浏览器 Favicon 与 Electron 窗口/托盘图标）。
+  - **`+` 联合入口（最左）、拖拽/粘贴上传与 `/` 快捷命令（`AgentComposer.vue`、`AssistantView.vue`）**：将区域截屏、上传图片、上传课程文档与 `/` 命令入口统一封装至工具栏最左侧 `+` 按钮，支持拖拽文件与 `Ctrl+V` 贴图智能分流（图片 → 当前轮视觉附件；文档 → 直传已选知识库并展示进度，未选库时弹出轻选择器且 `.md/.txt` 可选临时上下文）；输入 `/` 弹出键盘可导航命令面板，选中生成可删除的胶囊标签。
+  - **兼容业界 `SKILL.md` 标准的端云技能适配接口（`ADR-026`）**：新增 Electron 主进程 `skillLoader.ts`（零外部依赖 YAML Frontmatter 解析、`~/.smlos/skills/*/SKILL.md` 扫描、热重载、生成示例、打开目录）与 `DesktopSettingsModal.vue`「SKILL 技能管理」Tab；前端 `services/skills.ts` 内置 5 个学习领域 Skill 并自动注册进 `/` 面板；Java `AgentDtos` / `AgentRunService` 对 `activeSkill` 执行载荷净化与 `allowed_tools` 安全交集过滤并存入 `checkpoint_json`；Python `agent_engine.py` 在系统提示词与首步计划中注入 SKILL 协议并保持安全红线最高优先级。
+  - **验收结果**：Java `mvn test`（JDK 21）、Python `pytest`、Desktop `tsc` 与 Frontend `vue-tsc + vite build` 均全量通过。
+
 - **接入 `vue-element-plus-x`（MIT）并按 `DeepChat` / `Goose` 范式重构极净桌面工作台（`frontend/`）**
   - **开源组件复用（零造轮子）**：经 GitHub 核实引入 `vue-element-plus-x@2.0.3`（MIT，原生适配 Vue 3 + Element Plus），复用 `XSender`（封装 `AgentComposer.vue`，以无框 Popover 轻胶囊彻底替换生硬灰色 `<el-select>`）、`Prompts`（极简一行建议胶囊替代 4 张彩色旧卡片）与 `ThoughtChain`（升级右侧监控面板真实步骤轨迹时间线）。
   - **对标 `DeepChat` / `Jan` 极净顶栏与居中首屏**：`AppTopbar.vue` 从 7 组 Web 后台元素瘦身为透明 42px 极简顶栏（仅留搜索图标、通知铃与原生 `— □ ×`），用户头像/退出、5 套主题切换与系统设置全部优雅沉底至 `AppSidebar.vue` 底部；`AssistantView.vue` 空态改为垂直居中聚焦（渐变星标 → 问候语 → 正中 `XSender` → 紧贴下方 `Prompts` 胶囊），彻底消除底部空白断层，发送首条消息后输入框自然沉底。

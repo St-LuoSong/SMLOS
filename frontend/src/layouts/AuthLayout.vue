@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Globe, Minus, RefreshCw, Server, Sparkles, X } from 'lucide-vue-next'
+import { Globe, Minus, RefreshCw, Server, X } from 'lucide-vue-next'
+import SmlosLogo from '@/components/common/SmlosLogo.vue'
 import { getDesktopBridge, isElectronDesktop } from '@/utils/desktop'
 
 withDefaults(
@@ -123,8 +124,8 @@ onBeforeUnmount(() => {
     <main class="auth-body smlos-thin-scroll">
       <section class="auth-card-minimal" :style="!desktopMode ? { maxWidth: cardWidth } : undefined">
         <div class="auth-hero">
-          <div class="hero-emblem" aria-hidden="true">
-            <Sparkles :size="24" />
+          <div class="hero-logo-box" aria-hidden="true">
+            <SmlosLogo :size="48" variant="badge" />
           </div>
           <h1 class="hero-title">{{ title || '欢迎回到智学工作台' }}</h1>
           <p class="hero-sub">{{ subtitle }}</p>

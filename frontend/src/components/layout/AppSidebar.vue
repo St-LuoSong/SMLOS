@@ -23,11 +23,11 @@ import {
   Pencil,
   Plus,
   Settings,
-  Sparkles,
   Trash2,
   UserCog,
   Users,
 } from 'lucide-vue-next'
+import SmlosLogo from '@/components/common/SmlosLogo.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
@@ -217,73 +217,57 @@ onBeforeUnmount(() => {
       flexBasis: sidebarWidth,
     }"
   >
-    <!-- 顶部品牌与折叠开关（46px 对齐一体化顶栏） -->
+    <!-- 顶部品牌与折叠开关（46px 对齐一体化顶栏，移除深色悬浮气泡提示） -->
     <div class="dt-brand-bar">
       <button type="button" class="dt-brand-btn" @click="handleNewTask">
-        <span class="dt-brand-star"><Sparkles :size="15" /></span>
+        <SmlosLogo :size="26" variant="badge" />
         <span v-if="!collapsed" class="dt-brand-name">SMLOS</span>
       </button>
-      <el-tooltip :content="collapsed ? '展开侧栏' : '收起侧栏'" placement="right" :show-after="200">
-        <button
-          type="button"
-          class="dt-icon-btn"
-          :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
-          @click="appStore.toggleSidebar"
-        >
-          <PanelLeftOpen v-if="collapsed" :size="15" />
-          <PanelLeftClose v-else :size="15" />
-        </button>
-      </el-tooltip>
+      <button
+        type="button"
+        class="dt-icon-btn"
+        :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+        @click="appStore.toggleSidebar"
+      >
+        <PanelLeftOpen v-if="collapsed" :size="15" />
+        <PanelLeftClose v-else :size="15" />
+      </button>
     </div>
 
     <!-- 新建任务主按钮 -->
     <div class="dt-new-wrap">
-      <el-tooltip content="新建对话 / Agent 任务" placement="right" :disabled="!collapsed">
-        <button type="button" class="dt-new-btn" @click="handleNewTask">
-          <Plus :size="15" />
-          <span v-if="!collapsed">新建任务</span>
-        </button>
-      </el-tooltip>
+      <button type="button" class="dt-new-btn" aria-label="新建任务" @click="handleNewTask">
+        <Plus :size="15" />
+        <span v-if="!collapsed">新建任务</span>
+      </button>
     </div>
 
     <!-- 4 个核心一级入口 -->
     <nav class="dt-primary-nav">
-      <el-tooltip
+      <button
         v-for="item in primaryItems"
         :key="item.to"
-        :content="item.label"
-        placement="right"
-        :disabled="!collapsed"
-        :show-after="120"
+        type="button"
+        class="dt-nav-item"
+        :class="{ 'is-active': isActive(item.to) && (item.to !== '/assistant' || !workspaceNav.activeSessionId) }"
+        :aria-label="item.label"
+        @click="item.to === '/assistant' ? handleNewTask() : router.push(item.to)"
       >
-        <button
-          type="button"
-          class="dt-nav-item"
-          :class="{ 'is-active': isActive(item.to) && (item.to !== '/assistant' || !workspaceNav.activeSessionId) }"
-          @click="item.to === '/assistant' ? handleNewTask() : router.push(item.to)"
-        >
-          <component :is="item.icon" :size="17" class="dt-nav-ico" />
-          <span v-if="!collapsed" class="dt-nav-label">{{ item.label }}</span>
-        </button>
-      </el-tooltip>
+        <component :is="item.icon" :size="17" class="dt-nav-ico" />
+        <span v-if="!collapsed" class="dt-nav-label">{{ item.label }}</span>
+      </button>
 
-      <el-tooltip
-        content="学习空间（组卷 / 错题 / 英语 / 协作 / 概览）"
-        placement="right"
-        :disabled="!collapsed"
-        :show-after="120"
+      <button
+        type="button"
+        class="dt-nav-item"
+        aria-label="学习空间"
+        @click="collapsed ? router.push('/exams') : (learningSpaceExpanded = !learningSpaceExpanded)"
       >
-        <button
-          type="button"
-          class="dt-nav-item"
-          @click="collapsed ? router.push('/exams') : (learningSpaceExpanded = !learningSpaceExpanded)"
-        >
-          <FolderKanban :size="17" class="dt-nav-ico" />
-          <span v-if="!collapsed" class="dt-nav-label">学习空间</span>
-          <ChevronDown v-if="!collapsed && learningSpaceExpanded" :size="14" class="dt-caret" />
-          <ChevronRight v-else-if="!collapsed" :size="14" class="dt-caret" />
-        </button>
-      </el-tooltip>
+        <FolderKanban :size="17" class="dt-nav-ico" />
+        <span v-if="!collapsed" class="dt-nav-label">学习空间</span>
+        <ChevronDown v-if="!collapsed && learningSpaceExpanded" :size="14" class="dt-caret" />
+        <ChevronRight v-else-if="!collapsed" :size="14" class="dt-caret" />
+      </button>
 
       <div v-if="!collapsed && learningSpaceExpanded" class="dt-space-sub">
         <button
@@ -354,9 +338,16 @@ onBeforeUnmount(() => {
         </el-dropdown>
 
         <div class="dt-footer-actions">
-          <el-popover placement="top-start" :width="236" trigger="click">
+          <el-popover
+            placement="top-start"
+            :width="224"
+            :show-arrow="false"
+            :offset="6"
+            popper-class="smlos-clean-popover"
+            trigger="click"
+          >
             <template #reference>
-              <button type="button" class="dt-icon-btn" title="切换多外观主题">
+              <button type="button" class="dt-icon-btn" aria-label="切换外观主题">
                 <Palette :size="15" />
               </button>
             </template>

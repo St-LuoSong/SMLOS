@@ -8,11 +8,11 @@ import {
   Languages,
   Scissors,
   Send,
-  Sparkles,
   Square,
   X,
 } from 'lucide-vue-next'
 import AgentApprovalCard from '@/components/agent/AgentApprovalCard.vue'
+import SmlosLogo from '@/components/common/SmlosLogo.vue'
 import {
   streamCreateAgentRun,
   streamResumeAgentRun,
@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
     <div ref="shellRef" class="spotlight-shell">
       <!-- 顶部单行 Raycast 风输入条 -->
       <div class="spot-input-row">
-        <span class="spot-star"><Sparkles :size="16" /></span>
+        <SmlosLogo :size="26" variant="badge" />
 
         <div v-if="capturedImage" class="spot-thumb-chip">
           <img :src="capturedImage.dataUrl" alt="截屏" />

@@ -1,0 +1,28 @@
+<svg width="64" height="64" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="3" y1="2" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B5CF6"/>
+      <stop offset="56%" stop-color="#7C5CFF"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="ft" x1="10" y1="9" x2="29" y2="23" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E0E7FF"/>
+    </linearGradient>
+    <linearGradient id="fb" x1="11" y1="19" x2="30" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C7D2FE" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#A5F3FC" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="sp" x1="27" y1="6" x2="35" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A5F3FC"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="37" height="37" rx="11" fill="url(#bg)"/>
+  <rect x="2" y="2" width="36" height="36" rx="10.5" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
+  <path d="M11.8 11.2C11.8 9.98 12.78 9 14 9H25.2C26.15 9 26.68 10.1 26.08 10.84L21.9 16.02C21.48 16.54 20.85 16.84 20.18 16.84H15.2C13.32 16.84 11.8 15.32 11.8 13.44V11.2Z" fill="url(#ft)"/>
+  <path d="M12.4 17.75C12.4 16.95 13.05 16.3 13.85 16.3H24.6C26.75 16.3 28.5 18.05 28.5 20.2C28.5 22.35 26.75 24.1 24.6 24.1H15.6C14.7 24.1 14.2 23.06 14.78 22.38L17.95 18.7H13.85C13.05 18.7 12.4 18.55 12.4 17.75Z" fill="url(#ft)" fill-opacity="0.94"/>
+  <path d="M13.92 29.16L18.1 23.98C18.52 23.46 19.15 23.16 19.82 23.16H24.8C26.68 23.16 28.2 24.68 28.2 26.56V28.8C28.2 30.02 27.22 31 26 31H14.8C13.85 31 13.32 29.9 13.92 29.16Z" fill="url(#fb)"/>
+  <path d="M30.5 7.4L31.45 9.85L33.9 10.8L31.45 11.75L30.5 14.2L29.55 11.75L27.1 10.8L29.55 9.85L30.5 7.4Z" fill="url(#sp)"/>
+  <circle cx="9.6" cy="28.6" r="1.55" fill="#A5F3FC" fill-opacity="0.88"/>
+</svg>

@@ -173,6 +173,15 @@ export interface AgentMemoryItem {
   updatedAt: string
 }
 
+export interface ActiveSkillPayload {
+  id: string
+  name: string
+  description?: string
+  instructions?: string
+  allowedTools?: string[]
+  source?: string
+}
+
 export interface CreateAgentRunPayload {
   sessionId?: string | null
   kbId?: string | null
@@ -188,6 +197,7 @@ export interface CreateAgentRunPayload {
     parameters?: Record<string, unknown>
   }>
   screenshotBase64?: string | null
+  activeSkill?: ActiveSkillPayload | null
 }
 
 export interface ResumeAgentRunPayload {

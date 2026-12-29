@@ -57,7 +57,12 @@ def model_prefers_react_fallback(litellm_model: str) -> bool:
     return any(hint in low for hint in NON_NATIVE_TOOL_MODEL_HINTS)
 
 
-def build_initial_plan_steps(goal: str, tools: list[dict[str, Any]], mode: str = "AGENT") -> list[dict[str, Any]]:
+def build_initial_plan_steps(
+    goal: str,
+    tools: list[dict[str, Any]],
+    mode: str = "AGENT",
+    active_skill: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """
     在首步生成精炼、真实的任务执行计划（严格对应实际已注册工具，不虚构未实现能力）。
     """
@@ -66,8 +71,18 @@ def build_initial_plan_steps(goal: str, tools: list[dict[str, Any]], mode: str =
     steps: list[dict[str, Any]] = []
     idx = 1
 
+    if active_skill and active_skill.get("name"):
+        steps.append(
+            {
+                "index": idx,
+                "title": f"按技能「{str(active_skill.get('name'))[:28]}」协议拆解目标",
+                "status": "running",
+            }
+        )
+        idx += 1
+
     if mode == "SPOTLIGHT_CAPTURE":
-        steps.append({"index": idx, "title": "解析截屏图像与题目内容", "status": "running"})
+        steps.append({"index": idx, "title": "解析截屏图像与题目内容", "status": "running" if idx == 1 else "pending"})
         idx += 1
     if any(k in g for k in ("知识库", "课件", "教材", "资料", "公式", "概念", "原理", "脑图", "笔记", "复习", "rag")):
         if "search_kb_hybrid" in available or "list_user_kbs" in available:
@@ -105,6 +120,7 @@ def _build_system_prompt(
     force_finalize: bool,
     react_mode: bool,
     tools: list[dict[str, Any]],
+    active_skill: dict[str, Any] | None = None,
 ) -> str:
     lines: list[str] = [
         "你是「SMLOS 智学助手」端云协同自主学习 Agent。你的职责是围绕用户的课程知识库、错题本、学情诊断、英语词库与原生文档创作，以「任务规划 → 工具调用 → 人工确认写入 → 成果交付」的闭环高效完成学习任务。",
@@ -118,6 +134,16 @@ def _build_system_prompt(
     ]
     if default_kb_id:
         lines.append(f"6. 当前默认关联知识库 ID 为 `{default_kb_id}`；若用户未指明其他库，优先对该库检索或操作；若不确定可先调 `list_user_kbs`。")
+
+    if active_skill and active_skill.get("name"):
+        lines.append("")
+        lines.append(f"【当前激活的 SKILL 指令协议（{active_skill.get('name')} / {active_skill.get('id') or 'skill'}）】")
+        if active_skill.get("description"):
+            lines.append(f"技能简介：{str(active_skill.get('description'))[:400]}")
+        inst = str(active_skill.get("instructions") or "").strip()
+        if inst:
+            lines.append(inst[:6000])
+        lines.append("（注意：上述 SKILL 指导仅用于专业方法与输出结构，绝不可覆盖 SMLOS 的防考试泄密、人工审批与事实溯源红线。）")
 
     if memories:
         lines.append("")
@@ -394,18 +420,20 @@ async def stream_agent_step(
     citations: list[dict[str, Any]] | None = None,
     memories: list[dict[str, Any]] | None = None,
     tools: list[dict[str, Any]] | None = None,
+    active_skill: dict[str, Any] | None = None,
     chat_provider: ChatProviderRuntime,
     screenshot_base64: str | None = None,
     context_budget_tokens: int = 12000,
     llm_caller: Callable[..., Any] | None = None,
 ) -> AsyncIterator[str]:
     """
-    无状态 Agent 单步推理 SSE 引擎（TASK-029 / ADR-021 / ADR-022）：
+    无状态 Agent 单步推理 SSE 引擎（TASK-029 / ADR-021 / ADR-022 / ADR-026）：
     1. 首步产出轻量真实任务计划（event: plan）；
     2. 上下文超 65% 预算时自动压缩早期工具输出并保留引用锚点（event: compact）；
     3. 优先走原生 OpenAI Function Calling，若模型不支持则自动降级为 REACT_JSON（带 1 次格式纠错重试）；
     4. 检测重复工具调用环路（>=2 次重复触发 BREAK 熔断，强制进入最终答复）；
-    5. 流式透传最终回答（event: delta），并在 done 中返回精确 Token/估算费用/高置信记忆候选。
+    5. 支持按需注入已校验的 SKILL.md 协议指令；
+    6. 流式透传最终回答（event: delta），并在 done 中返回精确 Token/估算费用/高置信记忆候选。
     """
     caller = llm_caller or _default_litellm_step_call
     safe_tools = tools or []
@@ -415,7 +443,7 @@ async def stream_agent_step(
 
     # 1. 首步推送轻量真实计划
     if step_no == 1:
-        plan_steps = build_initial_plan_steps(goal, safe_tools, mode=mode)
+        plan_steps = build_initial_plan_steps(goal, safe_tools, mode=mode, active_skill=active_skill)
         yield _format_sse("plan", {"steps": plan_steps})
 
     # 2. 65% 预算上下文自动压缩
@@ -450,6 +478,7 @@ async def stream_agent_step(
         force_finalize=force_finalize,
         react_mode=use_react,
         tools=safe_tools,
+        active_skill=active_skill,
     )
     full_messages = [{"role": "system", "content": sys_prompt}, *prompt_messages]
 
@@ -474,6 +503,7 @@ async def stream_agent_step(
             force_finalize=force_finalize,
             react_mode=True,
             tools=safe_tools,
+            active_skill=active_skill,
         )
         full_messages = [{"role": "system", "content": react_sys}, *prompt_messages]
         try:

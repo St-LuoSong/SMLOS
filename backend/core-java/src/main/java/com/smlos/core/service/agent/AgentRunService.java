@@ -295,6 +295,10 @@ public class AgentRunService {
         initCheckpoint.put("messages", initMessages);
         initCheckpoint.put("citations", List.of());
         initCheckpoint.put("tool_call_hashes", List.of());
+        Map<String, Object> sanitizedSkill = sanitizeActiveSkill(req.activeSkill());
+        if (sanitizedSkill != null) {
+            initCheckpoint.put("active_skill", sanitizedSkill);
+        }
         String checkpointJson = writeJson(initCheckpoint);
 
         LocalDateTime now = LocalDateTime.now();
@@ -613,7 +617,9 @@ public class AgentRunService {
             }
 
             List<AgentDtos.ClientToolSchemaDto> clientTools = parseClientTools(run.getClientToolsJson());
-            List<Map<String, Object>> toolCatalog = toolRegistry.buildCatalogPayloadForPython(clientTools);
+            List<Map<String, Object>> baseToolCatalog = toolRegistry.buildCatalogPayloadForPython(clientTools);
+            Map<String, Object> activeSkill = extractActiveSkill(run.getCheckpointJson());
+            List<Map<String, Object>> toolCatalog = filterToolCatalogBySkill(baseToolCatalog, activeSkill);
             List<Map<String, Object>> activeMemories = memoryService.loadActiveMemoriesForPrompt(currentUser.userId(), 12);
             String pendingScreenshot = screenshotBase64;
 
@@ -1167,11 +1173,81 @@ public class AgentRunService {
         payload.put("citations", cp.getOrDefault("citations", List.of()));
         payload.put("memories", activeMemories);
         payload.put("tools", toolCatalog);
+        if (cp.get("active_skill") instanceof Map<?, ?> skillMap && !skillMap.isEmpty()) {
+            payload.put("active_skill", skillMap);
+        }
         payload.put("chat_provider", providerMap);
         if (screenshotBase64 != null && !screenshotBase64.isBlank()) {
             payload.put("screenshot_base64", screenshotBase64);
         }
         return payload;
+    }
+
+    /**
+     * 净化并校验 SKILL.md 注入载荷：截断超长指令、过滤 Tier-3 禁止工具，确保 SKILL 永不绕过安全红线（ADR-026）。
+     */
+    private Map<String, Object> sanitizeActiveSkill(AgentDtos.ActiveSkillDto skill) {
+        if (skill == null || skill.name() == null || skill.name().isBlank()) {
+            return null;
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", truncate(skill.id() != null ? skill.id().trim() : skill.name().trim(), 80));
+        map.put("name", truncate(skill.name().trim(), 120));
+        if (skill.description() != null && !skill.description().isBlank()) {
+            map.put("description", truncate(skill.description().trim(), 400));
+        }
+        if (skill.instructions() != null && !skill.instructions().isBlank()) {
+            map.put("instructions", truncate(skill.instructions().trim(), 6000));
+        }
+        List<String> safeAllowed = new ArrayList<>();
+        if (skill.allowedTools() != null) {
+            for (String rawTool : skill.allowedTools()) {
+                if (rawTool == null || rawTool.isBlank()) continue;
+                String clean = rawTool.trim();
+                if (!toolRegistry.isForbiddenToolName(clean)) {
+                    safeAllowed.add(clean);
+                }
+            }
+        }
+        map.put("allowed_tools", safeAllowed);
+        map.put("source", skill.source() != null && !skill.source().isBlank() ? truncate(skill.source().trim(), 32) : "builtin");
+        return map;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> extractActiveSkill(String checkpointJson) {
+        Map<String, Object> cp = parseJsonMap(checkpointJson);
+        Object raw = cp.get("active_skill");
+        if (raw instanceof Map<?, ?> rawMap && !rawMap.isEmpty()) {
+            return (Map<String, Object>) rawMap;
+        }
+        return null;
+    }
+
+    private List<Map<String, Object>> filterToolCatalogBySkill(
+            List<Map<String, Object>> baseCatalog,
+            Map<String, Object> activeSkill
+    ) {
+        if (activeSkill == null) {
+            return baseCatalog;
+        }
+        Object rawAllowed = activeSkill.get("allowed_tools");
+        if (!(rawAllowed instanceof List<?> list) || list.isEmpty()) {
+            return baseCatalog;
+        }
+        Set<String> allowedSet = new LinkedHashSet<>();
+        for (Object item : list) {
+            if (item != null && !String.valueOf(item).isBlank()) {
+                allowedSet.add(String.valueOf(item).trim());
+            }
+        }
+        if (allowedSet.isEmpty()) {
+            return baseCatalog;
+        }
+        List<Map<String, Object>> filtered = baseCatalog.stream()
+                .filter(t -> allowedSet.contains(String.valueOf(t.getOrDefault("name", ""))))
+                .toList();
+        return filtered.isEmpty() ? baseCatalog : filtered;
     }
 
     // ==================== 内部持久化与映射辅助 ====================

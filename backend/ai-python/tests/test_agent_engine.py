@@ -293,3 +293,41 @@ def test_internal_agent_step_stream_endpoint_enforces_token_and_streams(monkeypa
     assert resp.status_code == 200
     assert "text/event-stream" in resp.headers.get("content-type", "")
     assert "event: delta" in resp.text and "event: done" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_active_skill_protocol_injected_into_system_prompt_and_plan() -> None:
+    captured_sys: list[str] = []
+
+    async def fake_caller(**kwargs: Any) -> LlmStepResponse:
+        msgs = kwargs["messages"]
+        captured_sys.append(str(msgs[0]["content"]))
+        return LlmStepResponse(content="已按论文精读 SKILL 完成拆解 [1]。", prompt_tokens=220, completion_tokens=30)
+
+    chunks = [
+        c
+        async for c in stream_agent_step(
+            run_id="9009",
+            goal="帮我精读 Attention Is All You Need",
+            step_no=1,
+            messages=[{"role": "user", "content": "帮我精读 Attention Is All You Need"}],
+            tools=_sample_tools(),
+            active_skill={
+                "id": "paper-precision-reader",
+                "name": "论文精读拆解师",
+                "description": "四段式论文精读协议",
+                "instructions": "严格按研究动机、核心方法、实验结论、速记卡输出。",
+                "allowed_tools": ["search_kb_hybrid"],
+                "source": "local",
+            },
+            chat_provider=ChatProviderRuntime(litellm_model="deepseek/deepseek-chat"),
+            llm_caller=fake_caller,
+        )
+    ]
+    events = _parse_sse_events(chunks)
+    plan_steps = [data["steps"] for ev, data in events if ev == "plan"][0]
+    assert any("论文精读拆解师" in s["title"] for s in plan_steps)
+    assert len(captured_sys) == 1
+    assert "当前激活的 SKILL 指令协议" in captured_sys[0]
+    assert "严格按研究动机、核心方法、实验结论、速记卡输出" in captured_sys[0]
+    assert "绝不可覆盖 SMLOS 的防考试泄密" in captured_sys[0]

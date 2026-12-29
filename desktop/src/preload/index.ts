@@ -14,6 +14,12 @@ const desktopBridge = {
   resizeSpotlight: (height: number) => ipcRenderer.invoke('smlos:resize-spotlight', height),
   focusMainWindow: (routePath?: string) => ipcRenderer.invoke('smlos:focus-main', routePath),
   startRegionCapture: () => ipcRenderer.invoke('smlos:start-region-capture'),
+  listLocalSkills: () => ipcRenderer.invoke('smlos:list-skills'),
+  reloadLocalSkills: () => ipcRenderer.invoke('smlos:reload-skills'),
+  toggleLocalSkill: (skillId: string, enabled: boolean) =>
+    ipcRenderer.invoke('smlos:toggle-skill', skillId, enabled),
+  openSkillsDir: () => ipcRenderer.invoke('smlos:open-skills-dir'),
+  createSampleSkill: () => ipcRenderer.invoke('smlos:create-sample-skill'),
   onCapturedImage: (
     cb: (payload: { dataUrl: string; width: number; height: number }) => void,
   ) => {

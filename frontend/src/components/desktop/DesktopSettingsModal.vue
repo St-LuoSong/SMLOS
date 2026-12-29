@@ -5,16 +5,25 @@ import { ElMessage } from 'element-plus'
 import {
   Check,
   Cpu,
+  FilePlus2,
+  FolderOpen,
   Globe,
   Keyboard,
   Monitor,
   Palette,
   Plug,
+  RefreshCw,
   Server,
+  Sparkles,
   UserCog,
 } from 'lucide-vue-next'
 import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
-import { getDesktopBridge, type DesktopMetaInfo } from '@/utils/desktop'
+import {
+  loadAllSkills,
+  setSkillEnabledState,
+  type SkillDefinition,
+} from '@/services/skills'
+import { getDesktopBridge, isElectronDesktop, type DesktopMetaInfo } from '@/utils/desktop'
 
 const props = defineProps<{
   modelValue: boolean
@@ -27,7 +36,8 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const themeStore = useThemeStore()
-const activeTab = ref<'server' | 'theme' | 'shortcuts' | 'ai' | 'mcp'>('server')
+const desktopEnv = isElectronDesktop()
+const activeTab = ref<'server' | 'theme' | 'shortcuts' | 'ai' | 'skills' | 'mcp'>('server')
 
 const meta = ref<DesktopMetaInfo | null>(null)
 const serverPreset = ref<'cloud' | 'local' | 'custom'>('cloud')
@@ -35,6 +45,52 @@ const customUrl = ref('http://120.26.141.112')
 const spotlightShortcut = ref('Alt+Space')
 const captureShortcut = ref('Alt+Shift+A')
 const saving = ref(false)
+
+// SKILL.md 技能适配器管理状态
+const skillsList = ref<SkillDefinition[]>([])
+const skillsDirPath = ref('~/.smlos/skills')
+const loadingSkills = ref(false)
+
+async function refreshSkills(forceReload = false) {
+  loadingSkills.value = true
+  try {
+    const state = await loadAllSkills(forceReload)
+    skillsList.value = state.skills
+    skillsDirPath.value = state.skillsDir
+  } finally {
+    loadingSkills.value = false
+  }
+}
+
+async function handleToggleSkill(skill: SkillDefinition, nextEnabled: boolean) {
+  const state = await setSkillEnabledState(skill.id, nextEnabled)
+  skillsList.value = state.skills
+  window.dispatchEvent(new CustomEvent('smlos:skills-updated'))
+}
+
+async function handleOpenSkillsDir() {
+  const bridge = getDesktopBridge()
+  if (!bridge) {
+    ElMessage.info('本地 SKILL.md 目录加载仅在 Electron 桌面端可用')
+    return
+  }
+  await bridge.openSkillsDir()
+}
+
+async function handleCreateSampleSkill() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  await bridge.createSampleSkill()
+  await refreshSkills(true)
+  window.dispatchEvent(new CustomEvent('smlos:skills-updated'))
+  ElMessage.success('已生成示例 SKILL.md（/paper-read），输入 / 即可调用')
+}
+
+async function handleReloadSkills() {
+  await refreshSkills(true)
+  window.dispatchEvent(new CustomEvent('smlos:skills-updated'))
+  ElMessage.success('已热重载本地 SKILL.md 目录')
+}
 
 async function loadMeta() {
   const bridge = getDesktopBridge()
@@ -54,12 +110,16 @@ async function loadMeta() {
 watch(
   () => props.modelValue,
   (open) => {
-    if (open) void loadMeta()
+    if (open) {
+      void loadMeta()
+      void refreshSkills(false)
+    }
   },
 )
 
 onMounted(() => {
   void loadMeta()
+  void refreshSkills(false)
 })
 
 function selectServerPreset(preset: 'cloud' | 'local' | 'custom') {
@@ -147,6 +207,15 @@ function jumpAndClose(path: string) {
         >
           <Cpu :size="15" />
           <span>AI 模型与账号</span>
+        </button>
+        <button
+          type="button"
+          class="ds-nav-item"
+          :class="{ 'is-active': activeTab === 'skills' }"
+          @click="activeTab = 'skills'"
+        >
+          <Sparkles :size="15" />
+          <span>SKILL 技能管理</span>
         </button>
         <button
           type="button"
@@ -296,7 +365,57 @@ function jumpAndClose(path: string) {
           </div>
         </template>
 
-        <!-- Tab 5: Phase 2 MCP 预留说明 -->
+        <!-- Tab 5: SKILL.md 技能适配器管理 -->
+        <template v-else-if="activeTab === 'skills'">
+          <div class="ds-head-row">
+            <h4 class="ds-heading">SKILL.md 技能适配器</h4>
+            <div class="ds-skill-actions">
+              <el-button v-if="desktopEnv" size="small" :loading="loadingSkills" @click="handleReloadSkills">
+                <RefreshCw :size="12" style="margin-right: 4px" /> 刷新
+              </el-button>
+              <el-button v-if="desktopEnv" size="small" @click="handleCreateSampleSkill">
+                <FilePlus2 :size="12" style="margin-right: 4px" /> 生成示例
+              </el-button>
+              <el-button v-if="desktopEnv" size="small" type="primary" plain @click="handleOpenSkillsDir">
+                <FolderOpen :size="12" style="margin-right: 4px" /> 打开目录
+              </el-button>
+            </div>
+          </div>
+          <p class="ds-desc">
+            兼容标准 <code>SKILL.md</code>（YAML Frontmatter + 指令正文 + 工具白名单）。启用后在输入框输入 <code>/</code> 即可一键调用。
+            <span v-if="desktopEnv">本地扫描目录：<code>{{ skillsDirPath }}</code></span>
+          </p>
+
+          <div class="ds-skill-list smlos-thin-scroll">
+            <div v-for="sk in skillsList" :key="sk.id" class="ds-skill-card">
+              <div class="ds-skill-main">
+                <div class="ds-skill-top">
+                  <strong>{{ sk.name }}</strong>
+                  <code class="ds-skill-cmd">/{{ sk.command }}</code>
+                  <span class="ds-skill-src" :class="{ 'is-local': sk.source === 'local' }">
+                    {{ sk.source === 'local' ? '本地 SKILL.md' : '内置' }}
+                  </span>
+                </div>
+                <p class="ds-skill-desc">{{ sk.description }}</p>
+                <div v-if="sk.allowedTools.length > 0" class="ds-skill-tools">
+                  <span v-for="tool in sk.allowedTools.slice(0, 4)" :key="tool" class="ds-tool-pill">
+                    {{ tool }}
+                  </span>
+                  <span v-if="sk.allowedTools.length > 4" class="ds-tool-pill">
+                    +{{ sk.allowedTools.length - 4 }}
+                  </span>
+                </div>
+              </div>
+              <el-switch
+                :model-value="sk.enabled"
+                size="small"
+                @change="(v: string | number | boolean) => handleToggleSkill(sk, Boolean(v))"
+              />
+            </div>
+          </div>
+        </template>
+
+        <!-- Tab 6: Phase 2 MCP 预留说明 -->
         <template v-else>
           <h4 class="ds-heading">标准 MCP 工具扩展（Phase 2 · TASK-034）</h4>
           <p class="ds-desc">
@@ -538,5 +657,95 @@ function jumpAndClose(path: string) {
   font-size: 12px;
   color: var(--color-text-secondary);
   line-height: 1.5;
+}
+
+.ds-skill-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ds-skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ds-skill-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-soft);
+}
+
+.ds-skill-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.ds-skill-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ds-skill-top strong {
+  font-size: 13px;
+  color: var(--color-text);
+}
+
+.ds-skill-cmd {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.ds-skill-src {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+}
+
+.ds-skill-src.is-local {
+  color: var(--color-success);
+  border-color: color-mix(in srgb, var(--color-success) 35%, var(--color-border));
+}
+
+.ds-skill-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.45;
+}
+
+.ds-skill-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.ds-tool-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
 }
 </style>

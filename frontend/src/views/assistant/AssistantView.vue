@@ -28,8 +28,9 @@ import {
   X,
 } from 'lucide-vue-next'
 import AgentApprovalCard from '@/components/agent/AgentApprovalCard.vue'
-import AgentComposer from '@/components/agent/AgentComposer.vue'
+import AgentComposer, { type ComposerAttachmentItem } from '@/components/agent/AgentComposer.vue'
 import AgentMonitorDrawer from '@/components/agent/AgentMonitorDrawer.vue'
+import SmlosLogo from '@/components/common/SmlosLogo.vue'
 import {
   cancelAgentRun,
   deleteAgentMemory,
@@ -65,9 +66,17 @@ import {
 import {
   downloadKbSourceFile,
   fetchKnowledgeBases,
+  uploadKbSourceFiles,
   type KnowledgeBaseItem,
 } from '@/services/knowledge'
 import { fetchProviders, type ProviderItem } from '@/services/providers'
+import {
+  buildSlashCommands,
+  loadAllSkills,
+  toActiveSkillPayload,
+  type SkillDefinition,
+  type SlashCommandItem,
+} from '@/services/skills'
 import { consumePendingAutoPrompt } from '@/services/mistakes'
 import { useAppStore } from '@/stores/app'
 import { useThemeStore } from '@/stores/theme'
@@ -169,6 +178,28 @@ const learnerMemories = ref<AgentMemoryItem[]>([])
 const agentApprovalBusy = ref(false)
 const desktopEnv = isElectronDesktop()
 const pendingScreenshot = ref<{ dataUrl: string; width: number; height: number } | null>(null)
+const pendingAttachments = ref<ComposerAttachmentItem[]>([])
+const allSkills = ref<SkillDefinition[]>([])
+const activeCommand = ref<SlashCommandItem | null>(null)
+const slashCommands = computed(() => buildSlashCommands(allSkills.value))
+
+// 拖拽/选择文档但尚未关联知识库时的轻量目标选择弹窗
+const uploadKbDialogOpen = ref(false)
+const queuedUploadFiles = ref<File[]>([])
+const uploadTargetKbId = ref<string>('')
+
+async function refreshSkillsCatalog(forceReload = false) {
+  try {
+    const state = await loadAllSkills(forceReload)
+    allSkills.value = state.skills
+  } catch {
+    // ignore
+  }
+}
+
+function handleSkillsUpdatedEvent() {
+  void refreshSkillsCatalog(true)
+}
 
 async function handleMainRegionCapture() {
   const bridge = getDesktopBridge()
@@ -181,6 +212,181 @@ async function handleMainRegionCapture() {
       inputText.value = '请结合知识库解析这张截屏中的公式、概念或报错，并给出清晰要点'
     }
   }
+}
+
+function readImageFileAsVisionAttachment(file: File): Promise<{ dataUrl: string; width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('读取图片失败'))
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '')
+      const img = new Image()
+      img.onload = () => resolve({ dataUrl, width: img.naturalWidth || 0, height: img.naturalHeight || 0 })
+      img.onerror = () => resolve({ dataUrl, width: 0, height: 0 })
+      img.src = dataUrl
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+async function uploadDocFilesToKb(kbId: string, files: File[]) {
+  const kbName = knowledgeBases.value.find((k) => k.id === kbId)?.name || '知识库'
+  const entries: ComposerAttachmentItem[] = files.map((f, idx) => ({
+    id: `att-${Date.now()}-${idx}`,
+    name: f.name,
+    kind: 'kb-doc',
+    status: 'uploading',
+    progress: 10,
+    kbName,
+  }))
+  pendingAttachments.value = [...pendingAttachments.value, ...entries]
+  try {
+    await uploadKbSourceFiles(kbId, files, {
+      autoStage2: true,
+      onProgress: (pct) => {
+        for (const item of entries) {
+          const live = pendingAttachments.value.find((a) => a.id === item.id)
+          if (live && live.status === 'uploading') live.progress = pct
+        }
+      },
+    })
+    for (const item of entries) {
+      const live = pendingAttachments.value.find((a) => a.id === item.id)
+      if (live) {
+        live.status = 'done'
+        live.progress = 100
+      }
+    }
+    if (!selectedKbId.value) {
+      selectedKbId.value = kbId
+    }
+    ElMessage.success(`已上传 ${files.length} 个文档至《${kbName}》，后台正在自动解析索引`)
+  } catch (err) {
+    const msg = extractApiError(err, '上传失败')
+    for (const item of entries) {
+      const live = pendingAttachments.value.find((a) => a.id === item.id)
+      if (live) {
+        live.status = 'error'
+        live.errorMsg = msg
+      }
+    }
+    ElMessage.error(msg)
+  }
+}
+
+async function attachTextFilesAsTempContext(files: File[]) {
+  for (const f of files) {
+    try {
+      const text = (await f.text()).trim()
+      pendingAttachments.value.push({
+        id: `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: f.name,
+        kind: 'temp-text',
+        status: 'done',
+        contentSnippet: text.slice(0, 6000),
+      })
+    } catch {
+      ElMessage.error(`读取文本文件「${f.name}」失败`)
+    }
+  }
+}
+
+async function handleComposerUploadFiles(files: File[]) {
+  if (!files.length) return
+  const images: File[] = []
+  const docs: File[] = []
+
+  for (const f of files) {
+    if (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name)) {
+      images.push(f)
+    } else {
+      docs.push(f)
+    }
+  }
+
+  // 1. 图片直接进入当前轮视觉多模态附件
+  if (images.length > 0) {
+    const firstImg = images[0]!
+    if (firstImg.size > 10 * 1024 * 1024) {
+      ElMessage.warning('单张图片请控制在 10MB 以内')
+    } else {
+      try {
+        pendingScreenshot.value = await readImageFileAsVisionAttachment(firstImg)
+        workspaceMode.value = 'agent'
+        ElMessage.success(`已附加图片「${firstImg.name}」用于多模态解析`)
+      } catch {
+        ElMessage.error('读取图片失败，请重试')
+      }
+    }
+  }
+
+  // 2. 文档智能分流：已选知识库直接入库解析；未选知识库弹出轻量目标选择器
+  if (docs.length > 0) {
+    if (selectedKbId.value) {
+      await uploadDocFilesToKb(selectedKbId.value, docs)
+    } else {
+      queuedUploadFiles.value = docs
+      uploadTargetKbId.value = knowledgeBases.value[0]?.id || ''
+      uploadKbDialogOpen.value = true
+    }
+  }
+}
+
+const queuedDocsAllPlainText = computed(
+  () =>
+    queuedUploadFiles.value.length > 0 &&
+    queuedUploadFiles.value.every((f) => /\.(md|txt|csv)$/i.test(f.name)),
+)
+
+async function confirmUploadToSelectedKb() {
+  const files = queuedUploadFiles.value
+  const targetId = uploadTargetKbId.value
+  uploadKbDialogOpen.value = false
+  queuedUploadFiles.value = []
+  if (!files.length) return
+  if (!targetId) {
+    ElMessage.warning('请先创建一个课程知识库后再上传文档')
+    return
+  }
+  await uploadDocFilesToKb(targetId, files)
+}
+
+async function useQueuedDocsAsTempContext() {
+  const files = queuedUploadFiles.value
+  uploadKbDialogOpen.value = false
+  queuedUploadFiles.value = []
+  if (files.length) {
+    await attachTextFilesAsTempContext(files)
+    ElMessage.success('已作为当前轮临时文本上下文附带')
+  }
+}
+
+function handleRemoveAttachment(id: string) {
+  pendingAttachments.value = pendingAttachments.value.filter((a) => a.id !== id)
+}
+
+function handleSelectSlashCommand(cmd: SlashCommandItem) {
+  if (cmd.command === 'clear') {
+    workspaceNav.requestNewWorkspace()
+    activeCommand.value = null
+    pendingAttachments.value = []
+    pendingScreenshot.value = null
+    return
+  }
+  if (cmd.command === 'rag') {
+    workspaceMode.value = 'rag'
+    ElMessage.info('已切换至「快速问答」模式')
+    return
+  }
+  if (cmd.command === 'agent') {
+    workspaceMode.value = 'agent'
+    ElMessage.info('已切换至「自主 Agent」模式')
+    return
+  }
+  if (cmd.mode) {
+    workspaceMode.value = cmd.mode
+  }
+  activeCommand.value = cmd
 }
 
 let abortController: AbortController | null = null
@@ -853,7 +1059,9 @@ async function handleSendAgentRun(text: string, sid: string) {
   streaming.value = true
   abortController = new AbortController()
   const shot = pendingScreenshot.value?.dataUrl || null
+  const activeSkillPayload = toActiveSkillPayload(activeCommand.value?.skill)
   pendingScreenshot.value = null
+  activeCommand.value = null
   try {
     await streamCreateAgentRun(
       {
@@ -864,6 +1072,7 @@ async function handleSendAgentRun(text: string, sid: string) {
         goalText: text,
         maxSteps: 8,
         screenshotBase64: shot,
+        activeSkill: activeSkillPayload,
       },
       buildAgentStreamHandlers(tempAssistantId),
     )
@@ -1058,12 +1267,29 @@ function stopStreaming() {
 }
 
 async function handleSend(customQuestion?: string) {
-  const text = (customQuestion ?? inputText.value).trim()
+  let text = (customQuestion ?? inputText.value).trim()
+  if (!text && activeCommand.value?.defaultGoal) {
+    text = activeCommand.value.defaultGoal
+  }
   if (!text || streaming.value) return
   if (chatProviders.value.length === 0) {
     ElMessage.warning('尚未配置可用的对话模型，请先前往【AI 模型配置中心】添加')
     return
   }
+
+  // 附带当前轮临时文本附件（如直接拖入的 .md/.txt）
+  const tempTextAtts = pendingAttachments.value.filter(
+    (a) => a.kind === 'temp-text' && a.status === 'done' && a.contentSnippet,
+  )
+  if (tempTextAtts.length > 0) {
+    const contextBlock = tempTextAtts
+      .map((a) => `【附带文档：${a.name}】\n${a.contentSnippet}`)
+      .join('\n\n')
+    text = `${text}\n\n---\n${contextBlock}`
+    pendingAttachments.value = pendingAttachments.value.filter((a) => a.kind !== 'temp-text')
+  }
+  // 清理已完成的入库提示芯片，保持下一轮干净
+  pendingAttachments.value = pendingAttachments.value.filter((a) => a.status === 'uploading')
 
   quotaWarningMessage.value = null
 
@@ -1097,6 +1323,13 @@ async function handleSend(customQuestion?: string) {
     return
   }
 
+  // 若在快速问答模式下也选择了 SKILL，自动清掉顶部指令标签并附上简要方法提示
+  const ragSkill = activeCommand.value?.skill
+  activeCommand.value = null
+  const finalRagText = ragSkill?.instructions
+    ? `[技能：${ragSkill.name}]\n${text}`
+    : text
+
   const nowIso = new Date().toISOString()
   const tempUserId = `tmp-u-${Date.now()}`
   const tempAssistantId = `tmp-a-${Date.now()}`
@@ -1105,7 +1338,7 @@ async function handleSend(customQuestion?: string) {
     id: tempUserId,
     sessionId: sid,
     role: 'user',
-    content: text,
+    content: finalRagText,
     citations: [],
     fallbackGeneralUsed: false,
     tokenUsage: null,
@@ -1160,7 +1393,7 @@ async function handleSend(customQuestion?: string) {
     await streamChatMessage(
       sid,
       {
-        content: text,
+        content: finalRagText,
         providerId: selectedProviderId.value || undefined,
         reasoningEffort: supportsReasoningEffort.value ? selectedReasoningEffort.value : undefined,
         strictKbMode: selectedKbId.value ? strictKbMode.value : false,
@@ -1550,6 +1783,8 @@ watch(
 )
 
 onMounted(async () => {
+  window.addEventListener('smlos:skills-updated', handleSkillsUpdatedEvent)
+  void refreshSkillsCatalog()
   await loadMetaResources()
   await loadSessions(false)
   void refreshAgentSidebarData()
@@ -1588,6 +1823,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('smlos:skills-updated', handleSkillsUpdatedEvent)
   abortController?.abort()
   turnObserver?.disconnect()
   cancelCitePreviewClose()
@@ -1687,8 +1923,8 @@ onBeforeUnmount(() => {
           <!-- 对标 DeepChat / Claude Desktop：空态整体垂直居中聚焦（问候语 -> 正中 XSender -> 1 行 Prompts 胶囊） -->
           <div v-if="messages.length === 0 && !activeRun" class="chat-welcome-centered">
             <div class="welcome-center-stack">
-              <div class="welcome-orb">
-                <Sparkles :size="22" />
+              <div class="welcome-logo-wrap">
+                <SmlosLogo :size="48" variant="badge" />
               </div>
               <h2 class="welcome-title">{{ greetingText }}</h2>
               <p class="welcome-subtitle">
@@ -1717,6 +1953,9 @@ onBeforeUnmount(() => {
                   :strict-kb-mode="strictKbMode"
                   :desktop-env="desktopEnv"
                   :pending-screenshot="pendingScreenshot"
+                  :pending-attachments="pendingAttachments"
+                  :slash-commands="slashCommands"
+                  :active-command="activeCommand"
                   :placeholder="composerPlaceholder"
                   @select-kb="handleComposerSelectKb"
                   @select-provider="handleComposerSelectProvider"
@@ -1724,6 +1963,10 @@ onBeforeUnmount(() => {
                   @toggle-strict="toggleStrictMode"
                   @capture="handleMainRegionCapture"
                   @clear-screenshot="pendingScreenshot = null"
+                  @upload-files="handleComposerUploadFiles"
+                  @remove-attachment="handleRemoveAttachment"
+                  @select-command="handleSelectSlashCommand"
+                  @clear-command="activeCommand = null"
                   @submit="handleSend"
                   @stop="stopStreaming"
                 />
@@ -2061,6 +2304,9 @@ onBeforeUnmount(() => {
             :strict-kb-mode="strictKbMode"
             :desktop-env="desktopEnv"
             :pending-screenshot="pendingScreenshot"
+            :pending-attachments="pendingAttachments"
+            :slash-commands="slashCommands"
+            :active-command="activeCommand"
             :placeholder="composerPlaceholder"
             @select-kb="handleComposerSelectKb"
             @select-provider="handleComposerSelectProvider"
@@ -2068,11 +2314,48 @@ onBeforeUnmount(() => {
             @toggle-strict="toggleStrictMode"
             @capture="handleMainRegionCapture"
             @clear-screenshot="pendingScreenshot = null"
+            @upload-files="handleComposerUploadFiles"
+            @remove-attachment="handleRemoveAttachment"
+            @select-command="handleSelectSlashCommand"
+            @clear-command="activeCommand = null"
             @submit="handleSend"
             @stop="stopStreaming"
           />
         </div>
       </footer>
+
+      <!-- 未关联知识库时拖入/上传文档的轻量目标选择器 -->
+      <el-dialog
+        v-model="uploadKbDialogOpen"
+        title="选择文档处理方式"
+        width="420px"
+        append-to-body
+      >
+        <p style="margin: 0 0 12px; font-size: 13px; color: var(--color-text-secondary)">
+          已接收 {{ queuedUploadFiles.length }} 个文件（{{ queuedUploadFiles.map((f) => f.name).join('、') }}）。请选择要归档并自动向量化的目标课程知识库：
+        </p>
+        <el-select
+          v-model="uploadTargetKbId"
+          placeholder="选择目标课程知识库"
+          style="width: 100%"
+        >
+          <el-option
+            v-for="kb in knowledgeBases"
+            :key="kb.id"
+            :label="kb.name"
+            :value="kb.id"
+          />
+        </el-select>
+        <template #footer>
+          <el-button v-if="queuedDocsAllPlainText" @click="useQueuedDocsAsTempContext">
+            仅作临时上下文提问
+          </el-button>
+          <el-button @click="uploadKbDialogOpen = false">取消</el-button>
+          <el-button type="primary" :disabled="!uploadTargetKbId" @click="confirmUploadToSelectedKb">
+            上传并自动解析
+          </el-button>
+        </template>
+      </el-dialog>
     </main>
 
     <!-- 右侧按需 3-Tab Agent 运行监控面板（默认收起，打开时左栏自动隐藏保持宽敞二栏） -->

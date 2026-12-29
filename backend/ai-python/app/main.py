@@ -913,6 +913,15 @@ async def internal_vocab_kb_sentences(payload: VocabKbSentencesRequest) -> dict[
     )
 
 
+class ActiveSkillPayload(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=400)
+    instructions: str | None = Field(default=None, max_length=8000)
+    allowed_tools: list[str] = Field(default_factory=list)
+    source: str | None = Field(default="builtin", max_length=32)
+
+
 class AgentStepStreamRequest(BaseModel):
     run_id: str = Field(min_length=1, max_length=64)
     goal: str = Field(min_length=1, max_length=4000)
@@ -925,6 +934,7 @@ class AgentStepStreamRequest(BaseModel):
     citations: list[dict[str, Any]] = Field(default_factory=list)
     memories: list[dict[str, Any]] = Field(default_factory=list)
     tools: list[dict[str, Any]] = Field(default_factory=list)
+    active_skill: ActiveSkillPayload | None = None
     chat_provider: ChatProviderPayload
     screenshot_base64: str | None = None
     context_budget_tokens: int = Field(default=12000, ge=2000, le=64000)
@@ -950,6 +960,7 @@ async def internal_agent_step_stream(payload: AgentStepStreamRequest) -> Streami
         citations=payload.citations,
         memories=payload.memories,
         tools=payload.tools,
+        active_skill=payload.active_skill.model_dump() if payload.active_skill else None,
         chat_provider=chat_runtime,
         screenshot_base64=payload.screenshot_base64,
         context_budget_tokens=payload.context_budget_tokens,

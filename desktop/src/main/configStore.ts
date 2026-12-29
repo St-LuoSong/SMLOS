@@ -7,6 +7,8 @@ export interface DesktopServerConfig {
   preset: 'cloud' | 'local' | 'custom'
   spotlightShortcut: string
   captureShortcut: string
+  disabledSkillIds?: string[]
+  extraSkillDirs?: string[]
 }
 
 export const CLOUD_DEFAULT_URL = 'http://120.26.141.112'
@@ -17,6 +19,8 @@ const DEFAULT_CONFIG: DesktopServerConfig = {
   preset: process.env.SMLOS_DESKTOP_SERVER_URL ? 'custom' : 'cloud',
   spotlightShortcut: 'Alt+Space',
   captureShortcut: 'Alt+Shift+A',
+  disabledSkillIds: [],
+  extraSkillDirs: [],
 }
 
 function getConfigFilePath(): string {
@@ -47,6 +51,12 @@ export function loadDesktopConfig(): DesktopServerConfig {
           : DEFAULT_CONFIG.preset,
       spotlightShortcut: (parsed.spotlightShortcut || DEFAULT_CONFIG.spotlightShortcut).trim(),
       captureShortcut: (parsed.captureShortcut || DEFAULT_CONFIG.captureShortcut).trim(),
+      disabledSkillIds: Array.isArray(parsed.disabledSkillIds)
+        ? parsed.disabledSkillIds.map((x) => String(x)).filter(Boolean)
+        : [],
+      extraSkillDirs: Array.isArray(parsed.extraSkillDirs)
+        ? parsed.extraSkillDirs.map((x) => String(x)).filter(Boolean)
+        : [],
     }
   } catch {
     return { ...DEFAULT_CONFIG }
@@ -72,6 +82,14 @@ export function saveDesktopConfig(patch: Partial<DesktopServerConfig>): DesktopS
       patch.captureShortcut !== undefined && patch.captureShortcut.trim()
         ? patch.captureShortcut.trim()
         : current.captureShortcut,
+    disabledSkillIds:
+      patch.disabledSkillIds !== undefined
+        ? patch.disabledSkillIds.map((x) => String(x)).filter(Boolean)
+        : (current.disabledSkillIds ?? []),
+    extraSkillDirs:
+      patch.extraSkillDirs !== undefined
+        ? patch.extraSkillDirs.map((x) => String(x)).filter(Boolean)
+        : (current.extraSkillDirs ?? []),
   }
   try {
     const file = getConfigFilePath()

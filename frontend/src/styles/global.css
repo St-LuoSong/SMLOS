@@ -35,6 +35,21 @@ button {
   box-shadow: var(--shadow-card);
 }
 
+/* 无白带紧凑弹层：移除 Element Plus el-popover 默认 12px 空白内边距与尖角冗余 */
+.el-popover.el-popper.smlos-clean-popover {
+  padding: 4px !important;
+  min-width: 0 !important;
+  border-radius: 12px !important;
+  background: var(--color-surface) !important;
+  border: 1px solid var(--color-border) !important;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12) !important;
+  color: var(--color-text) !important;
+}
+
+html.dark .el-popover.el-popper.smlos-clean-popover {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45) !important;
+}
+
 /* ============================================================================
  * 全局统一极简常隐「类椭圆悬浮滑块」滚动条规范（日间 / 夜间双主题自适应）
  * - 恒定 10px 交互热区 + 3px 透明内边距 = 视觉 4px 纤细类椭圆滑块，永不改尺寸零抖动

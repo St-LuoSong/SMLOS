@@ -8,6 +8,12 @@ import { loadDesktopConfig, normalizeServerUrl, saveDesktopConfig, type DesktopS
 import { registerCaptureIpc, startInteractiveRegionCapture } from './capture'
 import { startLocalProxyServer, type LocalProxyHandle } from './localProxy'
 import {
+  createSampleSkill,
+  listLocalSkillsSnapshot,
+  openSkillsDirectory,
+  toggleSkillEnabled,
+} from './skillLoader'
+import {
   destroySpotlightWindow,
   hideSpotlightWindow,
   initSpotlightOrigin,
@@ -34,6 +40,14 @@ function resolveFrontendDistDir(): string {
   return path.resolve(__dirname, '../../../frontend/dist')
 }
 
+function resolveAppIcon(): Electron.NativeImage | undefined {
+  const iconPng = path.resolve(__dirname, '../../resources/icon.png')
+  if (fs.existsSync(iconPng)) {
+    return nativeImage.createFromPath(iconPng)
+  }
+  return undefined
+}
+
 function resolveTrayIcon(): Electron.NativeImage {
   const candidates = [
     path.resolve(__dirname, '../../resources/icon.png'),
@@ -53,6 +67,7 @@ function createMainWindow(entryUrl: string): BrowserWindow {
     height: 540,
     minWidth: 400,
     minHeight: 500,
+    icon: resolveAppIcon(),
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#f8f8fc',
@@ -310,6 +325,15 @@ function registerIpcHandlers(): void {
     hideSpotlightWindow()
     return startInteractiveRegionCapture()
   })
+
+  // SKILL.md 本地技能适配器 IPC（ADR-026）
+  ipcMain.handle('smlos:list-skills', () => listLocalSkillsSnapshot())
+  ipcMain.handle('smlos:reload-skills', () => listLocalSkillsSnapshot())
+  ipcMain.handle('smlos:toggle-skill', (_evt, skillId: string, enabled: boolean) =>
+    toggleSkillEnabled(String(skillId || ''), Boolean(enabled)),
+  )
+  ipcMain.handle('smlos:open-skills-dir', () => openSkillsDirectory())
+  ipcMain.handle('smlos:create-sample-skill', () => createSampleSkill())
 }
 
 app.on('second-instance', () => {
