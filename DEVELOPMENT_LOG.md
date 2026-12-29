@@ -74,7 +74,7 @@
 | 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-028` | Agent 控制面数据模型（V16）、3 档审批/断点恢复状态机、成果索引与域内工具执行器 | `REQ-013` / `REQ-014` | `core-java` | `DONE` | Flyway `V16`（5 表 `utf8mb4_0900_ai_ci`）、12 域内真实工具 + RBAC/防考前泄密防线、3 档审批/暂停/失败断点恢复/端侧工具状态机、成果中心与长期记忆 API、Nginx SSE 零缓冲配置（Java `104/104` 全绿） |
-| `TASK-029` | 自研轻量 Agent 推理状态机、双协议 Tool Calling 与上下文压缩引擎 | `REQ-013` / `REQ-014` | `ai-python` | `TODO` | 原生 `tools` + JSON ReAct 降级、65% 阈值压缩、环路/Token 熔断、Step 边界暂停与 Checkpoint 序列化 |
+| `TASK-029` | 自研轻量 Agent 推理状态机、双协议 Tool Calling 与上下文压缩引擎 | `REQ-013` / `REQ-014` | `ai-python` | `DONE` | 原生 `tools` + JSON ReAct 自动降级（带 1 次自纠正重试）、65% 预算摘要压缩（保引用锚点）、重复工具环路熔断、截屏多模态注入与记忆候选安全剥离（Python `64/64` 全绿） |
 | `TASK-030` | 融合工作台 UI、工作成果中心、5 预设多主题切换与按需 3-Tab 监控面板 | `REQ-013` / `REQ-014` | `frontend` | `TODO` | `themes.css` 5 主题 + 跟随系统、智学工作台、`/artifacts` 成果中心、3 档人话审批卡、默认收起右侧 3-Tab 监控面板 |
 | `TASK-031` | Electron 极简桌面宿主、4 入口收敛导航与多环境连接 | `REQ-015` | `desktop` / `frontend` | `TODO` | `desktop/` TypeScript + 安全 Preload + 无边框顶栏 + 统一设置弹窗（服务器/多主题/快捷键） |
 | `TASK-032` | Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环 | `REQ-015` | `desktop` / `frontend` / `core-java` | `TODO` | `Alt+Space` 600px 磨砂悬浮条 + `Alt+Shift+A` `desktopCapturer` 截屏 Vision+RAG 解答与归档 |
@@ -85,6 +85,11 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-29
+
+- **`TASK-029` 自研轻量 Agent 单步推理状态机、双协议 Tool Calling 与上下文压缩引擎落地（`backend/ai-python/`）**
+  - **上下文工程与环路熔断（`app/services/agent_context.py`）**：落地中英双语 Token 估算、单步超长工具报文结构化裁剪（保留 `kb_id`/`node_id`/`paper_id`/`page_no`/错误字段）、65% 预算自动摘要压缩（强制保留 `[citation_index]` 引用锚点且防止裸 `tool` 消息截断），以及参数键序无关的重复工具环路检测（`OK` → `WARN` → `BREAK` 熔断）与主流模型参考费用估算。
+  - **无状态单步推理引擎与内部 SSE 路由（`app/services/agent_engine.py`、`app/main.py`）**：新增受 `X-Internal-Token` 保护的 `POST /internal/v1/agent/step/stream`；支持首步真实计划下发、原生 OpenAI `tools` 流式增量解析、不支持 `tools` 模型（如 `deepseek-reasoner` 或 400/422 拒参）自动降级为结构化 `REACT_JSON`（带 1 次 JSON 自纠正重试）、`SPOTLIGHT_CAPTURE` 截屏多模态注入及最终答复隐藏 `SMLOS_MEMORY` 候选安全剥离。
+  - **验收结果**：`pytest backend/ai-python/tests -q` 全量 **64 / 64 通过**（含新增 `tests/test_agent_engine.py` 7 项测试）。
 
 - **V3 桌面端 AI Agent 架构定标与 `TASK-028` Java 控制面落地（`docs/` & `backend/core-java/` & `deploy/`）**
   - **规划与架构决策**：新增 [V3_AGENT_DESKTOP_PLAN.md](docs/V3_AGENT_DESKTOP_PLAN.md)，在 `docs/architecture.md` 采纳 `ADR-021`~`025`，在 `docs/requirements.md` 登记 `REQ-013`~`016`，在 `docs/IMPLEMENTATION_PLAN.md` 纳入 `M9`~`M11`（`TASK-028`~`035`）。

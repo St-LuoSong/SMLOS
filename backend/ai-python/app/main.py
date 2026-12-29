@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from app.core.config import get_settings
+from app.services.agent_engine import stream_agent_step
 from app.services.doc_export import generate_pptx_outline
 from app.services.exam_gen import generate_exam_questions, regenerate_single_question
 from app.services.exam_grade import grade_exam_items
@@ -909,4 +910,56 @@ async def internal_vocab_kb_sentences(payload: VocabKbSentencesRequest) -> dict[
         node_snippets=payload.node_snippets,
         chat_provider=chat_runtime,
         embedding_provider=emb_runtime,
+    )
+
+
+class AgentStepStreamRequest(BaseModel):
+    run_id: str = Field(min_length=1, max_length=64)
+    goal: str = Field(min_length=1, max_length=4000)
+    mode: str = "AGENT"
+    default_kb_id: str | None = None
+    step_no: int = Field(default=1, ge=1, le=20)
+    max_steps: int = Field(default=8, ge=1, le=12)
+    force_finalize: bool = False
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+    citations: list[dict[str, Any]] = Field(default_factory=list)
+    memories: list[dict[str, Any]] = Field(default_factory=list)
+    tools: list[dict[str, Any]] = Field(default_factory=list)
+    chat_provider: ChatProviderPayload
+    screenshot_base64: str | None = None
+    context_budget_tokens: int = Field(default=12000, ge=2000, le=64000)
+
+
+@app.post("/internal/v1/agent/step/stream", dependencies=[Depends(verify_internal_token)])
+async def internal_agent_step_stream(payload: AgentStepStreamRequest) -> StreamingResponse:
+    chat_runtime = ChatProviderRuntime(
+        litellm_model=payload.chat_provider.litellm_model,
+        api_base=payload.chat_provider.api_base,
+        api_key=payload.chat_provider.api_key,
+        supports_reasoning_effort=payload.chat_provider.supports_reasoning_effort,
+    )
+    event_stream = stream_agent_step(
+        run_id=payload.run_id,
+        goal=payload.goal,
+        mode=payload.mode,
+        default_kb_id=payload.default_kb_id,
+        step_no=payload.step_no,
+        max_steps=payload.max_steps,
+        force_finalize=payload.force_finalize,
+        messages=payload.messages,
+        citations=payload.citations,
+        memories=payload.memories,
+        tools=payload.tools,
+        chat_provider=chat_runtime,
+        screenshot_base64=payload.screenshot_base64,
+        context_budget_tokens=payload.context_budget_tokens,
+    )
+    return StreamingResponse(
+        event_stream,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
