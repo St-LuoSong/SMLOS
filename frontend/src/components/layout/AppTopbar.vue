@@ -18,15 +18,19 @@ import {
   ListChecks,
   Loader2,
   LogOut,
+  Minus,
   Monitor,
   Palette,
   Search,
   Shield,
+  Square,
   UserCog,
   Users,
+  X,
   XCircle,
 } from 'lucide-vue-next'
 import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
+import { getDesktopBridge, isElectronDesktop } from '@/utils/desktop'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { updateUserPreferences } from '@/services/auth'
@@ -37,6 +41,33 @@ import {
   searchVocabDictionary,
   type VocabWordItem,
 } from '@/services/vocab'
+
+const emit = defineEmits<{
+  openSettings: []
+}>()
+
+const desktopMode = isElectronDesktop()
+const desktopServerLabel = ref('云端已连接')
+
+async function syncDesktopStatus() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  try {
+    const info = await bridge.getMeta()
+    desktopServerLabel.value =
+      info.serverConfig.preset === 'local'
+        ? '本地后端已连'
+        : info.serverConfig.preset === 'custom'
+          ? '私有服务已连'
+          : '云端已连接'
+  } catch {
+    // ignore
+  }
+}
+
+function handleWindowControl(action: 'minimize' | 'maximize' | 'close') {
+  void getDesktopBridge()?.windowControl(action)
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -217,6 +248,7 @@ async function handleUserCommand(command: string | number | object) {
 onMounted(() => {
   window.addEventListener('keydown', handleGlobalKeydown)
   void refreshNotifications()
+  void syncDesktopStatus()
   unsubscribeTaskStream = subscribeTaskStream((updated) => {
     const idx = recentTasks.value.findIndex((t) => t.taskUuid === updated.taskUuid)
     if (idx >= 0) {
@@ -235,12 +267,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <header class="topbar" :class="{ 'is-dark': isDark }">
+  <header class="topbar" :class="{ 'is-dark': isDark, 'is-desktop-titlebar': desktopMode }">
     <div class="topbar-left">
-      <div class="crumb-box">
+      <div v-if="!desktopMode" class="crumb-box">
         <span class="crumb-group">{{ pageGroup }}</span>
         <span class="crumb-sep">/</span>
         <h1 class="crumb-title">{{ pageTitle }}</h1>
+      </div>
+      <div v-else class="desktop-title-minimal">
+        <span class="desktop-page-title">{{ pageTitle }}</span>
+        <button type="button" class="desktop-conn-pill" @click="emit('openSettings')">
+          <span class="conn-dot" />
+          <span>{{ desktopServerLabel }}</span>
+        </button>
       </div>
 
       <button type="button" class="global-search-pill" @click="openGlobalSearch">
@@ -252,6 +291,7 @@ onBeforeUnmount(() => {
 
     <div class="topbar-right">
       <button
+        v-if="!desktopMode"
         type="button"
         class="vocab-quick-pill"
         :class="{ 'is-active': route.path.startsWith('/english') }"
@@ -264,7 +304,7 @@ onBeforeUnmount(() => {
         <span v-else-if="vocabTodayCount > 0" class="vqp-badge is-done">今日 {{ vocabTodayCount }}</span>
       </button>
 
-      <span class="version-pill">{{ appStore.version }}</span>
+      <span v-if="!desktopMode" class="version-pill">{{ appStore.version }}</span>
 
       <!-- 实时任务通知铃铛 -->
       <el-popover
@@ -410,6 +450,18 @@ onBeforeUnmount(() => {
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+
+      <div v-if="desktopMode" class="win-controls">
+        <button type="button" class="win-btn" title="最小化" @click="handleWindowControl('minimize')">
+          <Minus :size="14" />
+        </button>
+        <button type="button" class="win-btn" title="最大化 / 还原" @click="handleWindowControl('maximize')">
+          <Square :size="12" />
+        </button>
+        <button type="button" class="win-btn is-close" title="最小化至托盘" @click="handleWindowControl('close')">
+          <X :size="14" />
+        </button>
+      </div>
     </div>
 
     <!-- 全局快捷检索弹窗 -->
@@ -1129,5 +1181,90 @@ onBeforeUnmount(() => {
 .theme-check {
   color: var(--color-primary);
   flex-shrink: 0;
+}
+
+/* Electron 无边框一体化顶栏拖拽与窗口控制 */
+.topbar.is-desktop-titlebar {
+  -webkit-app-region: drag;
+  min-height: 46px;
+  height: 46px;
+  padding: 0 12px 0 16px;
+}
+
+.topbar.is-desktop-titlebar button,
+.topbar.is-desktop-titlebar input {
+  -webkit-app-region: no-drag;
+}
+
+.desktop-title-minimal {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.desktop-page-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.desktop-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-soft);
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.desktop-conn-pill:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.conn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-success);
+}
+
+.win-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--color-border);
+}
+
+.win-btn {
+  width: 30px;
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.win-btn:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.win-btn.is-close:hover {
+  background: var(--color-danger);
+  color: #ffffff;
 }
 </style>

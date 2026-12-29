@@ -76,7 +76,7 @@
 | `TASK-028` | Agent 控制面数据模型（V16）、3 档审批/断点恢复状态机、成果索引与域内工具执行器 | `REQ-013` / `REQ-014` | `core-java` | `DONE` | Flyway `V16`（5 表 `utf8mb4_0900_ai_ci`）、12 域内真实工具 + RBAC/防考前泄密防线、3 档审批/暂停/失败断点恢复/端侧工具状态机、成果中心与长期记忆 API、Nginx SSE 零缓冲配置（Java `104/104` 全绿） |
 | `TASK-029` | 自研轻量 Agent 推理状态机、双协议 Tool Calling 与上下文压缩引擎 | `REQ-013` / `REQ-014` | `ai-python` | `DONE` | 原生 `tools` + JSON ReAct 自动降级（带 1 次自纠正重试）、65% 预算摘要压缩（保引用锚点）、重复工具环路熔断、截屏多模态注入与记忆候选安全剥离（Python `64/64` 全绿） |
 | `TASK-030` | 融合工作台 UI、工作成果中心、5 预设多主题切换与按需 3-Tab 监控面板 | `REQ-013` / `REQ-014` | `frontend` | `DONE` | **M9 收口达成**：`themes.css` 5 套浅/深预设主题 + 顶栏色板切换、`agent.ts` 全事件 SSE 服务、双模式智学工作台、3 档人话审批卡、默认收起右侧 3-Tab 监控面板（展开自动隐左栏）及 `/artifacts` 工作成果中心（前端 `vue-tsc` + `vite build` 0 错误通过） |
-| `TASK-031` | Electron 极简桌面宿主、4 入口收敛导航与多环境连接 | `REQ-015` | `desktop` / `frontend` | `TODO` | `desktop/` TypeScript + 安全 Preload + 无边框顶栏 + 统一设置弹窗（服务器/多主题/快捷键） |
+| `TASK-031` | Electron 极简桌面宿主、4 入口收敛导航与多环境连接 | `REQ-015` | `desktop` / `frontend` | `DONE` | `desktop/` TypeScript + 安全 Preload + `127.0.0.1` 零缓冲静态/反向代理 + 单实例锁/系统托盘 + 无边框顶栏 + 4 入口桌面壳 + 5-Tab 统一设置弹窗（`desktop` 与 `frontend` 构建均 0 错误） |
 | `TASK-032` | Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环 | `REQ-015` | `desktop` / `frontend` / `core-java` | `TODO` | `Alt+Space` 600px 磨砂悬浮条 + `Alt+Shift+A` `desktopCapturer` 截屏 Vision+RAG 解答与归档 |
 | `TASK-033` | 离线 Agent Eval 评测套件与 Windows 便携/安装包构建验收 | `REQ-014` / `REQ-015` | `ai-python` / `desktop` | `TODO` | 25+ 场景评测集（Mock/Live）+ `electron-builder` 便携版/安装包 + 全链路回归 |
 | `TASK-034` | Electron 标准 MCP Host 集成与端云动态工具桥接（Phase 2） | `REQ-016` | `desktop` / `all` | `TODO` | `@modelcontextprotocol/sdk` stdio 托管 + 路径白名单沙箱 + `WAITING_CLIENT_TOOL` 回传 |
@@ -85,6 +85,11 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-29
+
+- **`TASK-031` Electron 极简桌面宿主、127.0.0.1 零缓冲代理与 4 入口收敛导航落地（`desktop/` & `frontend/`）**
+  - **Electron 宿主工程（`desktop/`）**：新增 `package.json`（Electron 35 + TypeScript + `electron-builder`）、`configStore.ts`（云端/本地/自定义服务与快捷键持久化）、`localProxy.ts`（`127.0.0.1` 同源静态 SPA + `/api/*` 零缓冲流式代理，根治 `file://` CORS、`.mjs` Worker 与 `HTTP 206 Range`/SSE 兼容问题）、`preload/index.ts`（`contextIsolation + sandbox` 最小白名单桥）与 `main/index.ts`（单实例锁、无边框主窗口、系统托盘与热切上游 IPC）。
+  - **前端双端适配与桌面 Calm UI 壳（`frontend/`）**：新增 `utils/desktop.ts` 并全量升级 `http.ts` / `chat.ts` / `agent.ts` / `tasks.ts` / `knowledge.ts` 动态基址与 `router/index.ts`（桌面端默认落地 `/assistant` 智学工作台）；新增 5-Tab 统一设置弹窗 `DesktopSettingsModal.vue`，并在 `AppSidebar.vue` / `AppTopbar.vue` / `AppShell.vue` 实现 Electron 模式下 4 入口收敛侧栏与无边框拖拽顶栏（Web 端零回归）。
+  - **验收结果**：`npm --prefix desktop run build`（`tsc`）0 错误、`npm --prefix frontend run build`（严格 `vue-tsc` + `vite build`）0 错误。
 
 - **`TASK-030` 前端融合「智学工作台」、工作成果中心、5 预设多主题切换与按需 3-Tab 监控面板落地（`frontend/`，M9 收口达成）**
   - **5 预设多主题切换体系（`styles/themes.css`、`stores/theme.ts`、`AppTopbar.vue`）**：在保持既有 `data-theme="light"|"dark"` 极性兼容前提下，扩展 `data-theme-preset` 5 套克制主题（`柔紫浅色 lavender` / `暖纸护眼 warm-paper` / `经典蓝白 classic` / `深空夜蓝 midnight` / `极简石墨 graphite` + 跟随系统），顶栏升级为色板预览弹窗，全站组件、Element Plus 与滚动条变量无缝联动。

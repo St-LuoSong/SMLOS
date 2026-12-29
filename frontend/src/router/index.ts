@@ -1,7 +1,8 @@
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHashHistory, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/layouts/AppShell.vue'
 import { useAuthStore } from '@/stores/auth'
 import { AUTH_EXPIRED_EVENT } from '@/services/http'
+import { isElectronDesktop } from '@/utils/desktop'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -115,11 +116,18 @@ const routes: RouteRecordRaw[] = [
 ]
 
 export const router = createRouter({
-  history: createWebHistory(),
+  history:
+    typeof window !== 'undefined' && window.location.protocol === 'file:'
+      ? createWebHashHistory()
+      : createWebHistory(),
   routes,
 })
 
 router.beforeEach(async (to) => {
+  // 桌面端启动默认落「智学工作台」纯净画布；如需查看数据概览可携带 ?overview=1
+  if (isElectronDesktop() && to.path === '/' && !to.query.overview) {
+    return { path: '/assistant', replace: true }
+  }
   const authStore = useAuthStore()
   if (!authStore.initialized) {
     await authStore.hydrate()

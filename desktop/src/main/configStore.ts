@@ -1,0 +1,84 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { app } from 'electron'
+
+export interface DesktopServerConfig {
+  serverBaseUrl: string
+  preset: 'cloud' | 'local' | 'custom'
+  spotlightShortcut: string
+  captureShortcut: string
+}
+
+export const CLOUD_DEFAULT_URL = 'http://120.26.141.112'
+export const LOCAL_DEFAULT_URL = 'http://127.0.0.1:8080'
+
+const DEFAULT_CONFIG: DesktopServerConfig = {
+  serverBaseUrl: (process.env.SMLOS_DESKTOP_SERVER_URL || CLOUD_DEFAULT_URL).replace(/\/+$/, ''),
+  preset: process.env.SMLOS_DESKTOP_SERVER_URL ? 'custom' : 'cloud',
+  spotlightShortcut: 'Alt+Space',
+  captureShortcut: 'Alt+Shift+A',
+}
+
+function getConfigFilePath(): string {
+  return path.join(app.getPath('userData'), 'smlos-desktop-config.json')
+}
+
+export function normalizeServerUrl(raw: string): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '')
+  if (!trimmed) return CLOUD_DEFAULT_URL
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return `http://${trimmed}`
+  }
+  return trimmed
+}
+
+export function loadDesktopConfig(): DesktopServerConfig {
+  try {
+    const file = getConfigFilePath()
+    if (!fs.existsSync(file)) {
+      return { ...DEFAULT_CONFIG }
+    }
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<DesktopServerConfig>
+    return {
+      serverBaseUrl: normalizeServerUrl(parsed.serverBaseUrl || DEFAULT_CONFIG.serverBaseUrl),
+      preset:
+        parsed.preset === 'cloud' || parsed.preset === 'local' || parsed.preset === 'custom'
+          ? parsed.preset
+          : DEFAULT_CONFIG.preset,
+      spotlightShortcut: (parsed.spotlightShortcut || DEFAULT_CONFIG.spotlightShortcut).trim(),
+      captureShortcut: (parsed.captureShortcut || DEFAULT_CONFIG.captureShortcut).trim(),
+    }
+  } catch {
+    return { ...DEFAULT_CONFIG }
+  }
+}
+
+export function saveDesktopConfig(patch: Partial<DesktopServerConfig>): DesktopServerConfig {
+  const current = loadDesktopConfig()
+  const next: DesktopServerConfig = {
+    serverBaseUrl:
+      patch.serverBaseUrl !== undefined
+        ? normalizeServerUrl(patch.serverBaseUrl)
+        : current.serverBaseUrl,
+    preset:
+      patch.preset === 'cloud' || patch.preset === 'local' || patch.preset === 'custom'
+        ? patch.preset
+        : current.preset,
+    spotlightShortcut:
+      patch.spotlightShortcut !== undefined && patch.spotlightShortcut.trim()
+        ? patch.spotlightShortcut.trim()
+        : current.spotlightShortcut,
+    captureShortcut:
+      patch.captureShortcut !== undefined && patch.captureShortcut.trim()
+        ? patch.captureShortcut.trim()
+        : current.captureShortcut,
+  }
+  try {
+    const file = getConfigFilePath()
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(next, null, 2), 'utf-8')
+  } catch {
+    // ignore write errors in restricted env
+  }
+  return next
+}

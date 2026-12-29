@@ -5,6 +5,7 @@ import {
   refreshAccessTokenSingleFlight,
   type ApiEnvelope,
 } from './http'
+import { getApiBaseUrl } from '@/utils/desktop'
 
 export interface AgentToolDescriptor {
   name: string
@@ -345,7 +346,7 @@ async function streamAgentEndpoint(
   payload: unknown,
   handlers: AgentStreamHandlers,
 ): Promise<void> {
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
+  const baseURL = getApiBaseUrl()
   let token = localStorage.getItem(ACCESS_TOKEN_KEY)
   if (!token) {
     token = await refreshAccessTokenSingleFlight()

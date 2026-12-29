@@ -1,0 +1,73 @@
+/**
+ * SMLOS Electron 桌面端安全 Preload Bridge 类型与运行时适配工具（TASK-031 / ADR-023）。
+ * Web 浏览器环境下安全降级为无桌面宿主态，零副作用。
+ */
+
+export interface DesktopServerConfig {
+  serverBaseUrl: string
+  preset: 'cloud' | 'local' | 'custom'
+  spotlightShortcut: string
+  captureShortcut: string
+}
+
+export interface DesktopMetaInfo {
+  platform: string
+  appVersion: string
+  electronVersion: string
+  isDev: boolean
+  serverConfig: DesktopServerConfig
+}
+
+export interface SmlosDesktopBridge {
+  getMeta: () => Promise<DesktopMetaInfo>
+  setServerConfig: (patch: Partial<DesktopServerConfig>) => Promise<DesktopServerConfig>
+  windowControl: (action: 'minimize' | 'maximize' | 'close') => Promise<void>
+  openSpotlight: () => Promise<void>
+  hideSpotlight: () => Promise<void>
+  focusMainWindow: (routePath?: string) => Promise<void>
+  startRegionCapture: () => Promise<{ dataUrl: string; width: number; height: number } | null>
+  onCapturedImage: (cb: (payload: { dataUrl: string; width: number; height: number }) => void) => () => void
+  onNavigateMain: (cb: (routePath: string) => void) => () => void
+}
+
+declare global {
+  interface Window {
+    smlosDesktop?: SmlosDesktopBridge
+  }
+}
+
+const CUSTOM_API_BASE_KEY = 'smlos-custom-api-base'
+
+export function isElectronDesktop(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.smlosDesktop)
+}
+
+export function getDesktopBridge(): SmlosDesktopBridge | null {
+  return typeof window !== 'undefined' && window.smlosDesktop ? window.smlosDesktop : null
+}
+
+/**
+ * 解析当前生效的 API 基址：
+ * - 在 Electron 內置 loopback 代理模式下默认使用同源相对路径 ''（零 CORS / 零 SSE 缓冲）
+ * - 允许开发者或独立调试模式通过 localStorage 或 VITE_API_BASE_URL 指定显式基址
+ */
+export function getApiBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const override = localStorage.getItem(CUSTOM_API_BASE_KEY)?.trim()
+    if (override) {
+      return override.replace(/\/+$/, '')
+    }
+  }
+  const envBase = (import.meta.env.VITE_API_BASE_URL || '').trim()
+  return envBase.replace(/\/+$/, '')
+}
+
+export function setCustomApiBaseUrl(url: string | null): void {
+  if (typeof window === 'undefined') return
+  const clean = (url || '').trim().replace(/\/+$/, '')
+  if (!clean) {
+    localStorage.removeItem(CUSTOM_API_BASE_KEY)
+  } else {
+    localStorage.setItem(CUSTOM_API_BASE_KEY, clean)
+  }
+}

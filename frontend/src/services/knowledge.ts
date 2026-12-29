@@ -1,4 +1,5 @@
 import { http, type ApiEnvelope } from './http'
+import { getApiBaseUrl } from '@/utils/desktop'
 import type { AsyncTaskItem } from './tasks'
 
 export interface KnowledgeBaseItem {
@@ -1070,7 +1071,7 @@ export type SourcePreviewFetchResult =
     }
 
 export function buildSourcePreviewStreamUrl(kbId: string, fileId: string): string {
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
+  const baseURL = getApiBaseUrl()
   return `${baseURL}/api/v1/knowledge-bases/${kbId}/files/${fileId}/preview`
 }
 

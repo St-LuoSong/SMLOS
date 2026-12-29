@@ -1,4 +1,5 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
+import { getApiBaseUrl } from '@/utils/desktop'
 
 export interface ApiEnvelope<T> {
   code: number
@@ -15,10 +16,7 @@ interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean
 }
 
-const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-
 export const http = axios.create({
-  baseURL,
   timeout: 15000,
 })
 
@@ -32,7 +30,7 @@ async function refreshAccessToken(): Promise<string | null> {
   try {
     const { data } = await axios.post<
       ApiEnvelope<{ accessToken: string; refreshToken: string }>
-    >(`${baseURL}/api/v1/auth/refresh`, { refreshToken }, { timeout: 10000 })
+    >(`${getApiBaseUrl()}/api/v1/auth/refresh`, { refreshToken }, { timeout: 10000 })
     if (data?.code === 0 && data.data?.accessToken && data.data?.refreshToken) {
       localStorage.setItem(ACCESS_TOKEN_KEY, data.data.accessToken)
       localStorage.setItem(REFRESH_TOKEN_KEY, data.data.refreshToken)
@@ -62,6 +60,7 @@ export function notifyAuthExpired(): void {
 }
 
 http.interceptors.request.use((config) => {
+  config.baseURL = getApiBaseUrl()
   const token = localStorage.getItem(ACCESS_TOKEN_KEY)
   if (token && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${token}`

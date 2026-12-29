@@ -1,0 +1,19 @@
+{
+  "name": "smlos-desktop",
+  "version": "3.0.0",
+  "private": true,
+  "description": "SMLOS 智学助手端云协同桌面 AI Agent 客户端（Electron + TypeScript）",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "type-check": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "start": "npm run build && electron .",
+    "dev": "npm run build && electron ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12",
+    "typescript": "^5.8.2"
+  }
+}

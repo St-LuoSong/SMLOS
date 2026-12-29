@@ -5,6 +5,7 @@ import {
   refreshAccessTokenSingleFlight,
   type ApiEnvelope,
 } from './http'
+import { getApiBaseUrl } from '@/utils/desktop'
 
 export interface ChatCitationItem {
   index: number
@@ -176,7 +177,7 @@ export async function streamChatMessage(
     signal?: AbortSignal
   },
 ): Promise<void> {
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
+  const baseURL = getApiBaseUrl()
   let token = localStorage.getItem(ACCESS_TOKEN_KEY)
   if (!token) {
     token = await refreshAccessTokenSingleFlight()

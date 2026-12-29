@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   BookOpen,
   Bot,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   FileCheck2,
   FolderKanban,
@@ -13,12 +15,21 @@ import {
   ListChecks,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
   Sparkles,
   UserCog,
   Users,
 } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { fetchAsyncTasks, subscribeTaskStream } from '@/services/tasks'
+import { isElectronDesktop } from '@/utils/desktop'
+
+const emit = defineEmits<{
+  openSettings: []
+}>()
+
+const desktopMode = isElectronDesktop()
+const learningSpaceExpanded = ref(false)
 
 interface NavItem {
   label: string
@@ -123,9 +134,31 @@ const sidebarWidth = computed(() =>
   collapsed.value ? 'var(--sidebar-collapsed-width, 68px)' : 'var(--sidebar-width, 232px)',
 )
 
+const desktopPrimaryItems: NavItem[] = [
+  { label: '智学工作台', to: '/assistant', icon: Bot },
+  { label: '我的知识库', to: '/knowledge', icon: BookOpen },
+  { label: '工作成果', to: '/artifacts', icon: Layers },
+]
+
+const desktopSpaceItems = computed<NavItem[]>(() => [
+  { label: '智能组卷', to: '/exams', icon: FileCheck2 },
+  { label: '错题本', to: '/mistakes', icon: FolderKanban },
+  { label: '英语学习', to: '/english', icon: Languages },
+  { label: '我的工作组', to: '/collaboration', icon: Users },
+  {
+    label: '处理任务',
+    to: '/tasks',
+    icon: ListChecks,
+    badge: activeTaskCount.value > 0 ? String(activeTaskCount.value) : undefined,
+    badgeType: 'count',
+  },
+  { label: '学习概览', to: '/?overview=1', icon: Home },
+])
+
 function isActive(path: string): boolean {
-  if (path === '/') return route.path === '/'
-  return route.path.startsWith(path)
+  const clean = path.split('?')[0]
+  if (clean === '/') return route.path === '/'
+  return route.path.startsWith(clean)
 }
 </script>
 
@@ -164,7 +197,65 @@ function isActive(path: string): boolean {
       </el-tooltip>
     </div>
 
-    <nav class="nav-scroll smlos-thin-scroll">
+    <!-- Electron 桌面端极简 4 入口导航壳（智学工作台 / 我的知识库 / 工作成果 / 学习空间 ▾ + 底部系统设置） -->
+    <nav v-if="desktopMode" class="nav-scroll smlos-thin-scroll desktop-slim-nav">
+      <div class="nav-group">
+        <el-tooltip
+          v-for="item in desktopPrimaryItems"
+          :key="item.to"
+          :content="item.label"
+          placement="right"
+          :disabled="!collapsed"
+          :show-after="120"
+        >
+          <button
+            type="button"
+            class="nav-item"
+            :class="{ 'is-active': isActive(item.to) }"
+            @click="router.push(item.to)"
+          >
+            <component :is="item.icon" :size="18" class="nav-icon" />
+            <span class="nav-label">{{ item.label }}</span>
+          </button>
+        </el-tooltip>
+
+        <el-tooltip
+          content="学习空间（组卷 / 错题 / 英语 / 协作 / 概览）"
+          placement="right"
+          :disabled="!collapsed"
+          :show-after="120"
+        >
+          <button
+            type="button"
+            class="nav-item"
+            @click="collapsed ? router.push('/exams') : (learningSpaceExpanded = !learningSpaceExpanded)"
+          >
+            <FolderKanban :size="18" class="nav-icon" />
+            <span class="nav-label">学习空间</span>
+            <ChevronDown v-if="!collapsed && learningSpaceExpanded" :size="14" class="space-caret" />
+            <ChevronRight v-else-if="!collapsed" :size="14" class="space-caret" />
+          </button>
+        </el-tooltip>
+
+        <div v-if="!collapsed && learningSpaceExpanded" class="space-sub-list">
+          <button
+            v-for="sub in desktopSpaceItems"
+            :key="sub.to"
+            type="button"
+            class="nav-item is-sub-item"
+            :class="{ 'is-active': isActive(sub.to) }"
+            @click="router.push(sub.to)"
+          >
+            <component :is="sub.icon" :size="15" class="nav-icon" />
+            <span class="nav-label">{{ sub.label }}</span>
+            <span v-if="sub.badge" class="nav-badge is-count">{{ sub.badge }}</span>
+          </button>
+        </div>
+      </div>
+    </nav>
+
+    <!-- Web 端保持原有完整导航体验零回归 -->
+    <nav v-else class="nav-scroll smlos-thin-scroll">
       <div v-for="group in navGroups" :key="group.title" class="nav-group">
         <div class="nav-group-title">{{ group.title }}</div>
         <el-tooltip
@@ -198,6 +289,15 @@ function isActive(path: string): boolean {
         </el-tooltip>
       </div>
     </nav>
+
+    <div v-if="desktopMode" class="desktop-sidebar-footer">
+      <el-tooltip content="系统设置（服务器 / 多主题 / 快捷键 / 模型 / MCP）" placement="right" :disabled="!collapsed">
+        <button type="button" class="nav-item" @click="emit('openSettings')">
+          <Settings :size="18" class="nav-icon" />
+          <span class="nav-label">系统设置</span>
+        </button>
+      </el-tooltip>
+    </div>
   </aside>
 </template>
 
@@ -237,6 +337,30 @@ function isActive(path: string): boolean {
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
   transition: padding 0.25s cubic-bezier(0.4, 0, 0.2, 1), gap 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.space-caret {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.space-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 12px;
+  margin-top: 2px;
+}
+
+.nav-item.is-sub-item {
+  height: 34px;
+  font-size: 13px;
+}
+
+.desktop-sidebar-footer {
+  padding: 10px 10px 12px;
+  border-top: 1px solid var(--color-border);
 }
 
 .sidebar.is-collapsed .brand-bar {

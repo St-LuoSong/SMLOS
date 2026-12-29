@@ -5,6 +5,7 @@ import {
   refreshAccessTokenSingleFlight,
   type ApiEnvelope,
 } from './http'
+import { getApiBaseUrl } from '@/utils/desktop'
 
 export interface AsyncTaskItem {
   id: string
@@ -91,7 +92,7 @@ function stopSharedTaskStream() {
 }
 
 async function runSharedTaskStream(gen: number) {
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
+  const baseURL = getApiBaseUrl()
 
   while (sharedRunning && gen === sharedGeneration) {
     const token = localStorage.getItem(ACCESS_TOKEN_KEY)
