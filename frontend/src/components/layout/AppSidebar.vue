@@ -43,7 +43,7 @@ interface NavItem {
 }
 
 const emit = defineEmits<{
-  openSettings: []
+  openSettings: [tab?: 'server' | 'account' | 'models' | 'theme' | 'shortcuts' | 'skills' | 'mcp' | 'sync' | 'about']
 }>()
 
 const route = useRoute()
@@ -82,9 +82,13 @@ async function handleFollowSystem() {
 
 async function handleUserAction(cmd: string | number | object) {
   if (cmd === 'profile') {
-    await router.push('/settings/profile')
+    emit('openSettings', 'account')
+  } else if (cmd === 'models') {
+    emit('openSettings', 'models')
   } else if (cmd === 'settings') {
-    emit('openSettings')
+    emit('openSettings', 'server')
+  } else if (cmd === 'about') {
+    emit('openSettings', 'about')
   } else if (cmd === 'logout') {
     await authStore.logout()
     ElMessage.success('已安全退出登录')
@@ -93,6 +97,12 @@ async function handleUserAction(cmd: string | number | object) {
 }
 
 const learningSpaceExpanded = ref(false)
+const collapsedSpacePopOpen = ref(false)
+
+function openSpaceSubRoute(path: string) {
+  collapsedSpacePopOpen.value = false
+  void router.push(path)
+}
 const activeTaskCount = ref(0)
 const activeTaskUuids = new Set<string>()
 let unsubscribeTasks: (() => void) | null = null
@@ -257,16 +267,55 @@ onBeforeUnmount(() => {
         <span v-if="!collapsed" class="dt-nav-label">{{ item.label }}</span>
       </button>
 
+      <!-- 折叠态点击「学习空间」弹出右侧无白带飞出菜单，绝不硬跳转智能组卷 -->
+      <el-popover
+        v-if="collapsed"
+        v-model:visible="collapsedSpacePopOpen"
+        placement="right-start"
+        :width="184"
+        :show-arrow="false"
+        :offset="8"
+        popper-class="smlos-clean-popover"
+        trigger="click"
+      >
+        <template #reference>
+          <button
+            type="button"
+            class="dt-nav-item"
+            :class="{ 'is-active': spaceItems.some((s) => isActive(s.to)) }"
+            aria-label="学习空间"
+          >
+            <FolderKanban :size="17" class="dt-nav-ico" />
+          </button>
+        </template>
+        <div class="sb-flyout-list">
+          <div class="sb-flyout-head">学习空间</div>
+          <button
+            v-for="sub in spaceItems"
+            :key="sub.to"
+            type="button"
+            class="sb-flyout-row"
+            :class="{ 'is-active': isActive(sub.to) }"
+            @click="openSpaceSubRoute(sub.to)"
+          >
+            <component :is="sub.icon" :size="14" />
+            <span>{{ sub.label }}</span>
+            <span v-if="sub.badge" class="dt-count-pill">{{ sub.badge }}</span>
+          </button>
+        </div>
+      </el-popover>
+
       <button
+        v-else
         type="button"
         class="dt-nav-item"
         aria-label="学习空间"
-        @click="collapsed ? router.push('/exams') : (learningSpaceExpanded = !learningSpaceExpanded)"
+        @click="learningSpaceExpanded = !learningSpaceExpanded"
       >
         <FolderKanban :size="17" class="dt-nav-ico" />
-        <span v-if="!collapsed" class="dt-nav-label">学习空间</span>
-        <ChevronDown v-if="!collapsed && learningSpaceExpanded" :size="14" class="dt-caret" />
-        <ChevronRight v-else-if="!collapsed" :size="14" class="dt-caret" />
+        <span class="dt-nav-label">学习空间</span>
+        <ChevronDown v-if="learningSpaceExpanded" :size="14" class="dt-caret" />
+        <ChevronRight v-else :size="14" class="dt-caret" />
       </button>
 
       <div v-if="!collapsed && learningSpaceExpanded" class="dt-space-sub">
@@ -325,10 +374,13 @@ onBeforeUnmount(() => {
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="profile">
-                <span class="dt-drop-row"><UserCog :size="14" /> 个人中心</span>
+                <span class="dt-drop-row"><UserCog :size="14" /> 账号与安全</span>
               </el-dropdown-item>
               <el-dropdown-item command="settings">
                 <span class="dt-drop-row"><Settings :size="14" /> 系统设置</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="about">
+                <span class="dt-drop-row"><Home :size="14" /> 关于软件与更新</span>
               </el-dropdown-item>
               <el-dropdown-item divided command="logout">
                 <span class="dt-drop-row is-danger"><LogOut :size="14" /> 退出登录</span>
@@ -850,5 +902,45 @@ onBeforeUnmount(() => {
   flex: 1;
   font-size: 12.5px;
   color: var(--color-text);
+}
+
+.sb-flyout-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-flyout-head {
+  padding: 4px 8px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.sb-flyout-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sb-flyout-row:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.sb-flyout-row.is-active {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 600;
 }
 </style>

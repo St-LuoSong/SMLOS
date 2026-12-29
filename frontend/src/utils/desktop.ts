@@ -8,6 +8,37 @@ export interface DesktopServerConfig {
   preset: 'cloud' | 'local' | 'custom'
   spotlightShortcut: string
   captureShortcut: string
+  autoLaunch?: boolean
+}
+
+export interface PreviewCacheStats {
+  fileCount: number
+  totalBytes: number
+  cacheDir: string
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  releaseName: string
+  releaseNotes: string
+  publishedAt: string | null
+  htmlUrl: string
+  downloadUrl: string | null
+  assetName: string | null
+  assetSizeBytes: number
+  source: 'release' | 'tag' | 'fallback'
+  error?: string
+}
+
+export interface UpdateDownloadProgress {
+  status: 'downloading' | 'done' | 'error'
+  receivedBytes: number
+  totalBytes: number
+  percent: number
+  savedPath?: string
+  error?: string
 }
 
 export interface DesktopMetaInfo {
@@ -161,6 +192,14 @@ export interface SmlosDesktopBridge {
   watchRemoveBinding: (bindingId: string) => Promise<FolderWatchStateSnapshot>
   watchSyncNow: (bindingId: string) => Promise<FolderWatchStateSnapshot>
   onFolderSyncEvent: (cb: (snap: FolderWatchStateSnapshot) => void) => () => void
+  getCacheStats: () => Promise<PreviewCacheStats>
+  clearPreviewCache: () => Promise<PreviewCacheStats>
+  setAutoLaunch: (enabled: boolean) => Promise<boolean>
+  checkUpdate: () => Promise<UpdateCheckResult>
+  downloadUpdate: (downloadUrl: string, assetName?: string | null) => Promise<UpdateDownloadProgress>
+  openDownloadedUpdate: (filePath: string, launchDirectly?: boolean) => Promise<boolean>
+  openExternal: (url: string) => Promise<void>
+  onUpdateProgress: (cb: (payload: UpdateDownloadProgress) => void) => () => void
   onCapturedImage: (cb: (payload: { dataUrl: string; width: number; height: number }) => void) => () => void
   onNavigateMain: (cb: (routePath: string) => void) => () => void
 }

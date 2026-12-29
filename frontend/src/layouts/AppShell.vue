@@ -3,14 +3,25 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
-import DesktopSettingsModal from '@/components/desktop/DesktopSettingsModal.vue'
+import DesktopSettingsModal, { type SettingsTabKey } from '@/components/desktop/DesktopSettingsModal.vue'
 import { getDesktopBridge, isElectronDesktop } from '@/utils/desktop'
 
 const route = useRoute()
 const router = useRouter()
 const desktopMode = isElectronDesktop()
 const settingsOpen = ref(false)
+const settingsInitialTab = ref<SettingsTabKey>('server')
 let unsubNav: (() => void) | null = null
+
+function openSettingsModal(tab: SettingsTabKey = 'server') {
+  settingsInitialTab.value = tab
+  settingsOpen.value = true
+}
+
+function handleOpenSettingsEvent(e: Event) {
+  const tab = (e as CustomEvent<{ tab?: SettingsTabKey }>).detail?.tab || 'server'
+  openSettingsModal(tab)
+}
 
 const isFullBleedPage = computed(() => route.name === 'assistant')
 
@@ -25,6 +36,7 @@ const cachedViews = [
 ]
 
 onMounted(() => {
+  window.addEventListener('smlos:open-settings', handleOpenSettingsEvent)
   const bridge = getDesktopBridge()
   if (bridge) {
     void bridge.setWindowMode('workspace')
@@ -35,16 +47,17 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('smlos:open-settings', handleOpenSettingsEvent)
   unsubNav?.()
 })
 </script>
 
 <template>
   <div class="app-shell" :class="{ 'is-desktop-shell': desktopMode }">
-    <AppSidebar @open-settings="settingsOpen = true" />
+    <AppSidebar @open-settings="openSettingsModal" />
     <div class="app-main-column">
-      <AppTopbar @open-settings="settingsOpen = true" />
-      <main class="app-content" :class="{ 'is-full-bleed': isFullBleedPage }">
+      <AppTopbar @open-settings="openSettingsModal" />
+      <main class="app-content" :class="{ 'is-full-bleed': isFullBleedPage, 'is-desktop-subpage': !isFullBleedPage }">
         <router-view v-slot="{ Component }">
           <KeepAlive :include="cachedViews" :max="5">
             <component :is="Component" />
@@ -52,7 +65,7 @@ onBeforeUnmount(() => {
         </router-view>
       </main>
     </div>
-    <DesktopSettingsModal v-model="settingsOpen" />
+    <DesktopSettingsModal v-model="settingsOpen" :initial-tab="settingsInitialTab" />
   </div>
 </template>
 

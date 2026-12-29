@@ -24,11 +24,21 @@ export interface FolderWatchBinding {
   createdAt: string
 }
 
+export interface WindowBoundsConfig {
+  width: number
+  height: number
+  x?: number
+  y?: number
+  maximized?: boolean
+}
+
 export interface DesktopServerConfig {
   serverBaseUrl: string
   preset: 'cloud' | 'local' | 'custom'
   spotlightShortcut: string
   captureShortcut: string
+  autoLaunch?: boolean
+  windowBounds?: WindowBoundsConfig
   disabledSkillIds?: string[]
   extraSkillDirs?: string[]
   mcpServers?: McpServerConfig[]
@@ -44,6 +54,7 @@ const DEFAULT_CONFIG: DesktopServerConfig = {
   preset: process.env.SMLOS_DESKTOP_SERVER_URL ? 'custom' : 'cloud',
   spotlightShortcut: 'Alt+Space',
   captureShortcut: 'Alt+Shift+A',
+  autoLaunch: false,
   disabledSkillIds: [],
   extraSkillDirs: [],
   mcpServers: [],
@@ -79,6 +90,11 @@ export function loadDesktopConfig(): DesktopServerConfig {
           : DEFAULT_CONFIG.preset,
       spotlightShortcut: (parsed.spotlightShortcut || DEFAULT_CONFIG.spotlightShortcut).trim(),
       captureShortcut: (parsed.captureShortcut || DEFAULT_CONFIG.captureShortcut).trim(),
+      autoLaunch: Boolean(parsed.autoLaunch),
+      windowBounds:
+        parsed.windowBounds && typeof parsed.windowBounds.width === 'number' && typeof parsed.windowBounds.height === 'number'
+          ? parsed.windowBounds
+          : undefined,
       disabledSkillIds: Array.isArray(parsed.disabledSkillIds)
         ? parsed.disabledSkillIds.map((x) => String(x)).filter(Boolean)
         : [],
@@ -98,15 +114,21 @@ export function loadDesktopConfig(): DesktopServerConfig {
 
 export function saveDesktopConfig(patch: Partial<DesktopServerConfig>): DesktopServerConfig {
   const current = loadDesktopConfig()
+  const nextPreset =
+    patch.preset === 'cloud' || patch.preset === 'local' || patch.preset === 'custom'
+      ? patch.preset
+      : current.preset
+  const resolvedBaseUrl =
+    patch.serverBaseUrl !== undefined && patch.serverBaseUrl.trim()
+      ? normalizeServerUrl(patch.serverBaseUrl)
+      : nextPreset === 'cloud'
+        ? CLOUD_DEFAULT_URL
+        : nextPreset === 'local'
+          ? LOCAL_DEFAULT_URL
+          : current.serverBaseUrl
   const next: DesktopServerConfig = {
-    serverBaseUrl:
-      patch.serverBaseUrl !== undefined
-        ? normalizeServerUrl(patch.serverBaseUrl)
-        : current.serverBaseUrl,
-    preset:
-      patch.preset === 'cloud' || patch.preset === 'local' || patch.preset === 'custom'
-        ? patch.preset
-        : current.preset,
+    serverBaseUrl: resolvedBaseUrl,
+    preset: nextPreset,
     spotlightShortcut:
       patch.spotlightShortcut !== undefined && patch.spotlightShortcut.trim()
         ? patch.spotlightShortcut.trim()
@@ -115,6 +137,8 @@ export function saveDesktopConfig(patch: Partial<DesktopServerConfig>): DesktopS
       patch.captureShortcut !== undefined && patch.captureShortcut.trim()
         ? patch.captureShortcut.trim()
         : current.captureShortcut,
+    autoLaunch: patch.autoLaunch !== undefined ? Boolean(patch.autoLaunch) : Boolean(current.autoLaunch),
+    windowBounds: patch.windowBounds !== undefined ? patch.windowBounds : current.windowBounds,
     disabledSkillIds:
       patch.disabledSkillIds !== undefined
         ? patch.disabledSkillIds.map((x) => String(x)).filter(Boolean)

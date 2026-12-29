@@ -1,0 +1,90 @@
+/* ============================================================================
+ * SMLOS Desktop V3.1 · 学习空间与次级页面统一桌面 Calm UI 主题覆盖层
+ * - 将智能组卷、错题本、英语学习、工作组、处理任务、学习概览等次级板块
+ *   统一收敛到 5 套桌面主题预设变量（柔紫 / 暖纸 / 经典 / 深海 / 暗灰），
+ *   消除旧版 Web 炫彩渐变头图与写死底色，保持克制统一的原生桌面软件质感。
+ * ============================================================================ */
+
+.app-content.is-desktop-subpage {
+  background-color: var(--color-app-bg);
+  color: var(--color-text);
+  padding: 16px 22px 28px;
+}
+
+/* 统一居中最大宽度与简洁卡片表面 */
+.app-content.is-desktop-subpage .exam-center-page,
+.app-content.is-desktop-subpage .mistakes-page,
+.app-content.is-desktop-subpage .english-learning-page,
+.app-content.is-desktop-subpage .workgroup-page,
+.app-content.is-desktop-subpage .task-queue-page,
+.app-content.is-desktop-subpage .dashboard-page,
+.app-content.is-desktop-subpage .profile-page,
+.app-content.is-desktop-subpage .provider-center-page {
+  background: transparent !important;
+  color: var(--color-text);
+  max-width: 1280px;
+  margin: 0 auto;
+}
+
+/* 降噪旧 Web 炫彩大横幅 → 转为克制扁平的桌面页头卡片 */
+.app-content.is-desktop-subpage .hero-banner,
+.app-content.is-desktop-subpage .page-hero,
+.app-content.is-desktop-subpage .exam-hero,
+.app-content.is-desktop-subpage .wg-hero,
+.app-content.is-desktop-subpage .task-hero,
+.app-content.is-desktop-subpage .dashboard-hero-card {
+  background: var(--color-surface) !important;
+  border: 1px solid var(--color-border) !important;
+  color: var(--color-text) !important;
+  box-shadow: var(--shadow-card) !important;
+  border-radius: 16px !important;
+}
+
+.app-content.is-desktop-subpage .hero-banner *,
+.app-content.is-desktop-subpage .page-hero *,
+.app-content.is-desktop-subpage .dashboard-hero-card h1,
+.app-content.is-desktop-subpage .dashboard-hero-card h2,
+.app-content.is-desktop-subpage .dashboard-hero-card p {
+  color: inherit;
+}
+
+/* 统一卡片与次级面板响应 5 套桌面主题 */
+.app-content.is-desktop-subpage .el-card,
+.app-content.is-desktop-subpage .el-tabs--border-card,
+.app-content.is-desktop-subpage .bento-card,
+.app-content.is-desktop-subpage .el-train-card,
+.app-content.is-desktop-subpage .el-side-card,
+.app-content.is-desktop-subpage .exam-card,
+.app-content.is-desktop-subpage .mistake-card,
+.app-content.is-desktop-subpage .wg-card,
+.app-content.is-desktop-subpage .profile-card {
+  background-color: var(--color-surface) !important;
+  border-color: var(--color-border) !important;
+  color: var(--color-text) !important;
+  border-radius: 15px !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+/* 统一英语学习中心外置浅色变量映射，完全跟随 5 主题（含暖纸/柔紫/深海/石墨） */
+.app-content.is-desktop-subpage .english-learning-page {
+  --el-canvas: var(--color-app-bg);
+  --el-surface: var(--color-surface);
+  --el-surface-soft: var(--color-surface-soft);
+  --el-border: var(--color-border);
+  --el-text: var(--color-text);
+  --el-text-sub: var(--color-text-secondary);
+  --el-primary: var(--color-primary);
+}
+
+/* 统一表格与分页条遵循当前主题，消除硬编码白底 */
+.app-content.is-desktop-subpage .el-table {
+  --el-table-bg-color: var(--color-surface);
+  --el-table-tr-bg-color: var(--color-surface);
+  --el-table-header-bg-color: var(--color-surface-soft);
+  --el-table-row-hover-bg-color: var(--color-hover);
+  --el-table-border-color: var(--color-border);
+  --el-table-text-color: var(--color-text);
+  --el-table-header-text-color: var(--color-text-secondary);
+  border-radius: 12px;
+  overflow: hidden;
+}

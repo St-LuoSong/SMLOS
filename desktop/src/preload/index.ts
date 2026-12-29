@@ -46,6 +46,20 @@ const desktopBridge = {
     ipcRenderer.on('smlos:folder-sync-event', listener)
     return () => ipcRenderer.removeListener('smlos:folder-sync-event', listener)
   },
+  getCacheStats: () => ipcRenderer.invoke('smlos:get-cache-stats'),
+  clearPreviewCache: () => ipcRenderer.invoke('smlos:clear-preview-cache'),
+  setAutoLaunch: (enabled: boolean) => ipcRenderer.invoke('smlos:set-auto-launch', enabled),
+  checkUpdate: () => ipcRenderer.invoke('smlos:check-update'),
+  downloadUpdate: (downloadUrl: string, assetName?: string | null) =>
+    ipcRenderer.invoke('smlos:download-update', { downloadUrl, assetName: assetName ?? null }),
+  openDownloadedUpdate: (filePath: string, launchDirectly = false) =>
+    ipcRenderer.invoke('smlos:open-downloaded-update', { filePath, launchDirectly }),
+  openExternal: (url: string) => ipcRenderer.invoke('smlos:open-external', url),
+  onUpdateProgress: (cb: (payload: unknown) => void) => {
+    const listener = (_evt: Electron.IpcRendererEvent, payload: unknown) => cb(payload)
+    ipcRenderer.on('smlos:update-progress', listener)
+    return () => ipcRenderer.removeListener('smlos:update-progress', listener)
+  },
   onCapturedImage: (
     cb: (payload: { dataUrl: string; width: number; height: number }) => void,
   ) => {

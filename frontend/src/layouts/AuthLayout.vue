@@ -20,10 +20,10 @@ withDefaults(
 
 const desktopMode = isElectronDesktop()
 
-// 隐藏的开发者服务地址配置弹窗（按 Ctrl + Shift + S 唤出，默认对普通用户完全不可见）
+// 隐藏的开发者服务地址配置弹窗（按 Ctrl + Shift + S 唤出，默认对普通用户完全不可见；云端预设不暴露具体 IP）
 const serverDialogOpen = ref(false)
 const serverPreset = ref<'cloud' | 'local' | 'custom'>('cloud')
-const customUrl = ref('http://120.26.141.112')
+const customUrl = ref('')
 const pingStatus = ref<'idle' | 'checking' | 'ok' | 'err'>('idle')
 const pingText = ref('未检测')
 
@@ -33,7 +33,7 @@ async function loadServerConfig() {
   try {
     const meta = await bridge.getMeta()
     serverPreset.value = meta.serverConfig.preset
-    customUrl.value = meta.serverConfig.serverBaseUrl
+    customUrl.value = meta.serverConfig.preset === 'custom' ? meta.serverConfig.serverBaseUrl : ''
   } catch {
     // ignore
   }
@@ -45,7 +45,9 @@ async function runPing(url?: string) {
   pingStatus.value = 'checking'
   pingText.value = '正在测试连通性...'
   try {
-    const res = await bridge.pingServer(url || customUrl.value)
+    const targetUrl =
+      url || (serverPreset.value === 'local' ? 'http://127.0.0.1:8080' : serverPreset.value === 'custom' ? customUrl.value : undefined)
+    const res = await bridge.pingServer(targetUrl)
     pingStatus.value = res.ok ? 'ok' : 'err'
     pingText.value = res.ok ? `连接正常 (${res.latencyMs}ms)` : '连接失败，请检查服务是否启动'
   } catch {
@@ -56,23 +58,26 @@ async function runPing(url?: string) {
 
 function pickPreset(preset: 'cloud' | 'local' | 'custom') {
   serverPreset.value = preset
-  if (preset === 'cloud') customUrl.value = 'http://120.26.141.112'
-  else if (preset === 'local') customUrl.value = 'http://127.0.0.1:8080'
+  if (preset !== 'custom') customUrl.value = ''
 }
 
 async function saveServerConfig() {
   const bridge = getDesktopBridge()
   if (!bridge) return
-  const clean = customUrl.value.trim()
-  if (!clean) return
-  const saved = await bridge.setServerConfig({
+  const patch: Partial<{ preset: 'cloud' | 'local' | 'custom'; serverBaseUrl: string }> = {
     preset: serverPreset.value,
-    serverBaseUrl: clean,
-  })
-  customUrl.value = saved.serverBaseUrl
+  }
+  if (serverPreset.value === 'local') {
+    patch.serverBaseUrl = 'http://127.0.0.1:8080'
+  } else if (serverPreset.value === 'custom') {
+    const clean = customUrl.value.trim()
+    if (!clean) return
+    patch.serverBaseUrl = clean
+  }
+  const saved = await bridge.setServerConfig(patch)
   await runPing(saved.serverBaseUrl)
   if (pingStatus.value === 'ok') {
-    ElMessage.success('服务地址已更新')
+    ElMessage.success('服务连接配置已更新')
     serverDialogOpen.value = false
   }
 }
@@ -172,7 +177,14 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <el-input v-model="customUrl" placeholder="http://120.26.141.112" />
+        <el-input
+          v-if="serverPreset === 'custom'"
+          v-model="customUrl"
+          placeholder="请输入私有部署服务器地址（如 https://smlos.example.com）"
+        />
+        <p v-else style="margin: 0; font-size: 12px; color: var(--color-text-secondary)">
+          {{ serverPreset === 'cloud' ? '已选择官方云端服务，开箱即用。' : '已选择本地 Docker 后端 (127.0.0.1:8080)。' }}
+        </p>
 
         <div class="dev-ping-row">
           <span class="dev-ping-dot" :class="`is-${pingStatus}`" />

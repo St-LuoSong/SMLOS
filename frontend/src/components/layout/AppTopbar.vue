@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ArrowLeft,
   ArrowRight,
   Bell,
   BookOpen,
@@ -10,34 +11,43 @@ import {
   Cpu,
   FileCheck2,
   FolderKanban,
+  FolderSync,
   Home,
+  Info,
   Languages,
   Layers,
   ListChecks,
   Loader2,
+  MessageSquare,
   Minus,
+  Palette,
+  Plug,
   Search,
+  Sparkles,
   Square,
   UserCog,
   Users,
   X,
   XCircle,
 } from 'lucide-vue-next'
-import { useThemeStore } from '@/stores/theme'
+import type { SettingsTabKey } from '@/components/desktop/DesktopSettingsModal.vue'
+import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
 import { useAuthStore } from '@/stores/auth'
+import { useWorkspaceNavStore } from '@/stores/workspaceNav'
 import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/services/knowledge'
 import { fetchAsyncTasks, subscribeTaskStream, type AsyncTaskItem } from '@/services/tasks'
 import { searchVocabDictionary, type VocabWordItem } from '@/services/vocab'
 import { getDesktopBridge, isElectronDesktop } from '@/utils/desktop'
 
 const emit = defineEmits<{
-  openSettings: []
+  openSettings: [tab?: SettingsTabKey]
 }>()
 
 const route = useRoute()
 const router = useRouter()
 const themeStore = useThemeStore()
 const authStore = useAuthStore()
+const workspaceNav = useWorkspaceNavStore()
 
 const desktopMode = isElectronDesktop()
 const isDark = computed(() => themeStore.resolvedTheme === 'dark')
@@ -102,9 +112,125 @@ const quickPages = [
   { label: '我的工作组', desc: '共享知识库与原件变更审批流', to: '/collaboration', icon: Users },
   { label: '解析与异步任务', desc: '追踪文档解析与导出任务队列', to: '/tasks', icon: ListChecks },
   { label: '学习概览', desc: '全局学习数据与趋势看板', to: '/?overview=1', icon: Home },
-  { label: 'AI 模型配置', desc: '管理多厂商模型路由与配额', to: '/settings/providers', icon: Cpu },
-  { label: '个人中心', desc: '账号安全与设备管理', to: '/settings/profile', icon: UserCog },
 ]
+
+interface CommandActionItem {
+  id: string
+  label: string
+  desc: string
+  keywords: string
+  icon: unknown
+  run: () => void
+}
+
+const commandActions = computed<CommandActionItem[]>(() => [
+  {
+    id: 'act:new-task',
+    label: '新建自主 Agent 任务',
+    desc: '开启全新纯净智学工作台会话',
+    keywords: 'new chat agent 新建 任务 对话',
+    icon: Sparkles,
+    run: () => {
+      workspaceNav.requestNewWorkspace()
+      void router.push('/assistant')
+    },
+  },
+  {
+    id: 'act:settings-account',
+    label: '打开设置 · 账号与安全',
+    desc: '修改昵称简介、登录密码与在线设备管理',
+    keywords: 'profile account password 个人 账号 安全 密码',
+    icon: UserCog,
+    run: () => emit('openSettings', 'account'),
+  },
+  {
+    id: 'act:settings-models',
+    label: '打开设置 · AI 模型配置',
+    desc: '管理 DeepSeek / Qwen / OpenAI / 视觉与向量模型',
+    keywords: 'model provider llm api key 模型 配置',
+    icon: Cpu,
+    run: () => emit('openSettings', 'models'),
+  },
+  {
+    id: 'act:settings-skills',
+    label: '打开设置 · SKILL 技能管理',
+    desc: '管理内置与 ~/.smlos/skills/*/SKILL.md 技能',
+    keywords: 'skill 技能 / 命令',
+    icon: Sparkles,
+    run: () => emit('openSettings', 'skills'),
+  },
+  {
+    id: 'act:settings-mcp',
+    label: '打开设置 · MCP 工具扩展',
+    desc: '管理本地 Stdio MCP Server 与目录白名单沙箱',
+    keywords: 'mcp tool sandbox 工具 扩展',
+    icon: Plug,
+    run: () => emit('openSettings', 'mcp'),
+  },
+  {
+    id: 'act:settings-sync',
+    label: '打开设置 · 课程目录同步',
+    desc: '绑定本机课件文件夹 SHA-256 去重自动上传',
+    keywords: 'sync watch folder 目录 同步 监听',
+    icon: FolderSync,
+    run: () => emit('openSettings', 'sync'),
+  },
+  {
+    id: 'act:settings-about',
+    label: '关于软件与检查 GitHub 更新',
+    desc: '查看版本日志并从 GitHub Release 获取新版便携包',
+    keywords: 'about update release version 关于 更新 版本',
+    icon: Info,
+    run: () => emit('openSettings', 'about'),
+  },
+  ...THEME_PRESETS.map((t) => ({
+    id: `theme:${t.id}`,
+    label: `切换外观主题 · ${t.label}`,
+    desc: t.desc,
+    keywords: `theme color dark light 主题 浅色 深色 ${t.label} ${t.id}`,
+    icon: Palette,
+    run: () => themeStore.setPreset(t.id as ThemePresetId),
+  })),
+])
+
+const filteredActions = computed(() => {
+  const kw = searchKeyword.value.trim().toLowerCase()
+  if (!kw) return commandActions.value.slice(0, 6)
+  return commandActions.value
+    .filter(
+      (a) =>
+        a.label.toLowerCase().includes(kw) ||
+        a.desc.toLowerCase().includes(kw) ||
+        a.keywords.toLowerCase().includes(kw),
+    )
+    .slice(0, 8)
+})
+
+const filteredSessions = computed(() => {
+  const kw = searchKeyword.value.trim().toLowerCase()
+  const list = workspaceNav.sessions
+  if (!kw) return list.slice(0, 3)
+  return list.filter((s) => (s.title || '').toLowerCase().includes(kw)).slice(0, 5)
+})
+
+function runCmdAction(act: CommandActionItem) {
+  searchVisible.value = false
+  act.run()
+}
+
+function jumpToSession(sessionId: string) {
+  searchVisible.value = false
+  workspaceNav.setActiveSession(sessionId)
+  void router.push('/assistant')
+}
+
+function handleBackToWorkspace() {
+  if (window.history.length > 2 && route.path.startsWith('/knowledge/')) {
+    router.back()
+    return
+  }
+  void router.push('/assistant')
+}
 
 const filteredPages = computed(() => {
   const kw = searchKeyword.value.trim().toLowerCase()
@@ -196,13 +322,23 @@ onBeforeUnmount(() => {
   <!-- 对标 DeepChat / Jan 极净顶栏：高度 42px，去掉大搜索框、主题胶囊与用户大卡片 -->
   <header class="clean-topbar" :class="{ 'is-transparent': isAssistantPage }">
     <div class="ct-left">
+      <button
+        v-if="!isAssistantPage"
+        type="button"
+        class="ct-back-btn"
+        title="返回上一级 / 智学工作台"
+        @click="handleBackToWorkspace"
+      >
+        <ArrowLeft :size="14" />
+        <span>返回</span>
+      </button>
       <span v-if="!isAssistantPage" class="ct-title">{{ pageTitle }}</span>
       <button
         v-if="desktopMode"
         type="button"
         class="ct-conn-dot-btn"
         :title="`当前连接：${desktopServerLabel}服务（点击配置）`"
-        @click="emit('openSettings')"
+        @click="emit('openSettings', 'server')"
       >
         <span class="ct-dot" />
         <span>{{ desktopServerLabel }}</span>
@@ -288,13 +424,49 @@ onBeforeUnmount(() => {
             v-model="searchKeyword"
             type="text"
             class="cmdk-input"
-            placeholder="快速跳转功能、知识库或查英语单词..."
+            placeholder="搜索历史任务、知识库、词典，或输入指令（如 主题 / MCP / SKILL / 更新）..."
             @keydown.esc="searchVisible = false"
           />
           <kbd class="cmdk-esc" @click="searchVisible = false">ESC</kbd>
         </div>
 
         <div class="cmdk-body smlos-thin-scroll" v-loading="loadingSearch">
+          <div v-if="filteredActions.length > 0" class="cmdk-section">
+            <div class="cmdk-section-title">快捷指令与设置直达</div>
+            <button
+              v-for="act in filteredActions"
+              :key="act.id"
+              type="button"
+              class="cmdk-item"
+              @click="runCmdAction(act)"
+            >
+              <component :is="act.icon" :size="15" class="cmdk-item-ico" />
+              <div class="cmdk-item-text">
+                <strong>{{ act.label }}</strong>
+                <span>{{ act.desc }}</span>
+              </div>
+              <ArrowRight :size="13" class="cmdk-go" />
+            </button>
+          </div>
+
+          <div v-if="filteredSessions.length > 0" class="cmdk-section">
+            <div class="cmdk-section-title">近期对话与任务</div>
+            <button
+              v-for="s in filteredSessions"
+              :key="s.id"
+              type="button"
+              class="cmdk-item"
+              @click="jumpToSession(s.id)"
+            >
+              <MessageSquare :size="15" class="cmdk-item-ico" />
+              <div class="cmdk-item-text">
+                <strong>{{ s.title || '未命名任务' }}</strong>
+                <span>点击回到该任务上下文</span>
+              </div>
+              <ArrowRight :size="13" class="cmdk-go" />
+            </button>
+          </div>
+
           <div v-if="searchWords.length > 0" class="cmdk-section">
             <div class="cmdk-section-title">ECDICT 词典速查</div>
             <button
@@ -383,6 +555,30 @@ onBeforeUnmount(() => {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--color-text);
+}
+
+.ct-back-btn {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.ct-back-btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
 }
 
 .ct-conn-dot-btn {

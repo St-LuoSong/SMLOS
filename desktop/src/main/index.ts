@@ -3,7 +3,7 @@ import http from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
 import { URL } from 'node:url'
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron'
 import { loadDesktopConfig, normalizeServerUrl, saveDesktopConfig, type DesktopServerConfig, type McpServerConfig } from './configStore'
 import { registerCaptureIpc, startInteractiveRegionCapture } from './capture'
 import {
@@ -19,7 +19,12 @@ import {
   syncFolderWatchNow,
   toggleFolderWatchBinding,
 } from './folderWatcher'
-import { startLocalProxyServer, type LocalProxyHandle } from './localProxy'
+import { clearPreviewCache, getPreviewCacheStats, startLocalProxyServer, type LocalProxyHandle } from './localProxy'
+import {
+  checkGithubUpdate,
+  downloadGithubUpdate,
+  openDownloadedUpdate,
+} from './updater'
 import {
   addAndConnectBuiltinStudyServer,
   autoConnectEnabledMcpServers,
@@ -151,6 +156,27 @@ function createMainWindow(entryUrl: string): BrowserWindow {
     }
   })
 
+  // 记忆上次工作台窗口尺寸与屏幕坐标（防抖写入）
+  let boundsTimer: ReturnType<typeof setTimeout> | null = null
+  const persistBoundsSoon = () => {
+    if (currentWindowMode !== 'workspace' || win.isDestroyed() || win.isMinimized()) return
+    if (boundsTimer) clearTimeout(boundsTimer)
+    boundsTimer = setTimeout(() => {
+      if (currentWindowMode !== 'workspace' || win.isDestroyed()) return
+      const maximized = win.isMaximized()
+      const b = maximized ? win.getNormalBounds() : win.getBounds()
+      if (b.width >= 960 && b.height >= 640) {
+        saveDesktopConfig({
+          windowBounds: { width: b.width, height: b.height, x: b.x, y: b.y, maximized },
+        })
+      }
+    }, 350)
+  }
+  win.on('resize', persistBoundsSoon)
+  win.on('move', persistBoundsSoon)
+  win.on('maximize', persistBoundsSoon)
+  win.on('unmaximize', persistBoundsSoon)
+
   void win.loadURL(entryUrl)
   return win
 }
@@ -168,10 +194,35 @@ function applyWindowMode(mode: 'auth' | 'workspace'): void {
   } else {
     mainWindow.setResizable(true)
     mainWindow.setMinimumSize(980, 660)
-    const [curW, curH] = mainWindow.getSize()
-    if (curW < 980 || curH < 660) {
-      mainWindow.setSize(1280, 820, true)
-      mainWindow.center()
+    const saved = loadDesktopConfig().windowBounds
+    if (saved && saved.width >= 980 && saved.height >= 660) {
+      const targetRect = {
+        x: typeof saved.x === 'number' ? saved.x : 100,
+        y: typeof saved.y === 'number' ? saved.y : 80,
+        width: saved.width,
+        height: saved.height,
+      }
+      const display = screen.getDisplayMatching(targetRect)
+      const area = display.workArea
+      const safeW = Math.min(saved.width, area.width)
+      const safeH = Math.min(saved.height, area.height)
+      if (typeof saved.x === 'number' && typeof saved.y === 'number') {
+        const safeX = Math.max(area.x, Math.min(saved.x, area.x + area.width - safeW))
+        const safeY = Math.max(area.y, Math.min(saved.y, area.y + area.height - safeH))
+        mainWindow.setBounds({ x: safeX, y: safeY, width: safeW, height: safeH }, true)
+      } else {
+        mainWindow.setSize(safeW, safeH, true)
+        mainWindow.center()
+      }
+      if (saved.maximized) {
+        mainWindow.maximize()
+      }
+    } else {
+      const [curW, curH] = mainWindow.getSize()
+      if (curW < 980 || curH < 660) {
+        mainWindow.setSize(1280, 820, true)
+        mainWindow.center()
+      }
     }
   }
   if (!mainWindow.isVisible()) {
@@ -421,6 +472,38 @@ function registerIpcHandlers(): void {
   ipcMain.handle('smlos:watch-sync-now', (_evt, bindingId: string) =>
     syncFolderWatchNow(String(bindingId || '')),
   )
+
+  // V3.1 本地预览缓存、开机自启与 GitHub Release 检查更新 IPC
+  ipcMain.handle('smlos:get-cache-stats', () => getPreviewCacheStats())
+  ipcMain.handle('smlos:clear-preview-cache', () => clearPreviewCache())
+  ipcMain.handle('smlos:set-auto-launch', (_evt, enabled: boolean) => {
+    const flag = Boolean(enabled)
+    saveDesktopConfig({ autoLaunch: flag })
+    try {
+      app.setLoginItemSettings({ openAtLogin: flag })
+    } catch {
+      // ignore on unsupported env
+    }
+    return flag
+  })
+  ipcMain.handle('smlos:check-update', () => checkGithubUpdate())
+  ipcMain.handle(
+    'smlos:download-update',
+    (_evt, payload: { downloadUrl: string; assetName?: string | null }) =>
+      downloadGithubUpdate(String(payload?.downloadUrl || ''), payload?.assetName ?? null, mainWindow),
+  )
+  ipcMain.handle(
+    'smlos:open-downloaded-update',
+    (_evt, payload: { filePath: string; launchDirectly?: boolean }) =>
+      openDownloadedUpdate(String(payload?.filePath || ''), Boolean(payload?.launchDirectly)),
+  )
+  ipcMain.handle('smlos:open-external', (_evt, url: string) => {
+    const clean = String(url || '').trim()
+    if (clean.startsWith('http://') || clean.startsWith('https://')) {
+      return shell.openExternal(clean)
+    }
+    return Promise.resolve()
+  })
 }
 
 app.on('second-instance', () => {

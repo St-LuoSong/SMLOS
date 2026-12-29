@@ -86,6 +86,11 @@
 
 ### 2026-12-29
 
+- **V3.1 旗舰桌面体验 10 项全量打磨落地（`desktop/` & `frontend/`）**
+  - **隐私脱敏与底层性能（`localProxy.ts`、`PdfPreviewPane.vue`、`configStore.ts`、`index.ts`、`updater.ts`）**：全站 UI 彻底隐藏云端具体 IP（统一显示「官方云端服务」）；修复 PDF 并发分片回调进度回退跳动并切至 `256KB` 分片，在 `localProxy.ts` 新增带服务端 `If-None-Match` RBAC 复核的本地 SSD 预览缓存（二次打开 0ms 秒开）；新增窗口尺寸/坐标持久化记忆、开机自动启动开关与 `St-LuoSong/SMLOS` GitHub Release 内置检查/进度条下载更新器。
+  - **一体化桌面设置中心与次级页面统一（`DesktopSettingsModal.vue`、`AppSidebar.vue`、`AppTopbar.vue`、`desktop-subpages.css`）**：将设置弹窗固定为 `840×600` · `20px` 圆角（切 Tab 零高度跳动），直接内嵌「账号与安全」「AI 模型配置」「关于软件与更新」「本地缓存清理」；折叠侧边栏点击「学习空间」改为右侧无白带飞出菜单；非工作台子页顶部统一配备「← 返回」导航栏，并以 `desktop-subpages.css` 将学习空间全量收敛至 5 套桌面主题。
+  - **旗舰级 Agent 交互增强（`AssistantView.vue`、`AppTopbar.vue`）**：新增对话流内联可展开 Agent 步骤轨、AI 回复「✦ 存为笔记」一键沉淀入知识库、用户气泡内临时文档 Codex 芯片化渲染，以及升级 `Ctrl+K` 为 Raycast 风格全能命令面板（直搜历史任务/知识库/词典并一键切主题、开设置）。
+
 - **云端生产环境 `http://120.26.141.112` V3 平滑升级验收达成（零数据丢失、Flyway `V16` 上线）**
   - **升级前冷备与宿主机 Nginx 热更新**：在 `smlos-mysql` 执行全库冷备落盘 `/opt/smlos/backups/smlos_pre_v3_20261229_170037.sql.gz`（3.2 MB）；同步更新宿主机 `/etc/nginx/sites-enabled/smlos` 的 SSE 零缓冲正则以覆盖 `/api/v1/agent/runs/(stream|[^/]+/(resume|rerun)/stream)` 并通过 `nginx -t && systemctl reload nginx`。
   - **本地预编译 + 零 OOM 滚升**：本地 JDK 21 打包 `smlos-core-java-0.1.0-SNAPSHOT.jar`（68.19 MB）与最新 `frontend/dist` 上传至云端重建 `smlos-ai-python:prod`、`smlos-core-java:prod`、`smlos-web:prod`，仅重建 `ai-python` / `ai-worker` / `core-java` / `web` 容器（`mysql` / `valkey` / `qdrant` / `minio` / `litellm` 全程不中断）。

@@ -416,20 +416,29 @@ async function openPdfDocumentFromStream(pdfjs: any, url: string, allowRetry = t
   const loadingTask = pdfjs.getDocument({
     url,
     httpHeaders: { Authorization: `Bearer ${token}` },
-    rangeChunkSize: 65536,
+    rangeChunkSize: 262144,
     disableAutoFetch: true,
-    disableStream: false,
+    disableStream: true,
   })
+  let maxLoadedBytes = 0
+  let lastProgressRenderAt = 0
   loadingTask.onProgress = (progress: { loaded?: number; total?: number }) => {
     const loaded = Number(progress?.loaded || 0)
     const total = Number(progress?.total || 0)
-    if (loaded > 0) {
-      if (total > 0) {
-        const pct = Math.min(100, Math.round((loaded / total) * 100))
-        loadingHint.value = `按页分片流式加载中（已拉取 ${formatLoadedSize(loaded)} / ${formatLoadedSize(total)} · ${pct}%）...`
-      } else {
-        loadingHint.value = `按页分片流式加载中（已拉取 ${formatLoadedSize(loaded)}）...`
-      }
+    if (loaded <= 0) return
+    // 单调递增防回退：彻底消除并发 HTTP 206 Range 分片乱序回调导致的数字来回跳动
+    if (loaded > maxLoadedBytes) {
+      maxLoadedBytes = loaded
+    }
+    const now = Date.now()
+    if (now - lastProgressRenderAt < 120 && maxLoadedBytes < total) return
+    lastProgressRenderAt = now
+    if (total > 0) {
+      const clamped = Math.min(maxLoadedBytes, total)
+      const pct = Math.min(100, Math.round((clamped / total) * 100))
+      loadingHint.value = `正在按页加载文档（${formatLoadedSize(clamped)} / ${formatLoadedSize(total)} · ${pct}%）...`
+    } else {
+      loadingHint.value = `正在按页加载文档（已获取 ${formatLoadedSize(maxLoadedBytes)}）...`
     }
   }
   try {

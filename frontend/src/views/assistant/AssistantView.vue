@@ -30,6 +30,7 @@ import {
 import AgentApprovalCard from '@/components/agent/AgentApprovalCard.vue'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentMonitorDrawer from '@/components/agent/AgentMonitorDrawer.vue'
+import DocTypeIcon from '@/components/common/DocTypeIcon.vue'
 import SmlosLogo from '@/components/common/SmlosLogo.vue'
 import {
   cancelAgentRun,
@@ -64,6 +65,7 @@ import {
   type ChatSessionItem,
 } from '@/services/chat'
 import {
+  createKbNode,
   downloadKbSourceFile,
   fetchKnowledgeBases,
   type KnowledgeBaseItem,
@@ -189,6 +191,95 @@ const activeCommand = ref<SlashCommandItem | null>(null)
 const slashCommands = computed(() => buildSlashCommands(allSkills.value))
 const mcpActiveTools = ref<McpDiscoveredTool[]>([])
 const clientToolBusy = ref(false)
+const inlineStepsExpanded = ref(false)
+const expandedUserAttKey = ref<string | null>(null)
+
+// AI 回复「一键存为知识库笔记」弹窗状态
+const saveNoteDialogOpen = ref(false)
+const saveNoteSaving = ref(false)
+const saveNoteForm = ref({
+  kbId: '',
+  title: '',
+  contentMarkdown: '',
+})
+
+interface ParsedUserAttachment {
+  name: string
+  ext: string
+  meta: string
+  excerpt: string
+}
+
+function parseUserMessageWithAttachments(raw: string): {
+  bodyText: string
+  attachments: ParsedUserAttachment[]
+} {
+  const detailsIdx = raw.indexOf('<details><summary>已附带会话临时文档上下文')
+  if (detailsIdx < 0) {
+    return { bodyText: raw, attachments: [] }
+  }
+  const beforeDetails = raw.slice(0, detailsIdx).replace(/\n*(?:📎\s+[^\n]+)+$/g, '').trim()
+  const detailsBody = raw.slice(detailsIdx)
+  const attachments: ParsedUserAttachment[] = []
+  const blockRe = /【会话临时附件：([^（【\n]+?)(?:（([^）]*)）)?】\n([\s\S]*?)(?=\n\n【会话临时附件：|\n*<\/details>|$)/g
+  let m: RegExpExecArray | null
+  while ((m = blockRe.exec(detailsBody)) !== null) {
+    const name = (m[1] || '').trim()
+    const meta = (m[2] || '会话临时').trim()
+    const excerpt = (m[3] || '').trim()
+    attachments.push({
+      name,
+      ext: getFileExt(name) || 'txt',
+      meta,
+      excerpt,
+    })
+  }
+  return {
+    bodyText: beforeDetails || '（附带了会话临时文档）',
+    attachments,
+  }
+}
+
+function toggleUserAttPreview(key: string) {
+  expandedUserAttKey.value = expandedUserAttKey.value === key ? null : key
+}
+
+function openSaveReplyAsNote(msg: ChatMessageItem) {
+  const firstHeading = msg.content.match(/^#+\s+(.+)$/m)?.[1]?.trim()
+  const fallbackTitle = (activeRun.value?.title || activeSession.value?.title || 'AI 学习笔记').slice(0, 48)
+  saveNoteForm.value = {
+    kbId: selectedKbId.value || knowledgeBases.value[0]?.id || '',
+    title: (firstHeading || fallbackTitle).replace(/[*`#]/g, '').slice(0, 60),
+    contentMarkdown: msg.content,
+  }
+  saveNoteDialogOpen.value = true
+}
+
+async function confirmSaveReplyAsNote() {
+  const kbId = saveNoteForm.value.kbId
+  const title = saveNoteForm.value.title.trim()
+  if (!kbId || !title) {
+    ElMessage.warning('请选择目标知识库并填写笔记标题')
+    return
+  }
+  saveNoteSaving.value = true
+  try {
+    await createKbNode(kbId, {
+      nodeType: 'NOTE_DOC',
+      docFormat: 'RICH_TEXT',
+      title,
+      summary: extractMarkdownSummary(saveNoteForm.value.contentMarkdown).slice(0, 220),
+      contentMarkdown: saveNoteForm.value.contentMarkdown,
+    })
+    saveNoteDialogOpen.value = false
+    const kbName = knowledgeBases.value.find((k) => k.id === kbId)?.name || '知识库'
+    ElMessage.success(`已沉淀为《${kbName}》笔记：${title}`)
+  } catch (err) {
+    ElMessage.error(extractApiError(err, '保存笔记失败'))
+  } finally {
+    saveNoteSaving.value = false
+  }
+}
 
 async function refreshMcpActiveTools() {
   const bridge = getDesktopBridge()
@@ -2035,25 +2126,51 @@ onBeforeUnmount(() => {
           <div v-else class="messages-stack">
           <!-- Calm UI 单行折叠 Agent 状态胶囊 + 按需 3 档审批卡 + 产物直达卡 -->
           <div v-if="activeRun" class="agent-inline-banner">
-            <button
-              type="button"
-              class="agent-compact-pill"
-              @click="monitorDrawerOpen = !monitorDrawerOpen"
-            >
-              <span class="agent-pill-status">
-                <Sparkles :size="13" />
-                <span>{{ runStatusLabel(activeRun.status) }}</span>
-              </span>
-              <span class="agent-pill-sep">|</span>
-              <span>已执行 {{ activeRun.steps.length }} 项步骤</span>
-              <span v-if="activeRun.totalLatencyMs > 0" class="agent-pill-meta">
-                · {{ (activeRun.totalLatencyMs / 1000).toFixed(1) }}s
-              </span>
-              <span v-if="activeRun.tokensSavedByCompaction > 0" class="agent-pill-meta">
-                · 压缩省 {{ activeRun.tokensSavedByCompaction }} Tokens
-              </span>
-              <span class="agent-pill-meta">· 点击{{ monitorDrawerOpen ? '收起' : '查看' }}轨迹 ▾</span>
-            </button>
+            <div class="agent-pill-row">
+              <button
+                type="button"
+                class="agent-compact-pill"
+                @click="inlineStepsExpanded = !inlineStepsExpanded"
+              >
+                <span class="agent-pill-status">
+                  <Sparkles :size="13" />
+                  <span>{{ runStatusLabel(activeRun.status) }}</span>
+                </span>
+                <span class="agent-pill-sep">|</span>
+                <span>已执行 {{ activeRun.steps.length }} 项步骤</span>
+                <span v-if="activeRun.totalLatencyMs > 0" class="agent-pill-meta">
+                  · {{ (activeRun.totalLatencyMs / 1000).toFixed(1) }}s
+                </span>
+                <span v-if="activeRun.tokensSavedByCompaction > 0" class="agent-pill-meta">
+                  · 压缩省 {{ activeRun.tokensSavedByCompaction }} Tokens
+                </span>
+                <span class="agent-pill-meta">· {{ inlineStepsExpanded ? '收起步骤 ▴' : '展开步骤 ▾' }}</span>
+              </button>
+              <button
+                type="button"
+                class="agent-drawer-link-btn"
+                @click="monitorDrawerOpen = !monitorDrawerOpen"
+              >
+                {{ monitorDrawerOpen ? '收起监控' : '监控面板 ↗' }}
+              </button>
+            </div>
+
+            <div v-if="inlineStepsExpanded && activeRun.steps.length > 0" class="inline-agent-steps">
+              <div v-for="st in activeRun.steps" :key="st.id" class="ias-row">
+                <span class="ias-num">#{{ st.stepNo }}</span>
+                <div class="ias-body">
+                  <div class="ias-top">
+                    <strong>{{ st.title || st.toolName || st.stepType }}</strong>
+                    <code v-if="st.toolName" class="ias-tool">{{ st.toolName }}</code>
+                    <span class="ias-status" :class="`is-${(st.status || '').toLowerCase()}`">{{ st.status }}</span>
+                    <small v-if="st.latencyMs > 0">{{ st.latencyMs }}ms</small>
+                  </div>
+                  <p v-if="st.outputSummary || st.thoughtSummary" class="ias-desc">
+                    {{ st.outputSummary || st.thoughtSummary }}
+                  </p>
+                </div>
+              </div>
+            </div>
 
             <AgentApprovalCard
               v-if="activeRun.status === 'WAITING_APPROVAL' && activeRun.pendingApproval"
@@ -2155,9 +2272,38 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
-              <!-- 消息正文 -->
+              <!-- 消息正文（用户气泡自动将临时文档上下文渲染为 Codex 风格精美附件芯片） -->
               <div v-if="msg.role === 'user'" class="user-bubble">
-                {{ msg.content }}
+                <template v-if="parseUserMessageWithAttachments(msg.content).attachments.length > 0">
+                  <div class="user-att-chips">
+                    <button
+                      v-for="(att, aIdx) in parseUserMessageWithAttachments(msg.content).attachments"
+                      :key="`${msg.id}-${aIdx}`"
+                      type="button"
+                      class="user-att-chip"
+                      :class="{ 'is-open': expandedUserAttKey === `${msg.id}-${aIdx}` }"
+                      @click="toggleUserAttPreview(`${msg.id}-${aIdx}`)"
+                    >
+                      <DocTypeIcon :ext="att.ext" :size="15" />
+                      <span class="uac-name">{{ att.name }}</span>
+                      <small class="uac-meta">{{ att.meta }}</small>
+                    </button>
+                  </div>
+                  <div
+                    v-for="(att, aIdx) in parseUserMessageWithAttachments(msg.content).attachments"
+                    v-show="expandedUserAttKey === `${msg.id}-${aIdx}`"
+                    :key="`preview-${msg.id}-${aIdx}`"
+                    class="user-att-preview smlos-thin-scroll"
+                  >
+                    {{ att.excerpt }}
+                  </div>
+                  <div class="user-att-body-text">
+                    {{ parseUserMessageWithAttachments(msg.content).bodyText }}
+                  </div>
+                </template>
+                <template v-else>
+                  {{ msg.content }}
+                </template>
               </div>
               <div
                 v-else
@@ -2287,6 +2433,15 @@ onBeforeUnmount(() => {
                     </button>
                     <button
                       type="button"
+                      class="reply-act-btn is-save-note"
+                      :disabled="streaming || knowledgeBases.length === 0"
+                      @click.stop="openSaveReplyAsNote(msg)"
+                    >
+                      <Sparkles :size="13" />
+                      <span>存为笔记</span>
+                    </button>
+                    <button
+                      type="button"
                       class="reply-act-btn"
                       :disabled="streaming"
                       @click.stop="handleRegenerateReply(msgIdx)"
@@ -2364,6 +2519,33 @@ onBeforeUnmount(() => {
       @toggle-memory="handleToggleMemory"
       @delete-memory="handleDeleteMemory"
     />
+    <!-- 一键将 AI 回复存为知识库笔记弹窗 -->
+    <el-dialog
+      v-model="saveNoteDialogOpen"
+      title="存为课程知识库笔记"
+      width="440px"
+      align-center
+      append-to-body
+    >
+      <div style="display: flex; flex-direction: column; gap: 12px">
+        <div>
+          <div style="font-size: 12px; color: var(--color-text-secondary); margin-bottom: 5px">目标课程知识库</div>
+          <el-select v-model="saveNoteForm.kbId" placeholder="选择目标知识库" style="width: 100%">
+            <el-option v-for="kb in knowledgeBases" :key="kb.id" :label="kb.name" :value="kb.id" />
+          </el-select>
+        </div>
+        <div>
+          <div style="font-size: 12px; color: var(--color-text-secondary); margin-bottom: 5px">笔记标题</div>
+          <el-input v-model="saveNoteForm.title" placeholder="请输入课程笔记标题" maxlength="80" />
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="saveNoteDialogOpen = false">取消</el-button>
+        <el-button type="primary" :loading="saveNoteSaving" @click="confirmSaveReplyAsNote">
+          确认存入知识库
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 

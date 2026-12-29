@@ -11,6 +11,7 @@ import '@/styles/themes.css'
 import '@/styles/common.css'
 import '@/styles/dark-overrides.css'
 import '@/styles/global.css'
+import '@/styles/desktop-subpages.css'
 
 import App from './App.vue'
 import { router } from './router'
