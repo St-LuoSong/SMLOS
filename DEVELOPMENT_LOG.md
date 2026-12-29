@@ -70,7 +70,28 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-027` | 全角色 RBAC 越权 E2E、2C 3.5G 云端压测与生产平滑升级 | `REQ-007`~`012` | `all` | `DONE` | **V2 M8 最终收口达成**：6 角色 RBAC E2E 7/7 全过、本地与架构三阶段安全/性能重构落地、云端 2C 3.5G 生产备份与 `V8`~`V15` 迁移演练通过并完成零数据丢失平滑升级（`http://120.26.141.112` 实测通过），已关闭 `ISSUE-006` |
 
+### V3 演进规划 · M9–M11：端云协同极简桌面端 AI Agent（融合最优版）
+| 任务ID | 任务名称 | 关联需求 | 所属模块 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-028` | Agent 控制面数据模型（V16）、3 档审批/断点恢复状态机、成果索引与域内工具执行器 | `REQ-013` / `REQ-014` | `core-java` | `DONE` | Flyway `V16`（5 表 `utf8mb4_0900_ai_ci`）、12 域内真实工具 + RBAC/防考前泄密防线、3 档审批/暂停/失败断点恢复/端侧工具状态机、成果中心与长期记忆 API、Nginx SSE 零缓冲配置（Java `104/104` 全绿） |
+| `TASK-029` | 自研轻量 Agent 推理状态机、双协议 Tool Calling 与上下文压缩引擎 | `REQ-013` / `REQ-014` | `ai-python` | `TODO` | 原生 `tools` + JSON ReAct 降级、65% 阈值压缩、环路/Token 熔断、Step 边界暂停与 Checkpoint 序列化 |
+| `TASK-030` | 融合工作台 UI、工作成果中心、5 预设多主题切换与按需 3-Tab 监控面板 | `REQ-013` / `REQ-014` | `frontend` | `TODO` | `themes.css` 5 主题 + 跟随系统、智学工作台、`/artifacts` 成果中心、3 档人话审批卡、默认收起右侧 3-Tab 监控面板 |
+| `TASK-031` | Electron 极简桌面宿主、4 入口收敛导航与多环境连接 | `REQ-015` | `desktop` / `frontend` | `TODO` | `desktop/` TypeScript + 安全 Preload + 无边框顶栏 + 统一设置弹窗（服务器/多主题/快捷键） |
+| `TASK-032` | Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环 | `REQ-015` | `desktop` / `frontend` / `core-java` | `TODO` | `Alt+Space` 600px 磨砂悬浮条 + `Alt+Shift+A` `desktopCapturer` 截屏 Vision+RAG 解答与归档 |
+| `TASK-033` | 离线 Agent Eval 评测套件与 Windows 便携/安装包构建验收 | `REQ-014` / `REQ-015` | `ai-python` / `desktop` | `TODO` | 25+ 场景评测集（Mock/Live）+ `electron-builder` 便携版/安装包 + 全链路回归 |
+| `TASK-034` | Electron 标准 MCP Host 集成与端云动态工具桥接（Phase 2） | `REQ-016` | `desktop` / `all` | `TODO` | `@modelcontextprotocol/sdk` stdio 托管 + 路径白名单沙箱 + `WAITING_CLIENT_TOOL` 回传 |
+| `TASK-035` | 本地课程目录监听与 SHA-256 去重增量同步（Phase 2） | `REQ-016` | `desktop` / `frontend` | `TODO` | `chokidar` 增量监听去重上传与系统托盘通知 |
+
 ## 2. 已完成任务记录（Changelog）
+
+### 2026-12-29
+
+- **V3 桌面端 AI Agent 架构定标与 `TASK-028` Java 控制面落地（`docs/` & `backend/core-java/` & `deploy/`）**
+  - **规划与架构决策**：新增 [V3_AGENT_DESKTOP_PLAN.md](docs/V3_AGENT_DESKTOP_PLAN.md)，在 `docs/architecture.md` 采纳 `ADR-021`~`025`，在 `docs/requirements.md` 登记 `REQ-013`~`016`，在 `docs/IMPLEMENTATION_PLAN.md` 纳入 `M9`~`M11`（`TASK-028`~`035`）。
+  - **数据模型与 Single Writer 底座（Flyway `V16`）**：新增 `V16__agent_runtime_and_memory.sql`（`agent_run`、`agent_step`、`agent_approval_ticket`、`agent_artifact`、`agent_user_memory`，统一 `utf8mb4_0900_ai_ci`）及对应 5 套实体/Mapper 与 `AgentDtos`。
+  - **12 个域内真实工具与安全护栏**：落地 `AgentToolRegistry`（7 个 Tier-1 只读检索 + 5 个 Tier-2 写/高消耗工具 + 代码级 Tier-3 禁调黑名单 + 人话化审批摘要）与 `AgentToolExecutor`（直连现有知识库/错题/学情/英语/模板组卷服务，严格校验 `requireReadableKb`/`requireEditableKb`，`generate_targeted_exam` 严守零考前答案泄露，写产物自动登记 `agent_artifact`）。
+  - **端云状态机与可观测控制接口**：落地 `AgentRunService`、`AgentArtifactService`、`AgentMemoryService` 与 `AgentController` / `AgentArtifactController` / `AgentMemoryController`；支持 Step 边界暂停（`PAUSED`）、立即终止（`CANCELLED`）、3 档审批（`ONCE`/`TASK_SCOPE`/`ALWAYS_ASK` + 改参/拒绝）、失败稳定点断点续跑（`RETRY_FAILED`）及桌面端/MCP 挂起回传（`WAITING_CLIENT_TOOL`）；同步在 `deploy/nginx/nginx.conf` 与 `deploy/prod/nginx.prod.conf` 放开 Agent SSE 零缓冲路由。
+  - **验收结果**：`mvn -f backend/core-java/pom.xml test` 全量 **104 / 104 通过**（含新增 `AgentControlPlaneServiceTest` 5 项核心状态机、越权与零泄密单测）。
 
 ### 2026-12-18
 

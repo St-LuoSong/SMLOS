@@ -123,7 +123,36 @@
 ### M8：V2 全链路回归、云端性能压测与生产平滑升级（P0 收口）
 - **`TASK-027` 全角色 RBAC 越权 E2E、2C 3.5G 云端资源压测与生产升级**（`REQ-007`~`012`）
   - **依赖**：`TASK-018`~`026`。
-  - **核心验证**：多角色工作组（原库所有者/Owner/Admin/Editor/Viewer/Outsider）覆盖原件直通/审批/预览/导出/统考全矩阵越权 403 测试；2C 3.5G 服务器下 `LibreOffice` 单并发与多格式导出内存峰值监控；5 类原生编辑器双主题与懒加载分包验证；平滑运行 Flyway `V8`~`V11` 与上线。
+  - **核心验证**：多角色工作组（原库所有者/Owner/Admin/Editor/Viewer/Outsider）覆盖原件直通/审批/预览/导出/统考全矩阵越权 403 测试；2C 3.5G 服务器下 `LibreOffice` 单并发与多格式导出内存峰值监控；5 类原生编辑器双主题与懒加载分包验证；平滑运行 Flyway `V8`~`V15` 与上线。（**已达成，V2 M4–M8 全部验收并上线云端生产环境**）
+
+---
+
+## 3.5 V3 演进里程碑路线图（M9 → M11：端云协同桌面 AI Agent，已确认启动）
+
+> [!NOTE]
+> 详细架构拓扑、状态机设计、数据表设计、安全红线与面试亮点请见 [docs/V3_AGENT_DESKTOP_PLAN.md](V3_AGENT_DESKTOP_PLAN.md)。当前已启动 `TASK-028`。
+
+### M9 · Phase 1A：端云 Agent 状态机、双层记忆、工作成果中心与多主题融合工作台（P0）
+- **`TASK-028` Agent 控制面数据模型、3 档审批/断点恢复状态机、成果索引与长期记忆服务**（`REQ-013`、`REQ-014`、`ADR-021`、`ADR-022`）
+  - **模块边界**：`core-java`（Flyway `V16__agent_runtime_and_memory.sql` 含 `agent_run`/`agent_step`/`agent_approval_ticket`/`agent_artifact`/`agent_user_memory`、`AgentRunService`/`AgentController` 含 `/pause`/`/cancel`/`/resume` 审批与失败节点断点恢复、`AgentArtifactController`、`AgentMemoryController`、10+ 域内工具执行器及 RBAC/防泄密单测）。
+- **`TASK-029` 自研轻量 Agent 推理状态机、双协议 Tool Calling 与上下文压缩引擎**（`REQ-013`、`REQ-014`、`ADR-021`、`ADR-022`）
+  - **模块边界**：`ai-python`（`/internal/v1/agent/run` 与 `/resume` SSE 状态机、原生 `tools` + JSON ReAct 降级、单步输出裁剪与 65% 预算自动压缩、Step 边界暂停与稳定点 Checkpoint、步数/环路/Token 熔断及状态迁移单测）。
+- **`TASK-030` 融合工作台 UI、工作成果中心、多主题切换与按需 3-Tab 监控面板**（`REQ-013`、`REQ-014`、`ADR-024`）
+  - **模块边界**：`frontend`（`themes.css` 升级 5 预设多主题切换 + 跟随系统；`AssistantView` 融合为智学工作台含 4 张垂直快捷卡、紧凑最近任务/成果条、单行折叠进度胶囊与 3 档权限人话审批卡；右侧 3-Tab 监控面板 Trace/记忆/任务控制默认收起且展开时左栏自动收窄图标轨；新增 `/artifacts` 工作成果中心复用现有编辑器）。
+
+### M10 · Phase 1B：Electron 极简桌面端、全局悬浮截屏、离线 Eval 与 Windows 打包（P0）
+- **`TASK-031` Electron 极简桌面宿主、4 入口收敛导航与多环境连接**（`REQ-015`、`ADR-023`）
+  - **模块边界**：`desktop/`（Electron + TypeScript 无边框一体化顶栏、安全 Preload Bridge、单实例锁、系统托盘）、`frontend/`（Electron 环境启用 4 入口极简导航壳 `智学工作台`/`知识库`/`工作成果`/`学习空间 ▾` + 最近任务 + 统一「系统设置」弹窗含服务器与多主题切换、自动切 Hash 路由与动态 API BaseURL，Web 端零回归）。
+- **`TASK-032` Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环**（`REQ-015`、`ADR-023`、`ADR-024`）
+  - **模块边界**：`desktop/`（`Alt+Space` 600px 单行磨砂玻璃 Spotlight 悬浮条、`Alt+Shift+A` `desktopCapturer` 区域截屏裁剪）、`frontend/`（`/spotlight` 极简视图与一键归档笔记/生词）、`core-java`（截屏 Vision+RAG 鉴权接入）。
+- **`TASK-033` 离线 Agent Eval 评测套件与 Windows 便携/安装包构建验收**（`REQ-014`、`REQ-015`、`ADR-025`）
+  - **模块边界**：`ai-python/evals/`（25+ 场景评测集、Mock/Live 双模式跑分与 Markdown/JSON 报告输出）、`desktop/`（`electron-builder` 打包 Windows 免装便携版与 NSIS 安装包）、全链路回归与云端同步。
+
+### M11 · Phase 2：标准 MCP 生态与本地课程目录自动同步（P1）
+- **`TASK-034` Electron 标准 MCP Host 集成与端云动态工具桥接**（`REQ-016`、`ADR-023`）
+  - **模块边界**：`desktop/`（`@modelcontextprotocol/sdk` stdio 托管、路径白名单沙箱）、`frontend/`（MCP 服务配置与启停面板）、`core-java` / `ai-python`（动态合并端侧 MCP Schema 与 `WAITING_CLIENT_TOOL` 挂起恢复）。
+- **`TASK-035` 本地课程目录监听与 SHA-256 去重增量同步**（`REQ-016`、`ADR-023`）
+  - **模块边界**：`desktop/`（`chokidar` 文件夹监听、SHA-256 去重上传与系统托盘通知）、`frontend/`（知识库本地同步目录绑定设置）。
 
 ---
 

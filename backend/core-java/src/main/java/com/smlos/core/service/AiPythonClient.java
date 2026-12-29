@@ -173,6 +173,25 @@ public class AiPythonClient {
     }
 
     /**
+     * 调用 ai-python 内部向量混合检索接口（供 Agent 域内检索工具复用，先由 Java 强校验 KB 读权限）。
+     */
+    public JsonNode searchKbVectors(
+            Long kbId,
+            String query,
+            int topK,
+            Map<String, Object> embeddingProvider
+    ) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("kb_id", String.valueOf(kbId));
+        body.put("query", query);
+        body.put("top_k", Math.max(1, Math.min(topK, 12)));
+        if (embeddingProvider != null && !embeddingProvider.isEmpty()) {
+            body.put("embedding_provider", embeddingProvider);
+        }
+        return postInternalJson("/internal/v1/vectors/search", body, Duration.ofSeconds(30));
+    }
+
+    /**
      * 调用 ai-python 内部流式 RAG 问答接口并逐条解析 SSE 事件回调，保持零缓冲透传。
      */
     public void streamRagChat(
@@ -180,10 +199,31 @@ public class AiPythonClient {
             BiConsumer<String, String> onSseEvent,
             BooleanSupplier isCancelled
     ) throws IOException, InterruptedException {
+        streamInternalSse("/internal/v1/rag/chat/stream", payload, Duration.ofSeconds(210), onSseEvent, isCancelled);
+    }
+
+    /**
+     * 调用 ai-python 内部无状态 Agent 单步推理 SSE 接口（TASK-028/029，支持原生 tools 与 JSON ReAct 降级）。
+     */
+    public void streamAgentStep(
+            Map<String, Object> payload,
+            BiConsumer<String, String> onSseEvent,
+            BooleanSupplier isCancelled
+    ) throws IOException, InterruptedException {
+        streamInternalSse("/internal/v1/agent/step/stream", payload, Duration.ofSeconds(210), onSseEvent, isCancelled);
+    }
+
+    private void streamInternalSse(
+            String path,
+            Map<String, Object> payload,
+            Duration timeout,
+            BiConsumer<String, String> onSseEvent,
+            BooleanSupplier isCancelled
+    ) throws IOException, InterruptedException {
         String jsonBody = objectMapper.writeValueAsString(payload);
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(baseUrl() + "/internal/v1/rag/chat/stream"))
-                .timeout(Duration.ofSeconds(210))
+                .uri(URI.create(baseUrl() + path))
+                .timeout(timeout)
                 .header(InternalTokenFilter.HEADER_NAME, internalToken())
                 .header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream")
@@ -199,7 +239,7 @@ public class AiPythonClient {
             try (InputStream in = response.body()) {
                 errBody = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             }
-            throw new IOException("ai-python RAG stream HTTP " + response.statusCode() + ": " + errBody);
+            throw new IOException("ai-python SSE " + path + " HTTP " + response.statusCode() + ": " + errBody);
         }
 
         try (InputStream in = response.body();
