@@ -32,6 +32,20 @@ const desktopBridge = {
   mcpRemoveDir: (dirPath: string) => ipcRenderer.invoke('smlos:mcp-remove-dir', dirPath),
   mcpCallTool: (toolName: string, args?: Record<string, unknown>) =>
     ipcRenderer.invoke('smlos:mcp-call-tool', { toolName, args: args || {} }),
+  syncAuthToken: (token: string | null) => ipcRenderer.invoke('smlos:sync-auth-token', token),
+  watchGetState: () => ipcRenderer.invoke('smlos:watch-get-state'),
+  watchPickDir: () => ipcRenderer.invoke('smlos:watch-pick-dir'),
+  watchAddBinding: (input: { kbId: string; kbName: string; localDir: string; autoStage2?: boolean }) =>
+    ipcRenderer.invoke('smlos:watch-add', input),
+  watchToggleBinding: (bindingId: string, enabled: boolean) =>
+    ipcRenderer.invoke('smlos:watch-toggle', bindingId, enabled),
+  watchRemoveBinding: (bindingId: string) => ipcRenderer.invoke('smlos:watch-remove', bindingId),
+  watchSyncNow: (bindingId: string) => ipcRenderer.invoke('smlos:watch-sync-now', bindingId),
+  onFolderSyncEvent: (cb: (snap: unknown) => void) => {
+    const listener = (_evt: Electron.IpcRendererEvent, snap: unknown) => cb(snap)
+    ipcRenderer.on('smlos:folder-sync-event', listener)
+    return () => ipcRenderer.removeListener('smlos:folder-sync-event', listener)
+  },
   onCapturedImage: (
     cb: (payload: { dataUrl: string; width: number; height: number }) => void,
   ) => {

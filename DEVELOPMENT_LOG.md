@@ -80,11 +80,15 @@
 | `TASK-032` | Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环 | `REQ-015` | `desktop` / `frontend` / `core-java` | `DONE` | `Alt+Space` 650px 磨砂悬浮条（动态撑高 + `Esc` 秒隐）、`Alt+Shift+A` `desktopCapturer` 高分屏区域截屏遮罩、Vision+RAG 解答、3 档审批与一键归档笔记/生词本（`desktop` 与 `frontend` 构建 0 错） |
 | `TASK-033` | 离线 Agent Eval 评测套件与 Windows 便携/安装包构建验收 | `REQ-014` / `REQ-015` | `ai-python` / `desktop` | `DONE` | **M10 收口达成**：28 场景离线 Eval（Mock/Live 双模式，`28/28` 全过，Tool F1 `100%`、安全拦截 `100%`、压缩降幅 `89.9%`，Python `66/66` 全绿）+ `electron-builder` 实机打包 `SMLOS-Portable-3.0.0-x64.exe`（85.13 MB） |
 | `TASK-034` | Electron 标准 MCP Host 集成与端云动态工具桥接（Phase 2） | `REQ-016` | `desktop` / `all` | `DONE` | 接入官方 `@modelcontextprotocol/sdk@1.32.3`（MIT）实现 stdio MCP Host + 目录白名单防穿越沙箱 + 内置本地课件只读 MCP Server + 系统设置管理面板 + `WAITING_CLIENT_TOOL` 端云自动/审批桥接（实测真实 JSON-RPC 握手与 `C:\Windows` 越界拦截通过） |
-| `TASK-035` | 本地课程目录监听与 SHA-256 去重增量同步（Phase 2） | `REQ-016` | `desktop` / `frontend` | `TODO` | `chokidar` 增量监听去重上传与系统托盘通知 |
+| `TASK-035` | 本地课程目录监听与 SHA-256 去重增量同步（Phase 2） | `REQ-016` | `desktop` / `frontend` | `DONE` | **V3 M11 全量收口达成**：`chokidar@4` 实时监听 + 流式 SHA-256 指纹持久化去重 + 内存态 JWT 增量直传 + 系统托盘通知 + 设置中心「课程目录同步」管理与实时流水面板 |
 
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-29
+
+- **`TASK-035` 本地课程目录监听与 SHA-256 去重增量同步落地（`desktop/` & `frontend/`，V3 M11 全量里程碑收口）**
+  - **增量监听与去重引擎（`desktop/src/main/folderWatcher.ts`、`configStore.ts`、`index.ts`、`preload/index.ts`）**：引入 `chokidar@4`（CJS/ESM 双格式）监听绑定的本机课程文件夹（`awaitWriteFinish` 防半写上传），流式计算文件 SHA-256 并持久化已同步指纹表实现零重复上传；通过本地 127.0.0.1 代理 + 内存态 JWT 鉴权直传 `/api/v1/knowledge-bases/{kbId}/files`，完成后发送原生系统托盘通知并向前端广播实时同步流水。
+  - **Token 无感同步与「课程目录同步」面板（`stores/auth.ts`、`services/http.ts`、`DesktopSettingsModal.vue`、`utils/desktop.ts`）**：登录、刷新与登出自动同步内存态 Access Token 至桌面主进程（绝不落盘明文）；在系统设置新增「课程目录同步」Tab，支持选择知识库与本机目录、启停监听、一键全量去重扫描及查看最近同步记录。
 
 - **`TASK-034` Electron 标准 MCP Host 集成、目录白名单沙箱与 `WAITING_CLIENT_TOOL` 端云动态桥接落地（`desktop/` & `frontend/`）**
   - **官方 MCP SDK 托管与防穿越沙箱（`desktop/src/main/mcpHost.ts`、`localStudyMcpServer.ts`、`configStore.ts`）**：引入官方 `@modelcontextprotocol/sdk@1.32.3`（MIT），实现通用 stdio `Client` / `StdioClientTransport` 生命周期管理、进程退出清理、命名空间化工具发现（`mcp__<serverId>__<toolName>`）、写操作风险分级以及递归路径白名单沙箱校验（`validateToolArgsAgainstSandbox`，严防 `../` 越界访问）；随包内置基于 `ELECTRON_RUN_AS_NODE=1` 运行的零配置本地课件只读 Stdio MCP Server（`list_local_study_files` / `read_local_study_text`）。

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -7,6 +7,7 @@ import {
   Cpu,
   FilePlus2,
   FolderOpen,
+  FolderSync,
   Globe,
   Keyboard,
   Monitor,
@@ -23,6 +24,7 @@ import {
   UserCog,
 } from 'lucide-vue-next'
 import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
+import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/services/knowledge'
 import {
   loadAllSkills,
   setSkillEnabledState,
@@ -32,6 +34,7 @@ import {
   getDesktopBridge,
   isElectronDesktop,
   type DesktopMetaInfo,
+  type FolderWatchStateSnapshot,
   type McpHostStateSnapshot,
 } from '@/utils/desktop'
 
@@ -47,7 +50,7 @@ const emit = defineEmits<{
 const router = useRouter()
 const themeStore = useThemeStore()
 const desktopEnv = isElectronDesktop()
-const activeTab = ref<'server' | 'theme' | 'shortcuts' | 'ai' | 'skills' | 'mcp'>('server')
+const activeTab = ref<'server' | 'theme' | 'shortcuts' | 'ai' | 'skills' | 'mcp' | 'sync'>('server')
 
 const meta = ref<DesktopMetaInfo | null>(null)
 const serverPreset = ref<'cloud' | 'local' | 'custom'>('cloud')
@@ -182,6 +185,91 @@ async function handleRemoveMcpDir(dirPath: string) {
   notifyMcpUpdated()
 }
 
+// 本地课程目录监听与 SHA-256 去重增量同步状态（TASK-035）
+const watchState = ref<FolderWatchStateSnapshot>({
+  hasAuthToken: false,
+  bindings: [],
+  recentLogs: [],
+})
+const watchKbs = ref<KnowledgeBaseItem[]>([])
+const selectedWatchKbId = ref('')
+const pickedWatchDir = ref('')
+const watchBusyId = ref<string | null>(null)
+let unsubFolderSync: (() => void) | null = null
+
+async function refreshWatchState() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  try {
+    const [snap, kbs] = await Promise.all([
+      bridge.watchGetState(),
+      fetchKnowledgeBases({ archived: 'active', sortBy: 'lastModifiedAt' }).catch(() => []),
+    ])
+    watchState.value = snap
+    watchKbs.value = kbs
+    if (!selectedWatchKbId.value && kbs.length > 0) {
+      selectedWatchKbId.value = kbs[0]!.id
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function handlePickWatchDir() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  const dir = await bridge.watchPickDir()
+  if (dir) pickedWatchDir.value = dir
+}
+
+async function handleAddFolderWatch() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  if (!selectedWatchKbId.value || !pickedWatchDir.value) {
+    ElMessage.warning('请先选择目标课程知识库与本机监听文件夹')
+    return
+  }
+  const kb = watchKbs.value.find((k) => k.id === selectedWatchKbId.value)
+  watchBusyId.value = '__add__'
+  try {
+    watchState.value = await bridge.watchAddBinding({
+      kbId: selectedWatchKbId.value,
+      kbName: kb?.name || '课程知识库',
+      localDir: pickedWatchDir.value,
+      autoStage2: true,
+    })
+    pickedWatchDir.value = ''
+    ElMessage.success('已开启该课程文件夹实时监听与 SHA-256 去重增量同步')
+  } finally {
+    watchBusyId.value = null
+  }
+}
+
+async function handleToggleFolderWatch(bindingId: string, enabled: boolean) {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  watchState.value = await bridge.watchToggleBinding(bindingId, enabled)
+}
+
+async function handleRemoveFolderWatch(bindingId: string) {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  watchState.value = await bridge.watchRemoveBinding(bindingId)
+  ElMessage.success('已移除目录同步绑定')
+}
+
+async function handleSyncFolderNow(bindingId: string) {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  watchBusyId.value = bindingId
+  try {
+    watchState.value = await bridge.watchSyncNow(bindingId)
+    ElMessage.success('已完成一轮目录 SHA-256 去重扫描同步')
+  } finally {
+    watchBusyId.value = null
+  }
+}
+
 async function refreshSkills(forceReload = false) {
   loadingSkills.value = true
   try {
@@ -245,6 +333,7 @@ watch(
       void loadMeta()
       void refreshSkills(false)
       void refreshMcpState()
+      void refreshWatchState()
     }
   },
 )
@@ -253,6 +342,17 @@ onMounted(() => {
   void loadMeta()
   void refreshSkills(false)
   void refreshMcpState()
+  void refreshWatchState()
+  const bridge = getDesktopBridge()
+  if (bridge) {
+    unsubFolderSync = bridge.onFolderSyncEvent((snap) => {
+      watchState.value = snap
+    })
+  }
+})
+
+onBeforeUnmount(() => {
+  unsubFolderSync?.()
 })
 
 function selectServerPreset(preset: 'cloud' | 'local' | 'custom') {
@@ -358,6 +458,15 @@ function jumpAndClose(path: string) {
         >
           <Plug :size="15" />
           <span>MCP 工具扩展</span>
+        </button>
+        <button
+          type="button"
+          class="ds-nav-item"
+          :class="{ 'is-active': activeTab === 'sync' }"
+          @click="activeTab = 'sync'"
+        >
+          <FolderSync :size="15" />
+          <span>课程目录同步</span>
         </button>
       </nav>
 
@@ -549,7 +658,7 @@ function jumpAndClose(path: string) {
         </template>
 
         <!-- Tab 6: Electron 标准 MCP Host 管理面板（TASK-034） -->
-        <template v-else>
+        <template v-else-if="activeTab === 'mcp'">
           <div class="ds-head-row">
             <h4 class="ds-heading">标准 MCP 工具扩展（Stdio Host）</h4>
             <div v-if="desktopEnv" class="ds-skill-actions">
@@ -697,6 +806,117 @@ function jumpAndClose(path: string) {
                   >
                     <Trash2 :size="12" />
                   </button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </template>
+
+        <!-- Tab 7: 本地课程目录监听与 SHA-256 去重增量同步（TASK-035） -->
+        <template v-else>
+          <div class="ds-head-row">
+            <h4 class="ds-heading">本地课程目录自动同步</h4>
+            <span v-if="desktopEnv" class="ds-skill-src" :class="{ 'is-local': watchState.hasAuthToken }">
+              {{ watchState.hasAuthToken ? '同步凭证就绪' : '待登录后同步' }}
+            </span>
+          </div>
+          <p class="ds-desc">
+            基于 <code>chokidar</code> 监听本机课程文件夹（支持 PDF / DOCX / PPTX / XLSX / MD / TXT / CSV），新增或修改文件自动计算 SHA-256 指纹去重并增量上传至目标知识库，同时弹出系统托盘通知。
+          </p>
+
+          <p v-if="!desktopEnv" class="ds-desc">
+            本机文件系统目录监听仅在 Electron 桌面客户端下可用。
+          </p>
+
+          <template v-else>
+            <div class="ds-mcp-form">
+              <div class="ds-field">
+                <label>目标课程知识库</label>
+                <el-select v-model="selectedWatchKbId" placeholder="选择同步目标知识库" size="small" style="width: 100%">
+                  <el-option v-for="kb in watchKbs" :key="kb.id" :label="kb.name" :value="kb.id" />
+                </el-select>
+              </div>
+              <div class="ds-field">
+                <label>本机监听目录</label>
+                <div class="ds-watch-dir-row">
+                  <input v-model="pickedWatchDir" type="text" readonly placeholder="点击右侧按钮选择本机课程文件夹…" />
+                  <el-button size="small" @click="handlePickWatchDir">
+                    <FolderOpen :size="12" style="margin-right: 4px" /> 选择目录
+                  </el-button>
+                </div>
+              </div>
+              <div class="ds-footer-row" style="margin-top: 0">
+                <span class="ds-version-note">内容相同文件自动按 SHA-256 跳过，零重复解析</span>
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="watchBusyId === '__add__'"
+                  :disabled="!selectedWatchKbId || !pickedWatchDir"
+                  @click="handleAddFolderWatch"
+                >
+                  <Plus :size="12" style="margin-right: 3px" /> 绑定并开启监听
+                </el-button>
+              </div>
+            </div>
+
+            <div class="ds-skill-list smlos-thin-scroll">
+              <div v-if="watchState.bindings.length === 0" class="ds-mcp-placeholder">
+                <FolderSync :size="18" style="color: var(--color-primary)" />
+                <div>
+                  <strong>尚未绑定自动同步目录</strong>
+                  <small>将本机「课件下载」或「课程资料」目录绑定至对应知识库后，今后放入新 PDF/PPT 即可自动解析入库。</small>
+                </div>
+              </div>
+
+              <div v-for="item in watchState.bindings" :key="item.binding.id" class="ds-skill-card">
+                <div class="ds-skill-main">
+                  <div class="ds-skill-top">
+                    <span class="ds-mcp-dot" :class="item.active ? 'is-connected' : 'is-disconnected'" />
+                    <strong>{{ item.binding.kbName }}</strong>
+                    <span class="ds-skill-src" :class="{ 'is-local': item.active }">
+                      {{ item.active ? `监听中 · 已同步 ${item.syncedFileCount} 份` : '已暂停' }}
+                    </span>
+                  </div>
+                  <p class="ds-skill-desc"><code>{{ item.binding.localDir }}</code></p>
+                  <p v-if="item.lastError" class="ds-mcp-err">{{ item.lastError }}</p>
+                </div>
+                <div class="ds-mcp-ops">
+                  <el-switch
+                    :model-value="item.binding.enabled"
+                    size="small"
+                    @change="(v: string | number | boolean) => handleToggleFolderWatch(item.binding.id, Boolean(v))"
+                  />
+                  <button
+                    type="button"
+                    class="ds-mcp-op-btn"
+                    :disabled="watchBusyId === item.binding.id"
+                    title="立即全量扫描去重同步"
+                    @click="handleSyncFolderNow(item.binding.id)"
+                  >
+                    <RefreshCw :size="12" />
+                  </button>
+                  <button
+                    type="button"
+                    class="ds-mcp-op-btn is-del"
+                    title="移除绑定"
+                    @click="handleRemoveFolderWatch(item.binding.id)"
+                  >
+                    <Trash2 :size="12" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="watchState.recentLogs.length > 0" class="ds-mcp-box">
+              <div class="ds-mcp-box-head">
+                <span class="ds-mcp-box-title">最近同步流水</span>
+              </div>
+              <div class="ds-dir-list">
+                <div v-for="lg in watchState.recentLogs.slice(0, 5)" :key="lg.id" class="ds-dir-row">
+                  <span class="ds-dir-path">
+                    <strong>{{ lg.filename }}</strong> · {{ lg.message }}
+                  </span>
+                  <code style="font-size: 10.5px; color: var(--color-text-muted)">{{ lg.sha256Short }}</code>
                 </div>
               </div>
             </div>
@@ -1187,5 +1407,16 @@ function jumpAndClose(path: string) {
 .ds-mcp-op-btn.is-del:hover:not(:disabled) {
   color: var(--color-danger);
   border-color: var(--color-danger);
+}
+
+.ds-watch-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ds-watch-dir-row input {
+  flex: 1;
+  min-width: 0;
 }
 </style>

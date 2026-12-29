@@ -1,5 +1,5 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
-import { getApiBaseUrl } from '@/utils/desktop'
+import { getApiBaseUrl, getDesktopBridge } from '@/utils/desktop'
 
 export interface ApiEnvelope<T> {
   code: number
@@ -34,6 +34,7 @@ async function refreshAccessToken(): Promise<string | null> {
     if (data?.code === 0 && data.data?.accessToken && data.data?.refreshToken) {
       localStorage.setItem(ACCESS_TOKEN_KEY, data.data.accessToken)
       localStorage.setItem(REFRESH_TOKEN_KEY, data.data.refreshToken)
+      void getDesktopBridge()?.syncAuthToken(data.data.accessToken)
       return data.data.accessToken
     }
     return null
@@ -54,6 +55,7 @@ export async function refreshAccessTokenSingleFlight(): Promise<string | null> {
 export function notifyAuthExpired(): void {
   localStorage.removeItem(ACCESS_TOKEN_KEY)
   localStorage.removeItem(REFRESH_TOKEN_KEY)
+  void getDesktopBridge()?.syncAuthToken(null)
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT))
   }

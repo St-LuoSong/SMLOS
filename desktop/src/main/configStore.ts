@@ -14,6 +14,16 @@ export interface McpServerConfig {
   builtinKind?: 'local-study'
 }
 
+export interface FolderWatchBinding {
+  id: string
+  kbId: string
+  kbName: string
+  localDir: string
+  enabled: boolean
+  autoStage2: boolean
+  createdAt: string
+}
+
 export interface DesktopServerConfig {
   serverBaseUrl: string
   preset: 'cloud' | 'local' | 'custom'
@@ -23,6 +33,7 @@ export interface DesktopServerConfig {
   extraSkillDirs?: string[]
   mcpServers?: McpServerConfig[]
   mcpAllowedDirs?: string[]
+  folderWatches?: FolderWatchBinding[]
 }
 
 export const CLOUD_DEFAULT_URL = 'http://120.26.141.112'
@@ -37,6 +48,7 @@ const DEFAULT_CONFIG: DesktopServerConfig = {
   extraSkillDirs: [],
   mcpServers: [],
   mcpAllowedDirs: [],
+  folderWatches: [],
 }
 
 function getConfigFilePath(): string {
@@ -77,6 +89,7 @@ export function loadDesktopConfig(): DesktopServerConfig {
       mcpAllowedDirs: Array.isArray(parsed.mcpAllowedDirs)
         ? parsed.mcpAllowedDirs.map((x) => String(x)).filter(Boolean)
         : [],
+      folderWatches: Array.isArray(parsed.folderWatches) ? parsed.folderWatches : [],
     }
   } catch {
     return { ...DEFAULT_CONFIG }
@@ -118,6 +131,10 @@ export function saveDesktopConfig(patch: Partial<DesktopServerConfig>): DesktopS
       patch.mcpAllowedDirs !== undefined
         ? patch.mcpAllowedDirs.map((x) => String(x)).filter(Boolean)
         : (current.mcpAllowedDirs ?? []),
+    folderWatches:
+      patch.folderWatches !== undefined
+        ? patch.folderWatches
+        : (current.folderWatches ?? []),
   }
   try {
     const file = getConfigFilePath()

@@ -16,6 +16,7 @@ import {
 } from '@/services/auth'
 import { clearAuthorizedImageCache } from '@/services/knowledge'
 import { useThemeStore } from '@/stores/theme'
+import { getDesktopBridge } from '@/utils/desktop'
 
 export const useAuthStore = defineStore('auth', () => {
   const accessToken = ref<string | null>(localStorage.getItem(ACCESS_TOKEN_KEY))
@@ -34,6 +35,7 @@ export const useAuthStore = defineStore('auth', () => {
     initialized.value = true
     localStorage.setItem(ACCESS_TOKEN_KEY, payload.accessToken)
     localStorage.setItem(REFRESH_TOKEN_KEY, payload.refreshToken)
+    void getDesktopBridge()?.syncAuthToken(payload.accessToken)
 
     if (payload.user.themePreference) {
       useThemeStore().applyFromServer(payload.user.themePreference)
@@ -47,6 +49,7 @@ export const useAuthStore = defineStore('auth', () => {
     initialized.value = true
     localStorage.removeItem(ACCESS_TOKEN_KEY)
     localStorage.removeItem(REFRESH_TOKEN_KEY)
+    void getDesktopBridge()?.syncAuthToken(null)
     clearAuthorizedImageCache()
   }
 
@@ -78,6 +81,7 @@ export const useAuthStore = defineStore('auth', () => {
         // 若拦截器完成了无感刷新，重新同步本地最新 token
         accessToken.value = localStorage.getItem(ACCESS_TOKEN_KEY)
         refreshToken.value = localStorage.getItem(REFRESH_TOKEN_KEY)
+        void getDesktopBridge()?.syncAuthToken(accessToken.value)
         setUser(profile)
       } catch {
         clearSession()

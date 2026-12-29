@@ -6,6 +6,19 @@ import { URL } from 'node:url'
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
 import { loadDesktopConfig, normalizeServerUrl, saveDesktopConfig, type DesktopServerConfig, type McpServerConfig } from './configStore'
 import { registerCaptureIpc, startInteractiveRegionCapture } from './capture'
+import {
+  addFolderWatchBinding,
+  broadcastFolderSyncSnapshot,
+  getFolderWatchStateSnapshot,
+  initFolderWatcherRuntime,
+  pickLocalFolderPath,
+  removeFolderWatchBinding,
+  setFolderWatcherAuthToken,
+  shutdownAllFolderWatchers,
+  startAllEnabledFolderWatchers,
+  syncFolderWatchNow,
+  toggleFolderWatchBinding,
+} from './folderWatcher'
 import { startLocalProxyServer, type LocalProxyHandle } from './localProxy'
 import {
   addAndConnectBuiltinStudyServer,
@@ -386,6 +399,28 @@ function registerIpcHandlers(): void {
     (_evt, payload: { toolName: string; args?: Record<string, unknown> }) =>
       callMcpTool(String(payload?.toolName || ''), payload?.args || {}),
   )
+
+  // 本地课程目录监听与 SHA-256 去重增量同步 IPC（TASK-035）
+  ipcMain.handle('smlos:sync-auth-token', (_evt, token: string | null) => {
+    setFolderWatcherAuthToken(token)
+    return true
+  })
+  ipcMain.handle('smlos:watch-get-state', () => getFolderWatchStateSnapshot())
+  ipcMain.handle('smlos:watch-pick-dir', () => pickLocalFolderPath())
+  ipcMain.handle(
+    'smlos:watch-add',
+    (_evt, input: { kbId: string; kbName: string; localDir: string; autoStage2?: boolean }) =>
+      addFolderWatchBinding(input),
+  )
+  ipcMain.handle('smlos:watch-toggle', (_evt, bindingId: string, enabled: boolean) =>
+    toggleFolderWatchBinding(String(bindingId || ''), Boolean(enabled)),
+  )
+  ipcMain.handle('smlos:watch-remove', (_evt, bindingId: string) =>
+    removeFolderWatchBinding(String(bindingId || '')),
+  )
+  ipcMain.handle('smlos:watch-sync-now', (_evt, bindingId: string) =>
+    syncFolderWatchNow(String(bindingId || '')),
+  )
 }
 
 app.on('second-instance', () => {
@@ -409,7 +444,10 @@ app.whenReady().then(async () => {
   mainWindow = createMainWindow(entryUrl)
   setupTray()
   registerGlobalShortcuts(config)
+  const watchApiOrigin = proxyHandle ? proxyHandle.origin : config.serverBaseUrl
+  initFolderWatcherRuntime(watchApiOrigin, (snap) => broadcastFolderSyncSnapshot(mainWindow, snap))
   void autoConnectEnabledMcpServers()
+  void startAllEnabledFolderWatchers()
 })
 
 app.on('will-quit', () => {
@@ -419,6 +457,7 @@ app.on('will-quit', () => {
 
 app.on('before-quit', async () => {
   isQuitting = true
+  await shutdownAllFolderWatchers()
   await shutdownAllMcpServers()
   if (proxyHandle) {
     await proxyHandle.close()

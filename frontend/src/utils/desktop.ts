@@ -83,6 +83,41 @@ export interface McpToolExecutionResult {
   latencyMs: number
 }
 
+export interface FolderWatchBinding {
+  id: string
+  kbId: string
+  kbName: string
+  localDir: string
+  enabled: boolean
+  autoStage2: boolean
+  createdAt: string
+}
+
+export interface FolderSyncLogEntry {
+  id: string
+  bindingId: string
+  kbName: string
+  filename: string
+  sha256Short: string
+  status: 'uploaded' | 'skipped_dup' | 'error' | 'waiting_auth'
+  message: string
+  timestamp: string
+}
+
+export interface FolderWatchRuntimeInfo {
+  binding: FolderWatchBinding
+  active: boolean
+  syncedFileCount: number
+  lastSyncAt: string | null
+  lastError: string | null
+}
+
+export interface FolderWatchStateSnapshot {
+  hasAuthToken: boolean
+  bindings: FolderWatchRuntimeInfo[]
+  recentLogs: FolderSyncLogEntry[]
+}
+
 export interface SmlosDesktopBridge {
   getMeta: () => Promise<DesktopMetaInfo>
   setServerConfig: (patch: Partial<DesktopServerConfig>) => Promise<DesktopServerConfig>
@@ -113,6 +148,19 @@ export interface SmlosDesktopBridge {
     toolName: string,
     args?: Record<string, unknown>,
   ) => Promise<McpToolExecutionResult>
+  syncAuthToken: (token: string | null) => Promise<boolean>
+  watchGetState: () => Promise<FolderWatchStateSnapshot>
+  watchPickDir: () => Promise<string | null>
+  watchAddBinding: (input: {
+    kbId: string
+    kbName: string
+    localDir: string
+    autoStage2?: boolean
+  }) => Promise<FolderWatchStateSnapshot>
+  watchToggleBinding: (bindingId: string, enabled: boolean) => Promise<FolderWatchStateSnapshot>
+  watchRemoveBinding: (bindingId: string) => Promise<FolderWatchStateSnapshot>
+  watchSyncNow: (bindingId: string) => Promise<FolderWatchStateSnapshot>
+  onFolderSyncEvent: (cb: (snap: FolderWatchStateSnapshot) => void) => () => void
   onCapturedImage: (cb: (payload: { dataUrl: string; width: number; height: number }) => void) => () => void
   onNavigateMain: (cb: (routePath: string) => void) => () => void
 }
