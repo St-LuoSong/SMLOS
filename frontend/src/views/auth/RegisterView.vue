@@ -104,6 +104,7 @@ async function handleSubmit() {
       ref="formRef"
       :model="form"
       :rules="rules"
+      :hide-required-asterisk="true"
       label-position="top"
       size="large"
       class="register-form"

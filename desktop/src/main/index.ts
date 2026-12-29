@@ -49,10 +49,10 @@ function resolveTrayIcon(): Electron.NativeImage {
 
 function createMainWindow(entryUrl: string): BrowserWindow {
   const win = new BrowserWindow({
-    width: 460,
-    height: 610,
-    minWidth: 420,
-    minHeight: 540,
+    width: 420,
+    height: 540,
+    minWidth: 400,
+    minHeight: 500,
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#f8f8fc',
@@ -108,8 +108,8 @@ function applyWindowMode(mode: 'auth' | 'workspace'): void {
   if (mode === 'auth') {
     if (mainWindow.isMaximized()) mainWindow.unmaximize()
     mainWindow.setResizable(true)
-    mainWindow.setMinimumSize(420, 540)
-    mainWindow.setSize(460, 610, true)
+    mainWindow.setMinimumSize(400, 500)
+    mainWindow.setSize(420, 540, true)
     mainWindow.center()
     mainWindow.setResizable(false)
   } else {
