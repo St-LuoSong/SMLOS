@@ -233,8 +233,8 @@ async function loadPptxNative(blob: Blob, token: number) {
 
 async function loadPdfAsSlides(blob: Blob, token: number) {
   const [pdfjs, workerMod] = await Promise.all([
-    import('pdfjs-dist'),
-    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    import('pdfjs-dist/legacy/build/pdf.mjs'),
+    import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
   ])
   if (token !== loadToken) return
   pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default

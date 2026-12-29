@@ -1262,31 +1262,44 @@ function handlePasteCapture(e: ClipboardEvent) {
   --el-border-color: var(--color-border);
   --el-text-color-primary: var(--color-text);
   --el-text-color-placeholder: var(--color-text-muted);
-}
-
-.smlos-xsender :deep(.el-sender) {
-  border-radius: 18px !important;
+  border-radius: 24px !important;
   background: var(--color-surface) !important;
   border: 1px solid var(--color-border) !important;
   box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05) !important;
+  overflow: hidden;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
-.smlos-xsender :deep(.el-sender:focus-within) {
+.smlos-xsender:focus-within {
   border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border)) !important;
   box-shadow: 0 6px 24px color-mix(in srgb, var(--color-primary) 12%, transparent) !important;
 }
 
-.smlos-xsender :deep(.el-sender-content) {
-  padding: 12px 14px 8px !important;
+.smlos-xsender::after,
+.smlos-xsender :deep(.elx-x-sender),
+.smlos-xsender :deep(.elx-x-sender::after) {
+  border-radius: 24px !important;
 }
 
-.smlos-xsender :deep(.chat-input),
+.smlos-xsender :deep(.elx-x-sender__content) {
+  padding: 10px 14px 8px !important;
+}
+
+.smlos-xsender :deep(.chat-rich-text),
 .smlos-xsender :deep([contenteditable]) {
   color: var(--color-text) !important;
   font-size: 14.5px !important;
   line-height: 1.6 !important;
   min-height: 44px;
+}
+
+.smlos-xsender :deep(.chat-rich-text::-webkit-scrollbar-track) {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.smlos-xsender :deep(.chat-placeholder-wrap) {
+  font-weight: 400 !important;
 }
 
 .xs-spin {

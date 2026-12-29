@@ -277,8 +277,8 @@ function setThumbCanvasRef(pageNo: number, el: unknown) {
 async function ensurePdfjsLoaded() {
   if (pdfModuleRef.value) return pdfModuleRef.value
   const [pdfjs, workerMod] = await Promise.all([
-    import('pdfjs-dist'),
-    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    import('pdfjs-dist/legacy/build/pdf.mjs'),
+    import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
     import('pdfjs-dist/web/pdf_viewer.css'),
   ])
   pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default

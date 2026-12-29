@@ -65,8 +65,8 @@ function readImageDataUrl(file: File): Promise<{ dataUrl: string; width: number;
 
 async function extractPdfText(file: File): Promise<{ text: string; metaLabel: string }> {
   const [pdfjsLib, workerUrlMod] = await Promise.all([
-    import('pdfjs-dist'),
-    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    import('pdfjs-dist/legacy/build/pdf.mjs'),
+    import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
   ])
   if (pdfjsLib.GlobalWorkerOptions) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrlMod.default
