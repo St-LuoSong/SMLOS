@@ -1,0 +1,39 @@
+appId: com.smlos.desktop
+productName: SMLOS
+copyright: Copyright © 2026 SMLOS
+asar: true
+
+directories:
+  output: release
+  buildResources: resources
+
+files:
+  - dist/**/*
+  - package.json
+
+extraResources:
+  - from: ../frontend/dist
+    to: frontend-dist
+  - from: resources
+    to: resources
+
+win:
+  icon: resources/icon.ico
+  target:
+    - target: portable
+      arch:
+        - x64
+    - target: nsis
+      arch:
+        - x64
+
+portable:
+  artifactName: SMLOS-Portable-${version}-x64.exe
+
+nsis:
+  artifactName: SMLOS-Setup-${version}-x64.exe
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: SMLOS 智学助手

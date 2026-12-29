@@ -41,18 +41,30 @@ function resolveFrontendDistDir(): string {
 }
 
 function resolveAppIcon(): Electron.NativeImage | undefined {
-  const iconPng = path.resolve(__dirname, '../../resources/icon.png')
-  if (fs.existsSync(iconPng)) {
-    return nativeImage.createFromPath(iconPng)
+  const candidates = app.isPackaged
+    ? [
+        path.join(process.resourcesPath, 'resources', 'icon.png'),
+        path.join(process.resourcesPath, 'icon.png'),
+      ]
+    : [path.resolve(__dirname, '../../resources/icon.png')]
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return nativeImage.createFromPath(p)
+    }
   }
   return undefined
 }
 
 function resolveTrayIcon(): Electron.NativeImage {
-  const candidates = [
-    path.resolve(__dirname, '../../resources/icon.png'),
-    path.resolve(__dirname, '../../../frontend/src/assets/doc-icons/mindmap.png'),
-  ]
+  const candidates = app.isPackaged
+    ? [
+        path.join(process.resourcesPath, 'resources', 'icon.png'),
+        path.join(process.resourcesPath, 'icon.png'),
+      ]
+    : [
+        path.resolve(__dirname, '../../resources/icon.png'),
+        path.resolve(__dirname, '../../../frontend/src/assets/doc-icons/mindmap.png'),
+      ]
   for (const p of candidates) {
     if (fs.existsSync(p)) {
       return nativeImage.createFromPath(p).resize({ width: 18, height: 18 })

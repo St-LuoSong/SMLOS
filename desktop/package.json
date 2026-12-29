@@ -8,7 +8,10 @@
     "type-check": "tsc --noEmit",
     "build": "tsc -p tsconfig.json",
     "start": "npm run build && electron .",
-    "dev": "npm run build && electron ."
+    "dev": "npm run build && electron .",
+    "pack:dir": "npm run build && electron-builder --config electron-builder.yml --dir",
+    "pack:portable": "npm run build && electron-builder --config electron-builder.yml --win portable",
+    "pack:win": "npm run build && electron-builder --config electron-builder.yml --win portable nsis"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

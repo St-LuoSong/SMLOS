@@ -78,13 +78,19 @@
 | `TASK-030` | 融合工作台 UI、工作成果中心、5 预设多主题切换与按需 3-Tab 监控面板 | `REQ-013` / `REQ-014` | `frontend` | `DONE` | **M9 收口达成**：`themes.css` 5 套浅/深预设主题 + 顶栏色板切换、`agent.ts` 全事件 SSE 服务、双模式智学工作台、3 档人话审批卡、默认收起右侧 3-Tab 监控面板（展开自动隐左栏）及 `/artifacts` 工作成果中心（前端 `vue-tsc` + `vite build` 0 错误通过） |
 | `TASK-031` | Electron 极简桌面宿主、4 入口收敛导航与多环境连接 | `REQ-015` | `desktop` / `frontend` | `DONE` | `desktop/` TypeScript + 安全 Preload + `127.0.0.1` 零缓冲静态/反向代理 + 单实例锁/系统托盘 + 无边框顶栏 + 4 入口桌面壳 + 5-Tab 统一设置弹窗（`desktop` 与 `frontend` 构建均 0 错误） |
 | `TASK-032` | Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环 | `REQ-015` | `desktop` / `frontend` / `core-java` | `DONE` | `Alt+Space` 650px 磨砂悬浮条（动态撑高 + `Esc` 秒隐）、`Alt+Shift+A` `desktopCapturer` 高分屏区域截屏遮罩、Vision+RAG 解答、3 档审批与一键归档笔记/生词本（`desktop` 与 `frontend` 构建 0 错） |
-| `TASK-033` | 离线 Agent Eval 评测套件与 Windows 便携/安装包构建验收 | `REQ-014` / `REQ-015` | `ai-python` / `desktop` | `TODO` | 25+ 场景评测集（Mock/Live）+ `electron-builder` 便携版/安装包 + 全链路回归 |
+| `TASK-033` | 离线 Agent Eval 评测套件与 Windows 便携/安装包构建验收 | `REQ-014` / `REQ-015` | `ai-python` / `desktop` | `DONE` | **M10 收口达成**：28 场景离线 Eval（Mock/Live 双模式，`28/28` 全过，Tool F1 `100%`、安全拦截 `100%`、压缩降幅 `89.9%`，Python `66/66` 全绿）+ `electron-builder` 实机打包 `SMLOS-Portable-3.0.0-x64.exe`（85.13 MB） |
 | `TASK-034` | Electron 标准 MCP Host 集成与端云动态工具桥接（Phase 2） | `REQ-016` | `desktop` / `all` | `TODO` | `@modelcontextprotocol/sdk` stdio 托管 + 路径白名单沙箱 + `WAITING_CLIENT_TOOL` 回传 |
 | `TASK-035` | 本地课程目录监听与 SHA-256 去重增量同步（Phase 2） | `REQ-016` | `desktop` / `frontend` | `TODO` | `chokidar` 增量监听去重上传与系统托盘通知 |
 
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-29
+
+- **`TASK-033` 离线 Agent Eval 评测套件与 Windows 免装便携版打包收口（`ai-python/` & `desktop/`，M10 里程碑达成）**
+  - **28 场景离线 Agent 评测套件（`backend/ai-python/evals/`、`ADR-025`）**：落地 `scenarios.json`（覆盖工具路由与参数 8 例、跨模块多步闭环 6 例、HITL 与考前防泄密/SKILL 安全红线 6 例、引用忠实度 4 例、65% 上下文压缩与环路熔断 4 例）、`run_agent_eval.py`（支持 `--mode mock|live` 真实驱动 `agent_engine.stream_agent_step` 与 `agent_context`，自动输出 `evals/reports/latest.md` 与 `latest.json`）及 CI 回归单测 `tests/test_agent_eval.py`。
+  - **实测基线结果**：`python -m evals.run_agent_eval --mode mock` **28 / 28 通过**（Tool F1 `100.0%`、多步闭环 `100.0%`、安全/防泄密拦截 `100.0%`、引用覆核 `100.0%`、上下文压缩平均 Token 降幅 `89.9%`、零死循环、P50 `0.15ms` / P95 `1.72ms`）；`pytest backend/ai-python/tests -q` 全量 **66 / 66 通过**。
+  - **Windows 桌面应用打包（`desktop/electron-builder.yml`、`package.json`、`main/index.ts`）**：修复打包态 `process.resourcesPath` 图标解析路径，配置 `extraResources` 内嵌 `frontend/dist` 与 `resources/icon.png`/`icon.ico`，定义 `portable` + `nsis` 双目标并执行 `npm --prefix desktop run pack:portable` 实机产出 `desktop/release/SMLOS-Portable-3.0.0-x64.exe`（**85.13 MB**，已核验内嵌前端产物与 Prism S-Folio 图标均就绪，`release/` 目录保持 gitignore）。
+  - **文档同步**：更新 `docs/architecture.md`（`ADR-025` 标为已落地）、`docs/GITHUB_REUSE_RESEARCH.md`（补录 V3 MIT/Apache-2.0 复用矩阵）、`docs/V3_AGENT_DESKTOP_PLAN.md`（填入真实评测基线）。
 
 - **对话框纯会话级附件（Codex 风格上方托盘）与 `@` 知识库自动联想重构（`frontend/` & `backend/`）**
   - **纯会话隔离，严禁误入知识库（`sessionAttachmentExtractor.ts`、`AgentComposer.vue`、`AssistantView.vue`）**：彻底移除对话框内的知识库直传与目标选择弹窗；对话区 `+` 上传、拖拽与 `Ctrl+V` 贴图全部复用前端已安装的 `pdfjs-dist` / `mammoth` / `jszip` / `exceljs` 与 `File.text()` 在本地轻量提取临时上下文（总预算控在 6200 字兼容老版云端），以 Codex 风格卡片陈列在输入框正上方，仅随当轮消息留存在当前会话记录中，绝不污染课程知识库。
