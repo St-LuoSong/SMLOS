@@ -77,7 +77,7 @@
 | `TASK-029` | 自研轻量 Agent 推理状态机、双协议 Tool Calling 与上下文压缩引擎 | `REQ-013` / `REQ-014` | `ai-python` | `DONE` | 原生 `tools` + JSON ReAct 自动降级（带 1 次自纠正重试）、65% 预算摘要压缩（保引用锚点）、重复工具环路熔断、截屏多模态注入与记忆候选安全剥离（Python `64/64` 全绿） |
 | `TASK-030` | 融合工作台 UI、工作成果中心、5 预设多主题切换与按需 3-Tab 监控面板 | `REQ-013` / `REQ-014` | `frontend` | `DONE` | **M9 收口达成**：`themes.css` 5 套浅/深预设主题 + 顶栏色板切换、`agent.ts` 全事件 SSE 服务、双模式智学工作台、3 档人话审批卡、默认收起右侧 3-Tab 监控面板（展开自动隐左栏）及 `/artifacts` 工作成果中心（前端 `vue-tsc` + `vite build` 0 错误通过） |
 | `TASK-031` | Electron 极简桌面宿主、4 入口收敛导航与多环境连接 | `REQ-015` | `desktop` / `frontend` | `DONE` | `desktop/` TypeScript + 安全 Preload + `127.0.0.1` 零缓冲静态/反向代理 + 单实例锁/系统托盘 + 无边框顶栏 + 4 入口桌面壳 + 5-Tab 统一设置弹窗（`desktop` 与 `frontend` 构建均 0 错误） |
-| `TASK-032` | Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环 | `REQ-015` | `desktop` / `frontend` / `core-java` | `TODO` | `Alt+Space` 600px 磨砂悬浮条 + `Alt+Shift+A` `desktopCapturer` 截屏 Vision+RAG 解答与归档 |
+| `TASK-032` | Raycast 风全局悬浮伴学条与区域截屏问 AI 闭环 | `REQ-015` | `desktop` / `frontend` / `core-java` | `DONE` | `Alt+Space` 650px 磨砂悬浮条（动态撑高 + `Esc` 秒隐）、`Alt+Shift+A` `desktopCapturer` 高分屏区域截屏遮罩、Vision+RAG 解答、3 档审批与一键归档笔记/生词本（`desktop` 与 `frontend` 构建 0 错） |
 | `TASK-033` | 离线 Agent Eval 评测套件与 Windows 便携/安装包构建验收 | `REQ-014` / `REQ-015` | `ai-python` / `desktop` | `TODO` | 25+ 场景评测集（Mock/Live）+ `electron-builder` 便携版/安装包 + 全链路回归 |
 | `TASK-034` | Electron 标准 MCP Host 集成与端云动态工具桥接（Phase 2） | `REQ-016` | `desktop` / `all` | `TODO` | `@modelcontextprotocol/sdk` stdio 托管 + 路径白名单沙箱 + `WAITING_CLIENT_TOOL` 回传 |
 | `TASK-035` | 本地课程目录监听与 SHA-256 去重增量同步（Phase 2） | `REQ-016` | `desktop` / `frontend` | `TODO` | `chokidar` 增量监听去重上传与系统托盘通知 |
@@ -85,6 +85,11 @@
 ## 2. 已完成任务记录（Changelog）
 
 ### 2026-12-29
+
+- **`TASK-032` Raycast 风全局悬浮伴学条与跨应用区域截屏问 AI 闭环落地（`desktop/` & `frontend/`）**
+  - **跨应用高分屏区域截屏与悬浮伴学窗（`desktop/src/main/capture.ts`、`spotlight.ts`、`index.ts`）**：利用 Electron `desktopCapturer` 按屏幕真实 `scaleFactor` 抓屏并弹出全屏无边框选区遮罩（实时尺寸提示 + `Esc` 取消 + 离屏 Canvas 精确裁剪，零原生 C++ 依赖）；落地 650px 透明磨砂 `Spotlight` 悬浮窗（支持随内容动态调高与托盘/全局快捷键 `Alt+Space` / `Alt+Shift+A` 唤起，配置变更实时重注册快捷键）。
+  - **悬浮伴学视图与主窗截屏接入（`frontend/src/views/desktop/SpotlightView.vue`、`router/index.ts`、`AssistantView.vue`）**：新增独立轻路由 `/spotlight`，支持截屏缩略图预览、关联知识库、Vision+RAG 流式解析、内嵌 3 档审批卡以及一键「存入课程笔记 / 提取生词入词本 / 在主窗口展开」；主工作台输入框同步增加桌面态「✂ 截屏」入口。
+  - **验收结果**：`npm --prefix desktop run build`（1.5s）与 `npm --prefix frontend run build`（严格 `vue-tsc` + `vite build`）均 **0 错误通过**。
 
 - **Desktop-First 原生 UI 全面换代：紧凑登录小窗、单一左栏融合与全出血无套框智学工作台（`desktop/` & `frontend/`）**
   - **紧凑原生登录窗与窗口自动缩放（`desktop/src/main/index.ts`、`preload/index.ts`、`AuthLayout.vue`、`LoginView.vue`）**：新增 `smlos:set-window-mode`（`auth` `460×610` 固定居中紧凑窗 ↔ `workspace` `1280×820` 可缩放主窗）与 `smlos:ping-server` 连通探测；登录/注册页配备原生可拖拽顶栏、最小化/关闭直接退出按钮、登录前「云端/本地/自定义」服务器直切与 5 主题色点快切，彻底告别旧版网页双栏营销登录页。

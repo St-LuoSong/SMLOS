@@ -11,6 +11,7 @@ const desktopBridge = {
   pingServer: (url?: string) => ipcRenderer.invoke('smlos:ping-server', url),
   openSpotlight: () => ipcRenderer.invoke('smlos:open-spotlight'),
   hideSpotlight: () => ipcRenderer.invoke('smlos:hide-spotlight'),
+  resizeSpotlight: (height: number) => ipcRenderer.invoke('smlos:resize-spotlight', height),
   focusMainWindow: (routePath?: string) => ipcRenderer.invoke('smlos:focus-main', routePath),
   startRegionCapture: () => ipcRenderer.invoke('smlos:start-region-capture'),
   onCapturedImage: (

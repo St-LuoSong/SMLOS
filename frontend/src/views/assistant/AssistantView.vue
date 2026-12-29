@@ -23,6 +23,7 @@ import {
   Lock,
   PenTool,
   RotateCcw,
+  Scissors,
   Send,
   Sparkles,
   Square,
@@ -73,6 +74,7 @@ import { consumePendingAutoPrompt } from '@/services/mistakes'
 import { useAppStore } from '@/stores/app'
 import { useThemeStore } from '@/stores/theme'
 import { useWorkspaceNavStore } from '@/stores/workspaceNav'
+import { getDesktopBridge, isElectronDesktop } from '@/utils/desktop'
 import { extractMarkdownSummary, renderSafeMarkdown } from '@/utils/markdown'
 
 interface ScenarioCard {
@@ -167,6 +169,21 @@ const recentRuns = ref<AgentRunSummary[]>([])
 const recentArtifacts = ref<AgentArtifactItem[]>([])
 const learnerMemories = ref<AgentMemoryItem[]>([])
 const agentApprovalBusy = ref(false)
+const desktopEnv = isElectronDesktop()
+const pendingScreenshot = ref<{ dataUrl: string; width: number; height: number } | null>(null)
+
+async function handleMainRegionCapture() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  const res = await bridge.startRegionCapture()
+  if (res) {
+    pendingScreenshot.value = res
+    workspaceMode.value = 'agent'
+    if (!inputText.value.trim()) {
+      inputText.value = '请结合知识库解析这张截屏中的公式、概念或报错，并给出清晰要点'
+    }
+  }
+}
 
 let abortController: AbortController | null = null
 
@@ -797,15 +814,18 @@ async function handleSendAgentRun(text: string, sid: string) {
 
   streaming.value = true
   abortController = new AbortController()
+  const shot = pendingScreenshot.value?.dataUrl || null
+  pendingScreenshot.value = null
   try {
     await streamCreateAgentRun(
       {
         sessionId: sid,
         kbId: selectedKbId.value || null,
         providerId: selectedProviderId.value || null,
-        mode: 'AGENT',
+        mode: shot ? 'SPOTLIGHT_CAPTURE' : 'AGENT',
         goalText: text,
         maxSteps: 8,
+        screenshotBase64: shot,
       },
       buildAgentStreamHandlers(tempAssistantId),
     )
@@ -1978,6 +1998,24 @@ onBeforeUnmount(() => {
       <!-- 底部圆角悬浮智能任务输入框（所有模式/@知识库/模型控件统一收纳于此，彻底告别顶部堆叠栏） -->
       <footer class="composer-wrap">
         <div class="composer-card">
+          <div v-if="pendingScreenshot" style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px">
+            <img
+              :src="pendingScreenshot.dataUrl"
+              alt="待解析截屏"
+              style="height: 44px; border-radius: 7px; border: 1px solid var(--color-border)"
+            />
+            <span style="font-size: 12px; color: var(--color-text-secondary)">
+              已捕获截屏 ({{ pendingScreenshot.width }}×{{ pendingScreenshot.height }})
+            </span>
+            <button
+              type="button"
+              class="clear-node-btn"
+              title="移除截屏"
+              @click="pendingScreenshot = null"
+            >
+              <X :size="13" />
+            </button>
+          </div>
           <textarea
             v-model="inputText"
             class="composer-input"
@@ -2073,6 +2111,18 @@ onBeforeUnmount(() => {
               >
                 <Lock :size="12" />
                 <span>{{ strictKbMode ? '仅知识库' : '允许补充' }}</span>
+              </button>
+
+              <button
+                v-if="desktopEnv"
+                type="button"
+                class="mini-switch-pill"
+                :disabled="streaming"
+                title="区域截屏问 AI (Alt+Shift+A)"
+                @click="handleMainRegionCapture"
+              >
+                <Scissors :size="12" />
+                <span>截屏</span>
               </button>
             </div>
 

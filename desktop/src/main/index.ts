@@ -3,9 +3,18 @@ import http from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
 import { URL } from 'node:url'
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
 import { loadDesktopConfig, normalizeServerUrl, saveDesktopConfig, type DesktopServerConfig } from './configStore'
+import { registerCaptureIpc, startInteractiveRegionCapture } from './capture'
 import { startLocalProxyServer, type LocalProxyHandle } from './localProxy'
+import {
+  destroySpotlightWindow,
+  hideSpotlightWindow,
+  initSpotlightOrigin,
+  resizeSpotlightWindow,
+  showSpotlightWindow,
+  toggleSpotlightWindow,
+} from './spotlight'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -168,6 +177,16 @@ function setupTray(): void {
       click: () => showMainWindow('/assistant'),
     },
     {
+      label: '全局悬浮伴学条 (Alt+Space)',
+      click: () => toggleSpotlightWindow(),
+    },
+    {
+      label: '区域截屏问 AI (Alt+Shift+A)',
+      click: () => {
+        void triggerRegionCaptureIntoSpotlight()
+      },
+    },
+    {
       label: '工作成果中心',
       click: () => showMainWindow('/artifacts'),
     },
@@ -194,7 +213,39 @@ function showMainWindow(routePath?: string): void {
   }
 }
 
+async function triggerRegionCaptureIntoSpotlight(): Promise<void> {
+  hideSpotlightWindow()
+  const captured = await startInteractiveRegionCapture()
+  if (captured) {
+    showSpotlightWindow(captured)
+  }
+}
+
+function registerGlobalShortcuts(config: DesktopServerConfig): void {
+  globalShortcut.unregisterAll()
+  try {
+    if (config.spotlightShortcut) {
+      globalShortcut.register(config.spotlightShortcut, () => {
+        toggleSpotlightWindow()
+      })
+    }
+  } catch {
+    // 快捷键可能被系统其他程序占用，静默降级不崩溃
+  }
+  try {
+    if (config.captureShortcut) {
+      globalShortcut.register(config.captureShortcut, () => {
+        void triggerRegionCaptureIntoSpotlight()
+      })
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function registerIpcHandlers(): void {
+  registerCaptureIpc()
+
   ipcMain.handle('smlos:get-meta', () => {
     return {
       platform: process.platform,
@@ -210,6 +261,7 @@ function registerIpcHandlers(): void {
     if (proxyHandle) {
       proxyHandle.setUpstreamBaseUrl(saved.serverBaseUrl)
     }
+    registerGlobalShortcuts(saved)
     return saved
   })
 
@@ -245,14 +297,19 @@ function registerIpcHandlers(): void {
     showMainWindow(routePath)
   })
 
-  // TASK-032 预留：Spotlight 与区域截屏 IPC 将在下一任务挂载真实窗口
   ipcMain.handle('smlos:open-spotlight', () => {
-    showMainWindow('/assistant')
+    showSpotlightWindow()
   })
   ipcMain.handle('smlos:hide-spotlight', () => {
-    // noop until TASK-032 spotlight window
+    hideSpotlightWindow()
   })
-  ipcMain.handle('smlos:start-region-capture', () => null)
+  ipcMain.handle('smlos:resize-spotlight', (_evt, height: number) => {
+    resizeSpotlightWindow(typeof height === 'number' ? height : 180)
+  })
+  ipcMain.handle('smlos:start-region-capture', async () => {
+    hideSpotlightWindow()
+    return startInteractiveRegionCapture()
+  })
 }
 
 app.on('second-instance', () => {
@@ -265,14 +322,22 @@ app.whenReady().then(async () => {
   let entryUrl: string
   if (devUrl) {
     entryUrl = devUrl
+    initSpotlightOrigin(devUrl)
   } else {
     proxyHandle = await startLocalProxyServer(resolveFrontendDistDir(), config.serverBaseUrl)
     entryUrl = `${proxyHandle.origin}/assistant`
+    initSpotlightOrigin(proxyHandle.origin)
   }
 
   registerIpcHandlers()
   mainWindow = createMainWindow(entryUrl)
   setupTray()
+  registerGlobalShortcuts(config)
+})
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
+  destroySpotlightWindow()
 })
 
 app.on('before-quit', async () => {

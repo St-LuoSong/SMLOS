@@ -26,6 +26,7 @@ export interface SmlosDesktopBridge {
   pingServer: (url?: string) => Promise<{ ok: boolean; latencyMs: number; message: string }>
   openSpotlight: () => Promise<void>
   hideSpotlight: () => Promise<void>
+  resizeSpotlight: (height: number) => Promise<void>
   focusMainWindow: (routePath?: string) => Promise<void>
   startRegionCapture: () => Promise<{ dataUrl: string; width: number; height: number } | null>
   onCapturedImage: (cb: (payload: { dataUrl: string; width: number; height: number }) => void) => () => void

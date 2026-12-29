@@ -18,6 +18,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '注册', public: true },
   },
   {
+    path: '/spotlight',
+    name: 'spotlight',
+    component: () => import('@/views/desktop/SpotlightView.vue'),
+    meta: { title: '悬浮伴学条' },
+  },
+  {
     path: '/exams/attempts/:attemptId',
     name: 'exam-taking',
     component: () => import('@/views/exams/ExamTakingView.vue'),
