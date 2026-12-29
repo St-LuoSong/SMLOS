@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { XSender } from 'vue-element-plus-x'
 import {
   ArrowUp,
@@ -73,6 +73,12 @@ const modelPopOpen = ref(false)
 const hasInputText = ref(false)
 const caretSyncTick = ref(0)
 
+// 防重入同步锁：XSender.setText 底层是异步光标插入（insertText），非覆盖替换；
+// 通过原子 clear -> insert + 锁机制彻底阻断 watch(modelValue) 与 @change 回环重复插入。
+let isSyncingEditor = false
+let lastSyncedText = ''
+let syncUnlockTimer: number | null = null
+
 // 拖拽上传状态（捕获阶段 + 浮层直承 + 全局 dragend/drop/blur 兜底，彻底绕过 XSender 内部 drop.stopPropagation）
 const isDraggingOver = ref(false)
 let dragResetTimer: number | null = null
@@ -105,6 +111,10 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearDragState()
+  if (syncUnlockTimer !== null) {
+    window.clearTimeout(syncUnlockTimer)
+    syncUnlockTimer = null
+  }
   window.removeEventListener('dragend', handleWindowDragEnd)
   window.removeEventListener('drop', handleWindowDropFallback)
   window.removeEventListener('blur', handleWindowDragEnd)
@@ -303,13 +313,111 @@ watch(
   },
 )
 
+function restoreCaretOffsetInSender(targetOffset: number): void {
+  const host = hostRef.value
+  if (!host) return
+  const richEl = host.querySelector('.chat-rich-text')
+  const sel = window.getSelection()
+  if (!richEl || !sel) return
+
+  const blockTags = new Set(['DIV', 'P', 'LI', 'PRE', 'BLOCKQUOTE'])
+  let remaining = Math.max(0, targetOffset)
+  let placed = false
+  let hasPriorTextOrBlock = false
+
+  function walk(node: Node) {
+    if (placed) return
+    if (node.nodeType === Node.TEXT_NODE) {
+      const raw = node.textContent || ''
+      let cleanLen = 0
+      for (let i = 0; i < raw.length; i += 1) {
+        if (raw[i] !== '\u200B') {
+          if (remaining === 0) {
+            const range = document.createRange()
+            range.setStart(node, i)
+            range.collapse(true)
+            sel!.removeAllRanges()
+            sel!.addRange(range)
+            placed = true
+            return
+          }
+          remaining -= 1
+          cleanLen += 1
+        }
+      }
+      if (cleanLen > 0) hasPriorTextOrBlock = true
+      if (remaining === 0) {
+        const range = document.createRange()
+        range.setStart(node, raw.length)
+        range.collapse(true)
+        sel!.removeAllRanges()
+        sel!.addRange(range)
+        placed = true
+      }
+      return
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element
+      const tag = el.tagName
+      if (tag === 'BR') {
+        if (remaining > 0) remaining -= 1
+        return
+      }
+      const isBlock = blockTags.has(tag)
+      if (isBlock && hasPriorTextOrBlock) {
+        if (remaining > 0) remaining -= 1
+      }
+      if (isBlock) hasPriorTextOrBlock = true
+      el.childNodes.forEach(walk)
+    }
+  }
+
+  richEl.childNodes.forEach(walk)
+}
+
+async function replaceEditorText(nextText: string, targetCaret?: number): Promise<void> {
+  const sender = senderRef.value
+  if (!sender) return
+  isSyncingEditor = true
+  lastSyncedText = nextText
+  if (syncUnlockTimer !== null) {
+    window.clearTimeout(syncUnlockTimer)
+    syncUnlockTimer = null
+  }
+  try {
+    // 1. 原子清空节点，确保后续写入不会叠加到旧文本上
+    sender.clear()
+    await nextTick()
+    if (nextText) {
+      sender.focus()
+      await sender.setText(nextText)
+      await nextTick()
+      if (typeof targetCaret === 'number') {
+        restoreCaretOffsetInSender(targetCaret)
+      }
+    } else {
+      sender.focus()
+    }
+    hasInputText.value = Boolean(nextText.trim())
+    emit('update:modelValue', nextText)
+  } finally {
+    syncUnlockTimer = window.setTimeout(() => {
+      isSyncingEditor = false
+      syncUnlockTimer = null
+      syncCaretSoon()
+    }, 40)
+  }
+}
+
 watch(
   () => props.modelValue,
   (next) => {
+    if (isSyncingEditor || next === lastSyncedText) return
     const current = senderRef.value?.getModelValue()?.text ?? ''
     if (next !== current && senderRef.value) {
-      if (!next) senderRef.value.clear()
-      else senderRef.value.setText(next)
+      void replaceEditorText(next)
+    } else {
+      lastSyncedText = next
       hasInputText.value = Boolean(next.trim())
     }
   },
@@ -360,32 +468,24 @@ function closeAllMenus() {
 }
 
 function handleSenderChange() {
+  if (isSyncingEditor) return
   const txt = senderRef.value?.getModelValue()?.text ?? ''
+  lastSyncedText = txt
   hasInputText.value = Boolean(txt.trim())
   emit('update:modelValue', txt)
   syncCaretSoon()
 }
 
 function spliceOutTriggerToken(token: TriggerToken | null): void {
-  const current = senderRef.value?.getModelValue()?.text ?? props.modelValue ?? ''
+  const current = (senderRef.value?.getModelValue()?.text ?? props.modelValue ?? '').replace(/\r\n/g, '\n')
   if (!token) {
-    senderRef.value?.clear()
-    hasInputText.value = false
-    emit('update:modelValue', '')
+    void replaceEditorText('')
     return
   }
   const left = current.slice(0, token.start)
   const right = current.slice(token.end)
   const merged = `${left}${right}`.replace(/^\s+$/, '')
-  if (merged) {
-    senderRef.value?.setText(merged)
-    hasInputText.value = Boolean(merged.trim())
-    emit('update:modelValue', merged)
-  } else {
-    senderRef.value?.clear()
-    hasInputText.value = false
-    emit('update:modelValue', '')
-  }
+  void replaceEditorText(merged, token.start)
 }
 
 function pickSlashCommand(item: SlashCommandItem) {
@@ -393,8 +493,6 @@ function pickSlashCommand(item: SlashCommandItem) {
   slashDismissed.value = true
   spliceOutTriggerToken(token)
   emit('selectCommand', item)
-  senderRef.value?.focus()
-  syncCaretSoon()
 }
 
 function pickMentionKb(option: MentionKbOption) {
@@ -402,8 +500,6 @@ function pickMentionKb(option: MentionKbOption) {
   mentionDismissed.value = true
   spliceOutTriggerToken(token)
   emit('selectKb', option.id)
-  senderRef.value?.focus()
-  syncCaretSoon()
 }
 
 function handleComposerKeydownCapture(e: KeyboardEvent) {
@@ -508,9 +604,7 @@ function handleSenderSubmit() {
   const finalTxt = raw || fallback
   if (!finalTxt) return
   emit('submit', finalTxt)
-  senderRef.value?.clear()
-  hasInputText.value = false
-  emit('update:modelValue', '')
+  void replaceEditorText('')
 }
 
 function pickProvider(providerId: string) {
@@ -533,27 +627,20 @@ function triggerDocPicker() {
   docInputRef.value?.click()
 }
 
-function triggerAtMention() {
+async function triggerAtMention() {
   closeAllMenus()
   mentionDismissed.value = false
-  const cur = senderRef.value?.getModelValue()?.text ?? props.modelValue ?? ''
-  const next = `${cur}@`
-  senderRef.value?.setText(next)
-  hasInputText.value = true
-  emit('update:modelValue', next)
   senderRef.value?.focus()
+  // XSender.setText 是光标处插入语义：仅插入单个 '@'，绝不把全文再次传入造成重复
+  await senderRef.value?.setText('@')
   syncCaretSoon()
 }
 
-function triggerSlashPalette() {
+async function triggerSlashPalette() {
   closeAllMenus()
   slashDismissed.value = false
-  const cur = senderRef.value?.getModelValue()?.text ?? props.modelValue ?? ''
-  const next = `${cur}/`
-  senderRef.value?.setText(next)
-  hasInputText.value = true
-  emit('update:modelValue', next)
   senderRef.value?.focus()
+  await senderRef.value?.setText('/')
   syncCaretSoon()
 }
 
