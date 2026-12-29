@@ -31,7 +31,6 @@ import {
 } from 'lucide-vue-next'
 import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
 import { getDesktopBridge, isElectronDesktop } from '@/utils/desktop'
-import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { updateUserPreferences } from '@/services/auth'
 import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/services/knowledge'
@@ -72,12 +71,10 @@ function handleWindowControl(action: 'minimize' | 'maximize' | 'close') {
 const route = useRoute()
 const router = useRouter()
 const themeStore = useThemeStore()
-const appStore = useAppStore()
 const authStore = useAuthStore()
 
 const isDark = computed(() => themeStore.resolvedTheme === 'dark')
-const pageTitle = computed(() => (route.meta.title as string) || '学习工作台')
-const pageGroup = computed(() => (route.meta.group as string) || '工作台')
+const pageTitle = computed(() => (route.meta.title as string) || '智学工作台')
 
 const displayName = computed(() => authStore.user?.nickname || authStore.user?.username || '用户')
 const avatarLetter = computed(() => displayName.value.slice(0, 1).toUpperCase())
@@ -267,44 +264,29 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <header class="topbar" :class="{ 'is-dark': isDark, 'is-desktop-titlebar': desktopMode }">
+  <header class="topbar is-desktop-titlebar" :class="{ 'is-dark': isDark }">
     <div class="topbar-left">
-      <div v-if="!desktopMode" class="crumb-box">
-        <span class="crumb-group">{{ pageGroup }}</span>
-        <span class="crumb-sep">/</span>
-        <h1 class="crumb-title">{{ pageTitle }}</h1>
-      </div>
-      <div v-else class="desktop-title-minimal">
+      <div class="desktop-title-minimal">
         <span class="desktop-page-title">{{ pageTitle }}</span>
-        <button type="button" class="desktop-conn-pill" @click="emit('openSettings')">
+        <button
+          v-if="desktopMode"
+          type="button"
+          class="desktop-conn-pill"
+          @click="emit('openSettings')"
+        >
           <span class="conn-dot" />
           <span>{{ desktopServerLabel }}</span>
         </button>
       </div>
 
       <button type="button" class="global-search-pill" @click="openGlobalSearch">
-        <Search :size="14" class="gsp-icon" />
-        <span class="gsp-placeholder">搜索知识库、试题、英语单词、对话...</span>
-        <kbd class="gsp-kbd">Ctrl + K</kbd>
+        <Search :size="13" class="gsp-icon" />
+        <span class="gsp-placeholder">搜索知识库、试题、词典...</span>
+        <kbd class="gsp-kbd">Ctrl+K</kbd>
       </button>
     </div>
 
     <div class="topbar-right">
-      <button
-        v-if="!desktopMode"
-        type="button"
-        class="vocab-quick-pill"
-        :class="{ 'is-active': route.path.startsWith('/english') }"
-        title="进入英语学习中心"
-        @click="router.push('/english')"
-      >
-        <Languages :size="14" />
-        <span class="vqp-label">英语背词</span>
-        <span v-if="vocabDueCount > 0" class="vqp-badge is-due">{{ vocabDueCount }} 待复习</span>
-        <span v-else-if="vocabTodayCount > 0" class="vqp-badge is-done">今日 {{ vocabTodayCount }}</span>
-      </button>
-
-      <span v-if="!desktopMode" class="version-pill">{{ appStore.version }}</span>
 
       <!-- 实时任务通知铃铛 -->
       <el-popover

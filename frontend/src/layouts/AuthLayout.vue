@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Monitor, Moon, Sparkles, Sun } from 'lucide-vue-next'
-import AuthShowcasePanel from '@/components/auth/AuthShowcasePanel.vue'
-import InteractiveDotGrid from '@/components/auth/InteractiveDotGrid.vue'
+import { onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Globe, Minus, RefreshCw, Server, Sparkles, X } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
-import { useThemeStore, type ThemeMode } from '@/stores/theme'
+import { THEME_PRESETS, useThemeStore, type ThemePresetId } from '@/stores/theme'
+import { getDesktopBridge, isElectronDesktop } from '@/utils/desktop'
 
 withDefaults(
   defineProps<{
@@ -14,420 +14,496 @@ withDefaults(
   }>(),
   {
     title: '',
-    subtitle: '智能课程知识管理与 AI 辅助学习平台',
-    cardWidth: '428px',
+    subtitle: '端云协同 · 个人课程学习 AI Agent 工作台',
+    cardWidth: '420px',
   },
 )
 
 const appStore = useAppStore()
 const themeStore = useThemeStore()
-const rightPanelRef = ref<HTMLElement | null>(null)
-const isDark = computed(() => themeStore.resolvedTheme === 'dark')
+const desktopMode = isElectronDesktop()
 
-const themeOptions: { value: ThemeMode; label: string }[] = [
-  { value: 'system', label: '跟随系统' },
-  { value: 'light', label: '日间浅色' },
-  { value: 'dark', label: '夜间深色' },
-]
+const serverPreset = ref<'cloud' | 'local' | 'custom'>('cloud')
+const customUrl = ref('http://120.26.141.112')
+const pingStatus = ref<'idle' | 'checking' | 'ok' | 'err'>('idle')
+const pingText = ref('检测连接...')
 
-function handleThemeSelect(command: string | number | object) {
-  if (command === 'system' || command === 'light' || command === 'dark') {
-    themeStore.setMode(command)
+async function runPing(url?: string) {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  pingStatus.value = 'checking'
+  pingText.value = '检测中...'
+  try {
+    const res = await bridge.pingServer(url || customUrl.value)
+    pingStatus.value = res.ok ? 'ok' : 'err'
+    pingText.value = res.message
+  } catch {
+    pingStatus.value = 'err'
+    pingText.value = '连接探测失败'
   }
 }
 
-type InfoModalKey = 'help' | 'privacy' | 'terms'
-const infoDialogVisible = ref(false)
-const activeInfoKey = ref<InfoModalKey>('help')
-
-const infoContent: Record<InfoModalKey, { title: string; paragraphs: string[] }> = {
-  help: {
-    title: '帮助中心',
-    paragraphs: [
-      '1. 账号准入：默认支持开放注册；当管理员开启邀请码模式后，注册时需填写管理员发放的有效邀请码。',
-      '2. AI 模型配置：登录后可在「AI 模型配置中心」使用平台共享模型，或配置个人私有 API Key（支持 OpenAI、DeepSeek、Anthropic、Gemini 与本地 Ollama）。',
-      '3. 设备安全：可在「个人中心 → 安全与设备」随时查看在线设备会话、单端强制下线或修改密码。',
-    ],
-  },
-  privacy: {
-    title: '隐私政策',
-    paragraphs: [
-      '1. 个人资料与学习数据按用户严格隔离存储；未授权情况下其他用户无法访问您的课程资料、知识节点、私有模型或问答记录。',
-      '2. 您的个人 API Key 均在后端采用 AES-256-GCM 对称加密落库，前端仅作脱敏展示，绝不明文回显或向第三方泄露。',
-      '3. 登录会话令牌支持主动退出与 Valkey 黑名单即时失效，您可随时撤销任意设备会话或依法注销账号。',
-    ],
-  },
-  terms: {
-    title: '使用条款',
-    paragraphs: [
-      '1. 本平台面向课程资料整理、知识图谱沉淀、复习刷题与 AI 辅助学习场景，请合规上传并妥善使用课程学习资料。',
-      '2. 使用平台共享 AI 模型时须遵守管理员设定的日/月 Token 软限额；超出软限额后可无缝切换个人私有 API Key 继续使用。',
-      '3. 若您的账号名下存在已共享给工作组的知识库，注销前请先完成所有权转让或解散共享，以保障协作成员数据连续性。',
-    ],
-  },
+async function switchServer(preset: 'cloud' | 'local' | 'custom') {
+  serverPreset.value = preset
+  if (preset === 'cloud') customUrl.value = 'http://120.26.141.112'
+  else if (preset === 'local') customUrl.value = 'http://127.0.0.1:8080'
+  if (preset !== 'custom') {
+    await applyServerUrl()
+  }
 }
 
-function openInfoModal(key: InfoModalKey) {
-  activeInfoKey.value = key
-  infoDialogVisible.value = true
+async function applyServerUrl() {
+  const bridge = getDesktopBridge()
+  if (!bridge) return
+  const clean = customUrl.value.trim()
+  if (!clean) return
+  const saved = await bridge.setServerConfig({
+    preset: serverPreset.value,
+    serverBaseUrl: clean,
+  })
+  customUrl.value = saved.serverBaseUrl
+  await runPing(saved.serverBaseUrl)
+  if (pingStatus.value === 'ok') {
+    ElMessage.success(`已连接 ${saved.serverBaseUrl}`)
+  }
 }
+
+function handleWinControl(action: 'minimize' | 'close') {
+  void getDesktopBridge()?.windowControl(action)
+}
+
+function selectTheme(id: ThemePresetId) {
+  themeStore.setPreset(id)
+}
+
+onMounted(async () => {
+  const bridge = getDesktopBridge()
+  if (bridge) {
+    await bridge.setWindowMode('auth')
+    try {
+      const meta = await bridge.getMeta()
+      serverPreset.value = meta.serverConfig.preset
+      customUrl.value = meta.serverConfig.serverBaseUrl
+      void runPing(meta.serverConfig.serverBaseUrl)
+    } catch {
+      // ignore
+    }
+  }
+})
 </script>
 
 <template>
-  <div class="auth-split-layout" :class="{ 'is-dark': isDark }">
-    <!-- 左侧品牌与知识图谱视觉展示区 -->
-    <AuthShowcasePanel :is-dark="isDark" />
+  <div class="desktop-auth-root" :class="{ 'is-electron': desktopMode }">
+    <!-- 原生无边框拖拽顶栏（解决登录窗无拖动、无最小化/关闭按钮问题） -->
+    <header class="auth-titlebar">
+      <div class="auth-tb-brand">
+        <span class="tb-star"><Sparkles :size="13" /></span>
+        <span>{{ appStore.brandName }}</span>
+        <span v-if="desktopMode" class="tb-tag">Desktop</span>
+      </div>
 
-    <!-- 右侧动态点阵交互区 + 蓝白流光浮动 + 悬浮认证卡片 + 底部信息栏 -->
-    <main ref="rightPanelRef" class="auth-right-panel">
-      <!-- 底层蓝白流光浮动层 -->
-      <div class="ambient-stream stream-blue" aria-hidden="true" />
-      <div class="ambient-stream stream-white" aria-hidden="true" />
-      <div class="ambient-stream stream-cyan" aria-hidden="true" />
-
-      <!-- 科技感交互点阵画布 -->
-      <InteractiveDotGrid :container-el="rightPanelRef" />
-
-      <!-- 右上角主题切换胶囊 -->
-      <div class="top-utility-bar">
-        <el-dropdown trigger="click" @command="handleThemeSelect">
-          <button type="button" class="utility-pill" title="切换外观主题">
-            <Sun v-if="themeStore.mode === 'light'" :size="15" />
-            <Moon v-else-if="themeStore.mode === 'dark'" :size="15" />
-            <Monitor v-else :size="15" />
-            <span>
-              {{
-                themeStore.mode === 'system'
-                  ? `跟随系统(${themeStore.resolvedTheme === 'dark' ? '深色' : '浅色'})`
-                  : themeStore.mode === 'dark'
-                    ? '夜间深色'
-                    : '日间浅色'
-              }}
-            </span>
+      <div class="auth-tb-right">
+        <div class="theme-dots" title="快速切换主题">
+          <button
+            v-for="t in THEME_PRESETS"
+            :key="t.id"
+            type="button"
+            class="theme-dot-btn"
+            :class="{ 'is-active': themeStore.effectivePreset === t.id }"
+            :style="{ background: t.bgSwatch, borderColor: t.accentSwatch }"
+            :title="t.label"
+            @click="selectTheme(t.id)"
+          >
+            <span class="theme-dot-core" :style="{ background: t.accentSwatch }" />
           </button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item
-                v-for="opt in themeOptions"
-                :key="opt.value"
-                :command="opt.value"
-                :class="{ 'is-active-theme': themeStore.mode === opt.value }"
-              >
-                {{ opt.label }}
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+        </div>
+
+        <div v-if="desktopMode" class="auth-win-btns">
+          <button type="button" class="aw-btn" title="最小化" @click="handleWinControl('minimize')">
+            <Minus :size="14" />
+          </button>
+          <button type="button" class="aw-btn is-close" title="关闭并退出" @click="handleWinControl('close')">
+            <X :size="14" />
+          </button>
+        </div>
       </div>
+    </header>
 
-      <!-- 中央悬浮表单卡片 -->
-      <div class="card-stage">
-        <section class="auth-card" :style="{ maxWidth: cardWidth }">
-          <header class="card-brand-header">
-            <div class="brand-logo-tile">
-              <Sparkles :size="26" />
-            </div>
-            <h1 class="card-brand-title">{{ title || appStore.brandName }}</h1>
-            <p class="card-brand-subtitle">{{ subtitle }}</p>
-          </header>
+    <!-- 居中极简单栏登录区 -->
+    <main class="auth-body smlos-thin-scroll">
+      <section class="auth-card-minimal" :style="!desktopMode ? { maxWidth: cardWidth } : undefined">
+        <div class="auth-hero">
+          <div class="hero-emblem">
+            <Sparkles :size="22" />
+          </div>
+          <h1 class="hero-title">{{ title || '欢迎回到智学工作台' }}</h1>
+          <p class="hero-sub">{{ subtitle }}</p>
+        </div>
 
-          <slot />
-        </section>
-      </div>
+        <!-- Electron 专属：登录前一键切换云端 / 本地服务器 + 实时连通状态 -->
+        <div v-if="desktopMode" class="server-picker-box">
+          <div class="server-seg">
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-active': serverPreset === 'cloud' }"
+              @click="switchServer('cloud')"
+            >
+              <Globe :size="12" />
+              <span>云端服务器</span>
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-active': serverPreset === 'local' }"
+              @click="switchServer('local')"
+            >
+              <Server :size="12" />
+              <span>本地后端</span>
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-active': serverPreset === 'custom' }"
+              @click="switchServer('custom')"
+            >
+              <span>自定义</span>
+            </button>
+          </div>
 
-      <!-- 底部辅助信息栏 -->
-      <footer class="auth-bottom-links">
-        <button type="button" class="footer-link-btn" @click="openInfoModal('help')">
-          帮助中心
-        </button>
-        <span class="footer-dot">·</span>
-        <button type="button" class="footer-link-btn" @click="openInfoModal('privacy')">
-          隐私政策
-        </button>
-        <span class="footer-dot">·</span>
-        <button type="button" class="footer-link-btn" @click="openInfoModal('terms')">
-          使用条款
-        </button>
-      </footer>
+          <div v-if="serverPreset === 'custom'" class="custom-url-row">
+            <input
+              v-model="customUrl"
+              type="text"
+              placeholder="http://127.0.0.1:8080"
+              @keydown.enter.prevent="applyServerUrl"
+            />
+            <button type="button" class="apply-url-btn" @click="applyServerUrl">连接</button>
+          </div>
+
+          <div class="ping-row">
+            <span class="ping-dot" :class="`is-${pingStatus}`" />
+            <span class="ping-addr">{{ customUrl }}</span>
+            <span class="ping-msg">{{ pingText }}</span>
+            <button type="button" class="ping-refresh" title="重新检测" @click="runPing()">
+              <RefreshCw :size="11" />
+            </button>
+          </div>
+        </div>
+
+        <slot />
+      </section>
     </main>
-
-    <!-- 底部辅助信息弹窗 -->
-    <el-dialog
-      v-model="infoDialogVisible"
-      :title="infoContent[activeInfoKey].title"
-      width="460px"
-    >
-      <div class="info-modal-body">
-        <p v-for="(line, idx) in infoContent[activeInfoKey].paragraphs" :key="idx">
-          {{ line }}
-        </p>
-      </div>
-      <template #footer>
-        <el-button type="primary" @click="infoDialogVisible = false">我知道了</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <style scoped>
-.auth-split-layout {
-  --auth-right-bg: #f6f9ff;
-  --auth-pill-bg: rgba(255, 255, 255, 0.88);
-  --auth-pill-border: #dce4f2;
-  --auth-pill-shadow: 0 2px 10px rgba(32, 42, 59, 0.06);
-  --auth-card-bg: rgba(255, 255, 255, 0.94);
-  --auth-card-border: rgba(220, 229, 246, 0.95);
-  --auth-card-shadow: 0 20px 52px rgba(35, 58, 118, 0.1), 0 2px 10px rgba(35, 58, 118, 0.04);
-  --auth-stream-blue: radial-gradient(circle, rgba(66, 130, 255, 0.22) 0%, rgba(124, 174, 255, 0.08) 48%, transparent 72%);
-  --auth-stream-white: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(212, 232, 255, 0.42) 45%, transparent 72%);
-  --auth-stream-cyan: radial-gradient(circle, rgba(92, 184, 255, 0.18) 0%, rgba(138, 116, 245, 0.08) 52%, transparent 74%);
-
-  display: flex;
+.desktop-auth-root {
   width: 100%;
-  min-height: 100vh;
-  background-color: var(--color-app-bg);
-}
-
-.auth-split-layout.is-dark {
-  --auth-right-bg: #070d1f;
-  --auth-pill-bg: rgba(17, 29, 58, 0.86);
-  --auth-pill-border: rgba(58, 82, 136, 0.72);
-  --auth-pill-shadow: 0 4px 18px rgba(3, 7, 18, 0.45);
-  --auth-card-bg: rgba(15, 25, 50, 0.88);
-  --auth-card-border: rgba(58, 86, 146, 0.56);
-  --auth-card-shadow: 0 24px 64px rgba(2, 6, 18, 0.65), 0 0 0 1px rgba(102, 162, 255, 0.08) inset;
-  --auth-stream-blue: radial-gradient(circle, rgba(62, 136, 255, 0.26) 0%, rgba(42, 92, 210, 0.1) 50%, transparent 72%);
-  --auth-stream-white: radial-gradient(circle, rgba(196, 232, 255, 0.16) 0%, rgba(112, 176, 255, 0.08) 46%, transparent 72%);
-  --auth-stream-cyan: radial-gradient(circle, rgba(56, 196, 238, 0.18) 0%, rgba(132, 102, 255, 0.1) 52%, transparent 74%);
-}
-
-.auth-right-panel {
-  position: relative;
-  flex: 1;
-  min-height: 100vh;
-  padding: 24px 28px 28px;
+  height: 100vh;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  align-items: center;
+  background: var(--color-app-bg);
+  color: var(--color-text);
   overflow: hidden;
-  background-color: var(--auth-right-bg);
-  transition: background-color 260ms ease;
 }
 
-/* 蓝白流光浮动光团 */
-.ambient-stream {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(56px);
-  pointer-events: none;
-  z-index: 0;
-  will-change: transform;
+.desktop-auth-root.is-electron {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
 }
 
-.stream-blue {
-  width: 440px;
-  height: 440px;
-  top: -110px;
-  right: -80px;
-  background: var(--auth-stream-blue);
-  animation: streamDriftA 16s ease-in-out infinite alternate;
-}
-
-.stream-white {
-  width: 480px;
-  height: 480px;
-  top: 28%;
-  left: -130px;
-  background: var(--auth-stream-white);
-  animation: streamDriftB 20s ease-in-out infinite alternate;
-}
-
-.stream-cyan {
-  width: 420px;
-  height: 420px;
-  bottom: -130px;
-  right: 6%;
-  background: var(--auth-stream-cyan);
-  animation: streamDriftC 18s ease-in-out infinite alternate;
-}
-
-@keyframes streamDriftA {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(-110px, 90px, 0) scale(1.12);
-  }
-  100% {
-    transform: translate3d(-40px, 190px, 0) scale(0.95);
-  }
-}
-
-@keyframes streamDriftB {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(140px, -60px, 0) scale(1.15);
-  }
-  100% {
-    transform: translate3d(90px, 100px, 0) scale(0.96);
-  }
-}
-
-@keyframes streamDriftC {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(-95px, -85px, 0) scale(1.1);
-  }
-  100% {
-    transform: translate3d(45px, -135px, 0) scale(0.98);
-  }
-}
-
-.top-utility-bar {
-  position: relative;
-  z-index: 2;
-  width: 100%;
+.auth-titlebar {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px 0 14px;
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  -webkit-app-region: drag;
+  user-select: none;
 }
 
-.utility-pill {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid var(--auth-pill-border);
-  background-color: var(--auth-pill-bg);
-  backdrop-filter: blur(12px);
-  color: var(--color-text);
+.auth-tb-brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.tb-star {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tb-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+
+.auth-tb-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  -webkit-app-region: no-drag;
+}
+
+.theme-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.theme-dot-btn {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1.5px solid;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  box-shadow: var(--auth-pill-shadow);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast),
-    background-color var(--transition-fast), color var(--transition-fast);
+  transition: transform 0.14s ease;
 }
 
-.utility-pill:hover {
-  border-color: var(--color-primary);
-  background-color: var(--color-surface);
-  box-shadow: 0 4px 16px rgba(65, 105, 225, 0.2);
+.theme-dot-btn:hover {
+  transform: scale(1.12);
 }
 
-.card-stage {
-  position: relative;
-  z-index: 2;
-  width: 100%;
+.theme-dot-btn.is-active {
+  box-shadow: 0 0 0 2px var(--color-primary-soft);
+  transform: scale(1.12);
+}
+
+.theme-dot-core {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.auth-win-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 8px;
+  border-left: 1px solid var(--color-border);
+}
+
+.aw-btn {
+  width: 28px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.aw-btn:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.aw-btn.is-close:hover {
+  background: var(--color-danger);
+  color: #ffffff;
+}
+
+.auth-body {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px 0;
+  padding: 20px 26px 24px;
 }
 
-.auth-card {
+.auth-card-minimal {
   width: 100%;
-  padding: 36px 34px 30px;
-  border-radius: 20px;
-  background-color: var(--auth-card-bg);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--auth-card-border);
-  box-shadow: var(--auth-card-shadow);
-  transition: background-color 260ms ease, border-color 260ms ease, box-shadow 260ms ease;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.card-brand-header {
+.desktop-auth-root:not(.is-electron) .auth-card-minimal {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  padding: 28px 30px;
+  box-shadow: var(--shadow-card);
+}
+
+.auth-hero {
+  text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  text-align: center;
-  margin-bottom: 26px;
+  gap: 6px;
 }
 
-.brand-logo-tile {
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #4b6bff 0%, #7d59f0 100%);
-  color: #ffffff;
+.hero-emblem {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 14px;
-  box-shadow: 0 12px 26px rgba(91, 96, 240, 0.36);
+  margin-bottom: 2px;
 }
 
-.card-brand-title {
+.hero-title {
   margin: 0;
-  font-size: 22px;
+  font-size: 19px;
   font-weight: 700;
-  letter-spacing: 0.01em;
   color: var(--color-text);
+  letter-spacing: -0.01em;
 }
 
-.card-brand-subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
+.hero-sub {
+  margin: 0;
+  font-size: 12.5px;
   color: var(--color-text-secondary);
 }
 
-.auth-bottom-links {
-  position: relative;
-  z-index: 2;
+.server-picker-box {
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 8px 10px;
   display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.server-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.seg-btn {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding-top: 8px;
-  font-size: 12.5px;
+  gap: 4px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.seg-btn.is-active {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.custom-url-row {
+  display: flex;
+  gap: 6px;
+}
+
+.custom-url-row input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.apply-url-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: none;
+  background: var(--color-primary);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ping-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
   color: var(--color-text-muted);
 }
 
-.footer-link-btn {
+.ping-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--color-text-muted);
+}
+
+.ping-dot.is-ok {
+  background: var(--color-success);
+}
+
+.ping-dot.is-err {
+  background: var(--color-danger);
+}
+
+.ping-dot.is-checking {
+  background: var(--color-warning);
+}
+
+.ping-addr {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170px;
+}
+
+.ping-msg {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.ping-refresh {
   border: none;
   background: transparent;
-  padding: 2px 4px;
-  font-size: 12.5px;
   color: var(--color-text-muted);
   cursor: pointer;
-  transition: color var(--transition-fast);
+  display: inline-flex;
+  padding: 2px;
 }
 
-.footer-link-btn:hover {
+.ping-refresh:hover {
   color: var(--color-primary);
-}
-
-.footer-dot {
-  opacity: 0.65;
-}
-
-.info-modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  font-size: 13.5px;
-  line-height: 1.65;
-  color: var(--color-text-secondary);
-}
-
-.info-modal-body p {
-  margin: 0;
-}
-
-@media (max-width: 960px) {
-  .auth-right-panel {
-    width: 100%;
-    padding: 20px 16px 24px;
-  }
-
-  .auth-card {
-    padding: 28px 22px 24px;
-  }
 }
 </style>

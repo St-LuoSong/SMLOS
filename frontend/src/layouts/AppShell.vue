@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppTopbar from '@/components/layout/AppTopbar.vue'
 import DesktopSettingsModal from '@/components/desktop/DesktopSettingsModal.vue'
 import { getDesktopBridge, isElectronDesktop } from '@/utils/desktop'
 
+const route = useRoute()
 const router = useRouter()
 const desktopMode = isElectronDesktop()
 const settingsOpen = ref(false)
 let unsubNav: (() => void) | null = null
+
+const isFullBleedPage = computed(() => route.name === 'assistant')
 
 // 对高频只读/列表页启用受控 KeepAlive 保活（最多 5 个），消除页面往返切换时的销毁重建与重复加载等待
 const cachedViews = [
@@ -24,6 +27,7 @@ const cachedViews = [
 onMounted(() => {
   const bridge = getDesktopBridge()
   if (bridge) {
+    void bridge.setWindowMode('workspace')
     unsubNav = bridge.onNavigateMain((routePath) => {
       if (routePath) void router.push(routePath)
     })
@@ -40,7 +44,7 @@ onBeforeUnmount(() => {
     <AppSidebar @open-settings="settingsOpen = true" />
     <div class="app-main-column">
       <AppTopbar @open-settings="settingsOpen = true" />
-      <main class="app-content">
+      <main class="app-content" :class="{ 'is-full-bleed': isFullBleedPage }">
         <router-view v-slot="{ Component }">
           <KeepAlive :include="cachedViews" :max="5">
             <component :is="Component" />
@@ -61,6 +65,10 @@ onBeforeUnmount(() => {
   background-color: var(--color-app-bg);
 }
 
+.app-shell.is-desktop-shell {
+  border: 1px solid var(--color-border);
+}
+
 .app-main-column {
   flex: 1;
   min-width: 0;
@@ -71,8 +79,15 @@ onBeforeUnmount(() => {
 
 .app-content {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 24px;
+  padding: 20px 24px;
+}
+
+.app-content.is-full-bleed {
+  padding: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
 }
 </style>

@@ -6,6 +6,9 @@ const desktopBridge = {
     ipcRenderer.invoke('smlos:set-server-config', patch),
   windowControl: (action: 'minimize' | 'maximize' | 'close') =>
     ipcRenderer.invoke('smlos:window-control', action),
+  setWindowMode: (mode: 'auth' | 'workspace') =>
+    ipcRenderer.invoke('smlos:set-window-mode', mode),
+  pingServer: (url?: string) => ipcRenderer.invoke('smlos:ping-server', url),
   openSpotlight: () => ipcRenderer.invoke('smlos:open-spotlight'),
   hideSpotlight: () => ipcRenderer.invoke('smlos:hide-spotlight'),
   focusMainWindow: (routePath?: string) => ipcRenderer.invoke('smlos:focus-main', routePath),

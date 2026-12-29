@@ -1,13 +1,17 @@
 import fs from 'node:fs'
+import http from 'node:http'
+import https from 'node:https'
 import path from 'node:path'
+import { URL } from 'node:url'
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
-import { loadDesktopConfig, saveDesktopConfig, type DesktopServerConfig } from './configStore'
+import { loadDesktopConfig, normalizeServerUrl, saveDesktopConfig, type DesktopServerConfig } from './configStore'
 import { startLocalProxyServer, type LocalProxyHandle } from './localProxy'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let proxyHandle: LocalProxyHandle | null = null
 let isQuitting = false
+let currentWindowMode: 'auth' | 'workspace' = 'auth'
 
 const singleInstanceLock = app.requestSingleInstanceLock()
 if (!singleInstanceLock) {
@@ -36,13 +40,15 @@ function resolveTrayIcon(): Electron.NativeImage {
 
 function createMainWindow(entryUrl: string): BrowserWindow {
   const win = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 980,
-    minHeight: 660,
+    width: 460,
+    height: 610,
+    minWidth: 420,
+    minHeight: 540,
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#f8f8fc',
+    resizable: false,
+    center: true,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -53,9 +59,17 @@ function createMainWindow(entryUrl: string): BrowserWindow {
     },
   })
 
-  win.once('ready-to-show', () => {
+  // 等待前端确定 auth/workspace 窗口尺寸后再呈现，兜底 1.2s 内必显示防黑屏
+  let shown = false
+  const revealOnce = () => {
+    if (shown || win.isDestroyed()) return
+    shown = true
     win.show()
+  }
+  win.once('ready-to-show', () => {
+    setTimeout(revealOnce, 180)
   })
+  setTimeout(revealOnce, 1400)
 
   // 外部链接统一用系统浏览器打开，不劫持桌面端主窗口
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -66,14 +80,83 @@ function createMainWindow(entryUrl: string): BrowserWindow {
   })
 
   win.on('close', (evt) => {
-    if (!isQuitting) {
+    // 登录页点关闭直接真正退出应用，不留未登录幽灵托盘进程；工作台模式最小化到托盘
+    if (!isQuitting && currentWindowMode === 'workspace') {
       evt.preventDefault()
       win.hide()
+    } else {
+      isQuitting = true
     }
   })
 
   void win.loadURL(entryUrl)
   return win
+}
+
+function applyWindowMode(mode: 'auth' | 'workspace'): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  currentWindowMode = mode
+  if (mode === 'auth') {
+    if (mainWindow.isMaximized()) mainWindow.unmaximize()
+    mainWindow.setResizable(true)
+    mainWindow.setMinimumSize(420, 540)
+    mainWindow.setSize(460, 610, true)
+    mainWindow.center()
+    mainWindow.setResizable(false)
+  } else {
+    mainWindow.setResizable(true)
+    mainWindow.setMinimumSize(980, 660)
+    const [curW, curH] = mainWindow.getSize()
+    if (curW < 980 || curH < 660) {
+      mainWindow.setSize(1280, 820, true)
+      mainWindow.center()
+    }
+  }
+  if (!mainWindow.isVisible()) {
+    mainWindow.show()
+  }
+}
+
+function pingUpstreamHealth(targetUrl: string): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+  const started = Date.now()
+  return new Promise((resolve) => {
+    let parsed: URL
+    try {
+      parsed = new URL('/api/health', normalizeServerUrl(targetUrl))
+    } catch {
+      resolve({ ok: false, latencyMs: 0, message: '无效的服务器地址' })
+      return
+    }
+    const transport = parsed.protocol === 'https:' ? https : http
+    const req = transport.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+        path: parsed.pathname,
+        method: 'GET',
+        timeout: 3500,
+      },
+      (res) => {
+        res.resume()
+        const latencyMs = Date.now() - started
+        const ok = (res.statusCode || 500) >= 200 && (res.statusCode || 500) < 400
+        resolve({
+          ok,
+          latencyMs,
+          message: ok ? `连接正常 (${latencyMs}ms)` : `服务返回 HTTP ${res.statusCode}`,
+        })
+      },
+    )
+    req.on('timeout', () => {
+      req.destroy()
+      resolve({ ok: false, latencyMs: Date.now() - started, message: '连接超时' })
+    })
+    req.on('error', (err) => {
+      resolve({ ok: false, latencyMs: Date.now() - started, message: `无法连接：${err.message}` })
+    })
+    req.end()
+  })
 }
 
 function setupTray(): void {
@@ -135,11 +218,27 @@ function registerIpcHandlers(): void {
     if (action === 'minimize') {
       mainWindow.minimize()
     } else if (action === 'maximize') {
+      if (!mainWindow.isResizable()) return
       if (mainWindow.isMaximized()) mainWindow.unmaximize()
       else mainWindow.maximize()
     } else if (action === 'close') {
-      mainWindow.hide()
+      if (currentWindowMode === 'auth') {
+        isQuitting = true
+        app.quit()
+      } else {
+        mainWindow.hide()
+      }
     }
+  })
+
+  ipcMain.handle('smlos:set-window-mode', (_evt, mode: 'auth' | 'workspace') => {
+    applyWindowMode(mode === 'workspace' ? 'workspace' : 'auth')
+    return currentWindowMode
+  })
+
+  ipcMain.handle('smlos:ping-server', (_evt, url?: string) => {
+    const target = url && url.trim() ? url.trim() : loadDesktopConfig().serverBaseUrl
+    return pingUpstreamHealth(target)
   })
 
   ipcMain.handle('smlos:focus-main', (_evt, routePath?: string) => {

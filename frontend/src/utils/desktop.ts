@@ -22,6 +22,8 @@ export interface SmlosDesktopBridge {
   getMeta: () => Promise<DesktopMetaInfo>
   setServerConfig: (patch: Partial<DesktopServerConfig>) => Promise<DesktopServerConfig>
   windowControl: (action: 'minimize' | 'maximize' | 'close') => Promise<void>
+  setWindowMode: (mode: 'auth' | 'workspace') => Promise<'auth' | 'workspace'>
+  pingServer: (url?: string) => Promise<{ ok: boolean; latencyMs: number; message: string }>
   openSpotlight: () => Promise<void>
   hideSpotlight: () => Promise<void>
   focusMainWindow: (routePath?: string) => Promise<void>

@@ -86,6 +86,11 @@
 
 ### 2026-12-29
 
+- **Desktop-First 原生 UI 全面换代：紧凑登录小窗、单一左栏融合与全出血无套框智学工作台（`desktop/` & `frontend/`）**
+  - **紧凑原生登录窗与窗口自动缩放（`desktop/src/main/index.ts`、`preload/index.ts`、`AuthLayout.vue`、`LoginView.vue`）**：新增 `smlos:set-window-mode`（`auth` `460×610` 固定居中紧凑窗 ↔ `workspace` `1280×820` 可缩放主窗）与 `smlos:ping-server` 连通探测；登录/注册页配备原生可拖拽顶栏、最小化/关闭直接退出按钮、登录前「云端/本地/自定义」服务器直切与 5 主题色点快切，彻底告别旧版网页双栏营销登录页。
+  - **消灭双侧栏/双顶栏与网页套框（`stores/workspaceNav.ts`、`AppShell.vue`、`AppSidebar.vue`、`AppTopbar.vue`、`AssistantView.vue`、`ai-assistant.css`）**：将「+ 新建任务」与「最近任务与对话」列表直接融合进唯一 4 入口 `AppSidebar`（`216px` / 折叠 `60px`）；彻底删除 `AssistantView` 内部重复的 266px 会话侧栏与笨重顶部栏，把模式切换、`@ 知识库`、模型选择轻量化收进底部居中输入框；`AppShell` 对 `/assistant` 启用全出血零内边距画布，打开右侧 3-Tab 监控面板时自动收窄左栏为图标轨。
+  - **验收结果**：`npm --prefix desktop run build` 0 错误，`npm --prefix frontend run build`（严格 `vue-tsc` + `vite build`）0 错误。
+
 - **`TASK-031` Electron 极简桌面宿主、127.0.0.1 零缓冲代理与 4 入口收敛导航落地（`desktop/` & `frontend/`）**
   - **Electron 宿主工程（`desktop/`）**：新增 `package.json`（Electron 35 + TypeScript + `electron-builder`）、`configStore.ts`（云端/本地/自定义服务与快捷键持久化）、`localProxy.ts`（`127.0.0.1` 同源静态 SPA + `/api/*` 零缓冲流式代理，根治 `file://` CORS、`.mjs` Worker 与 `HTTP 206 Range`/SSE 兼容问题）、`preload/index.ts`（`contextIsolation + sandbox` 最小白名单桥）与 `main/index.ts`（单实例锁、无边框主窗口、系统托盘与热切上游 IPC）。
   - **前端双端适配与桌面 Calm UI 壳（`frontend/`）**：新增 `utils/desktop.ts` 并全量升级 `http.ts` / `chat.ts` / `agent.ts` / `tasks.ts` / `knowledge.ts` 动态基址与 `router/index.ts`（桌面端默认落地 `/assistant` 智学工作台）；新增 5-Tab 统一设置弹窗 `DesktopSettingsModal.vue`，并在 `AppSidebar.vue` / `AppTopbar.vue` / `AppShell.vue` 实现 Electron 模式下 4 入口收敛侧栏与无边框拖拽顶栏（Web 端零回归）。

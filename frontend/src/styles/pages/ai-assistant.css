@@ -1,20 +1,175 @@
 @import '@/styles/components/agent-workspace.css';
 
+/* Desktop-First 全出血无套框主工作台（彻底消灭旧 Web 嵌套卡片与双侧栏） */
+.assistant-page.is-desktop-canvas {
+  display: flex;
+  gap: 0;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-app-bg);
+}
+
+.assistant-page.is-desktop-canvas .chat-stage {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.assistant-page.is-desktop-canvas :deep(.monitor-drawer) {
+  border: none;
+  border-left: 1px solid var(--color-border);
+  border-radius: 0;
+}
+
+.canvas-slim-head {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: color-mix(in srgb, var(--color-surface) 72%, transparent);
+}
+
+.csh-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.csh-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csh-status-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+.csh-status-pill.is-ok {
+  background: color-mix(in srgb, var(--color-success) 14%, transparent);
+  color: var(--color-success);
+}
+
+.csh-status-pill.is-warn {
+  background: color-mix(in srgb, var(--color-warning) 16%, transparent);
+  color: var(--color-warning);
+}
+
+.csh-status-pill.is-err {
+  background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+  color: var(--color-danger);
+}
+
+.assistant-page.is-desktop-canvas .welcome-orb {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  box-shadow: none;
+}
+
+.assistant-page.is-desktop-canvas .scenario-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: none;
+}
+
+.assistant-page.is-desktop-canvas .scenario-card:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border));
+  background: var(--color-surface);
+  transform: translateY(-1px);
+}
+
+.assistant-page.is-desktop-canvas .composer-wrap {
+  padding: 10px 24px 18px;
+  background: transparent;
+  border-top: none;
+}
+
+.assistant-page.is-desktop-canvas .composer-card {
+  max-width: 840px;
+  margin: 0 auto;
+  border-radius: 16px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  padding: 12px 14px 10px;
+}
+
+.composer-controls-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.inline-slim-select {
+  width: 136px;
+}
+
+.inline-slim-select.is-model {
+  width: 146px;
+}
+
+.inline-slim-select :deep(.el-select__wrapper) {
+  border-radius: 8px;
+  min-height: 28px;
+  background: var(--color-surface-soft);
+  box-shadow: 0 0 0 1px var(--color-border) inset;
+  font-size: 12px;
+}
+
+.send-calm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border: none;
+  border-radius: 9px;
+  background: var(--color-primary);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.send-calm-btn:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.send-calm-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .assistant-page {
   display: grid;
   grid-template-columns: 266px minmax(0, 1fr);
   gap: 16px;
   height: calc(100vh - 108px);
   min-height: 580px;
-}
-
-.assistant-page.has-monitor {
-  grid-template-columns: minmax(0, 1fr) 360px;
-  gap: 14px;
-}
-
-.assistant-page.has-monitor .session-sidebar {
-  display: none;
 }
 
 /* 左侧历史会话栏 */

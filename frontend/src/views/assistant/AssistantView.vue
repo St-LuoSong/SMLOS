@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import {
   Activity,
   AlertTriangle,
-  Archive,
   ArrowUpRight,
   BookOpen,
   Bot,
@@ -22,15 +21,11 @@ import {
   Layers,
   Lightbulb,
   Lock,
-  Pencil,
   PenTool,
   RotateCcw,
-  Search,
   Send,
-  Settings,
   Sparkles,
   Square,
-  Trash2,
   User,
   X,
 } from 'lucide-vue-next'
@@ -60,7 +55,6 @@ import { extractApiError } from '@/services/http'
 import {
   ChatStreamError,
   createChatSession,
-  deleteChatSession,
   fetchChatMessages,
   fetchChatSessions,
   streamChatMessage,
@@ -76,7 +70,9 @@ import {
 } from '@/services/knowledge'
 import { fetchProviders, type ProviderItem } from '@/services/providers'
 import { consumePendingAutoPrompt } from '@/services/mistakes'
+import { useAppStore } from '@/stores/app'
 import { useThemeStore } from '@/stores/theme'
+import { useWorkspaceNavStore } from '@/stores/workspaceNav'
 import { extractMarkdownSummary, renderSafeMarkdown } from '@/utils/markdown'
 
 interface ScenarioCard {
@@ -104,13 +100,21 @@ interface CitationHoverPreview {
 
 const route = useRoute()
 const router = useRouter()
+const appStore = useAppStore()
 const themeStore = useThemeStore()
+const workspaceNav = useWorkspaceNavStore()
 const isDark = computed(() => themeStore.resolvedTheme === 'dark')
 
-// 会话列表与筛选
+const greetingText = computed(() => {
+  const hour = new Date().getHours()
+  if (hour < 12) return '早上好，今天想攻克什么课程？'
+  if (hour < 18) return '下午好，今天想攻克什么课程？'
+  return '晚上好，今天想攻克什么课程？'
+})
+
+// 会话列表与筛选（统一同步至左栏 workspaceNav Store）
 const sessions = ref<ChatSessionItem[]>([])
 const loadingSessions = ref(false)
-const clearingHistory = ref(false)
 const sessionKeyword = ref('')
 const sessionArchivedTab = ref<'active' | 'archived'>('active')
 const activeSessionId = ref<string | null>(null)
@@ -349,21 +353,6 @@ const scenarioCards = computed<ScenarioCard[]>(() => {
   ]
 })
 
-function formatRelativeDay(raw: string | null | undefined): string {
-  if (!raw) return ''
-  const dt = new Date(raw.replace(' ', 'T'))
-  if (Number.isNaN(dt.getTime())) return raw.slice(5, 10)
-  const now = new Date()
-  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  const startTarget = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime()
-  const diffDays = Math.round((startToday - startTarget) / 86400000)
-  if (diffDays <= 0) return '今天'
-  if (diffDays === 1) return '昨天'
-  if (diffDays < 7) return `${diffDays} 天前`
-  if (diffDays < 14) return '上一周'
-  return raw.slice(5, 10)
-}
-
 function formatMessageTime(raw: string | null | undefined): string {
   if (!raw) return ''
   return raw.replace('T', ' ').slice(5, 16)
@@ -410,6 +399,9 @@ async function loadSessions(keepSelection = true) {
       archived: sessionArchivedTab.value,
     })
     sessions.value = list
+    if (sessionArchivedTab.value === 'active') {
+      workspaceNav.sessions = list
+    }
     if (keepSelection && activeSessionId.value) {
       const found = list.find((s) => s.id === activeSessionId.value)
       if (found) {
@@ -417,13 +409,9 @@ async function loadSessions(keepSelection = true) {
         return
       }
     }
-    if (!keepSelection || !activeSessionId.value) {
-      if (list.length > 0 && !route.query.kbId) {
-        await selectSession(list[0].id)
-      } else if (list.length === 0) {
-        activeSessionId.value = null
-        messages.value = []
-      }
+    // Desktop-First：无明确指定会话时默认停留在纯净欢迎画布，不强行打开旧对话挡住首屏
+    if (!keepSelection && !activeSessionId.value) {
+      messages.value = []
     }
   } catch (error) {
     ElMessage.error(extractApiError(error, '加载历史会话失败'))
@@ -449,6 +437,7 @@ async function selectSession(sessionId: string) {
     return
   }
   activeSessionId.value = sessionId
+  workspaceNav.setActiveSession(sessionId)
   quotaWarningMessage.value = null
   const found = sessions.value.find((s) => s.id === sessionId)
   if (found) {
@@ -554,95 +543,6 @@ function cycleReasoningEffort() {
   const next = order[(idx + 1) % order.length]
   selectedReasoningEffort.value = next
   handleReasoningEffortChange(next)
-}
-
-async function handleRenameSession(session: ChatSessionItem) {
-  try {
-    const { value } = await ElMessageBox.prompt('请输入新的会话名称', '重命名会话', {
-      inputValue: session.title,
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
-      inputValidator: (v) => (v && v.trim().length > 0 ? true : '会话名称不能为空'),
-    })
-    const updated = await updateChatSession(session.id, { title: value.trim() })
-    sessions.value = sessions.value.map((s) => (s.id === updated.id ? updated : s))
-    ElMessage.success('已更新会话名称')
-  } catch (error) {
-    if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error(extractApiError(error, '重命名会话失败'))
-    }
-  }
-}
-
-async function handleToggleArchive(session: ChatSessionItem) {
-  try {
-    await updateChatSession(session.id, { archived: !session.archived })
-    ElMessage.success(session.archived ? '已恢复到活跃会话' : '已归档会话')
-    if (activeSessionId.value === session.id) {
-      activeSessionId.value = null
-      messages.value = []
-    }
-    await loadSessions(false)
-  } catch (error) {
-    ElMessage.error(extractApiError(error, '切换归档状态失败'))
-  }
-}
-
-async function handleDeleteSession(session: ChatSessionItem) {
-  try {
-    await ElMessageBox.confirm(`确认删除会话「${session.title}」吗？删除后历史消息不可恢复。`, '删除会话', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    })
-    await deleteChatSession(session.id)
-    sessions.value = sessions.value.filter((s) => s.id !== session.id)
-    if (activeSessionId.value === session.id) {
-      activeSessionId.value = null
-      messages.value = []
-      if (sessions.value.length > 0) {
-        await selectSession(sessions.value[0].id)
-      }
-    }
-    ElMessage.success('已删除会话')
-  } catch (error) {
-    if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error(extractApiError(error, '删除会话失败'))
-    }
-  }
-}
-
-async function handleClearVisibleHistory() {
-  if (sessions.value.length === 0 || streaming.value) return
-  const label = sessionArchivedTab.value === 'archived' ? '已归档' : '活跃'
-  try {
-    await ElMessageBox.confirm(
-      `确认清空当前全部 ${sessions.value.length} 条${label}历史会话吗？删除后不可恢复。`,
-      '清空历史会话',
-      {
-        type: 'warning',
-        confirmButtonText: '确认清空',
-        cancelButtonText: '取消',
-      },
-    )
-  } catch {
-    return
-  }
-
-  clearingHistory.value = true
-  try {
-    for (const s of [...sessions.value]) {
-      await deleteChatSession(s.id)
-    }
-    sessions.value = []
-    activeSessionId.value = null
-    messages.value = []
-    ElMessage.success(`已清空全部${label}会话`)
-  } catch (error) {
-    ElMessage.error(extractApiError(error, '清空历史会话失败'))
-  } finally {
-    clearingHistory.value = false
-  }
 }
 
 async function refreshAgentSidebarData() {
@@ -1120,7 +1020,9 @@ async function handleSend(customQuestion?: string) {
         strictKbMode: Boolean(selectedKbId.value && strictKbMode.value),
       })
       sessions.value = [created, ...sessions.value]
+      workspaceNav.upsertSession(created)
       activeSessionId.value = created.id
+      workspaceNav.setActiveSession(created.id)
       sid = created.id
     } catch (error) {
       ElMessage.error(extractApiError(error, '初始化对话会话失败'))
@@ -1555,6 +1457,35 @@ watch(sessionArchivedTab, () => {
   void loadSessions(false)
 })
 
+// 与唯一左栏 AppSidebar 联动：点击「新建任务」回到纯净首屏，点击历史会话无缝切入
+watch(
+  () => workspaceNav.newChatNonce,
+  () => {
+    if (streaming.value) stopStreaming()
+    activeSessionId.value = null
+    activeRun.value = null
+    messages.value = []
+    monitorDrawerOpen.value = false
+    quotaWarningMessage.value = null
+  },
+)
+
+watch(
+  () => workspaceNav.activeSessionId,
+  (sid) => {
+    if (sid && sid !== activeSessionId.value) {
+      void selectSession(sid)
+    }
+  },
+)
+
+// 打开右侧 3-Tab 监控面板时自动收窄全局左栏为 60px 图标轨，始终保持宽敞二栏不挤压
+watch(monitorDrawerOpen, (open) => {
+  if (open && !appStore.sidebarCollapsed) {
+    appStore.toggleSidebar()
+  }
+})
+
 watch(
   () => conversationTurns.value.length,
   (len) => {
@@ -1615,249 +1546,36 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="assistant-page" :class="{ 'is-dark': isDark, 'has-monitor': monitorDrawerOpen }">
-    <!-- 左栏：历史会话卡片（264px, rounded-2xl；打开右侧监控面板时自动收起保持二宽栏） -->
-    <aside class="session-sidebar">
-      <div class="sidebar-top">
-        <button
-          type="button"
-          class="new-chat-gradient-btn"
-          :disabled="streaming"
-          @click="handleCreateNewSession()"
-        >
-          <Sparkles :size="15" />
-          <span>新建对话</span>
-        </button>
-
-        <el-input
-          v-model="sessionKeyword"
-          placeholder="搜索历史对话或模型..."
-          size="small"
-          clearable
-          @keyup.enter="loadSessions(true)"
-          @clear="loadSessions(true)"
-        >
-          <template #prefix>
-            <Search :size="13" />
-          </template>
-        </el-input>
-
-        <div class="sidebar-capsule-switch">
-          <button
-            type="button"
-            class="sw-btn"
-            :class="{ 'is-active': sessionArchivedTab === 'active' }"
-            @click="sessionArchivedTab = 'active'"
-          >
-            活跃会话
-          </button>
-          <button
-            type="button"
-            class="sw-btn"
-            :class="{ 'is-active': sessionArchivedTab === 'archived' }"
-            @click="sessionArchivedTab = 'archived'"
-          >
-            已归档
-          </button>
-        </div>
-      </div>
-
-      <div class="session-list" v-loading="loadingSessions">
-        <div v-if="sessions.length === 0" class="session-empty">
-          <Sparkles :size="20" />
-          <span>{{ sessionArchivedTab === 'archived' ? '暂无已归档会话' : '暂无历史对话，点击上方新建' }}</span>
-        </div>
-
-        <div
-          v-for="s in sessions"
-          :key="s.id"
-          class="session-item"
-          :class="{ 'is-active': s.id === activeSessionId }"
-          @click="selectSession(s.id)"
-        >
-          <span class="session-spark">
-            <Sparkles :size="13" />
-          </span>
-          <div class="session-item-main">
-            <div class="session-title-row">
-              <span class="session-title" :title="s.title">{{ s.title }}</span>
-              <Lock v-if="s.strictKbMode" :size="11" class="strict-ic" title="仅基于知识库（严格模式）" />
-            </div>
-            <div class="session-sub-row">
-              <span class="session-rel-time">{{ formatRelativeDay(s.updatedAt) }}</span>
-              <span v-if="s.kbName" class="session-kb-tag" :title="s.kbName">{{ s.kbName }}</span>
-            </div>
-          </div>
-
-          <div class="session-actions" @click.stop>
-            <button type="button" class="icon-mini-btn" title="重命名" @click="handleRenameSession(s)">
-              <Pencil :size="12" />
-            </button>
-            <button
-              type="button"
-              class="icon-mini-btn"
-              :title="s.archived ? '恢复会话' : '归档会话'"
-              @click="handleToggleArchive(s)"
-            >
-              <Archive :size="12" />
-            </button>
-            <button type="button" class="icon-mini-btn is-danger" title="删除会话" @click="handleDeleteSession(s)">
-              <Trash2 :size="12" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="sidebar-bottom">
-        <button
-          type="button"
-          class="sidebar-foot-btn"
-          :disabled="sessions.length === 0 || clearingHistory || streaming"
-          @click="handleClearVisibleHistory"
-        >
-          <Trash2 :size="13" />
-          <span>{{ clearingHistory ? '清空中...' : '清空当前历史' }}</span>
-        </button>
-      </div>
-    </aside>
-
-    <!-- 右栏：主问答容器（rounded-2xl） -->
+  <div class="assistant-page is-desktop-canvas" :class="{ 'is-dark': isDark, 'has-monitor': monitorDrawerOpen }">
+    <!-- 全出血无套框主画布（彻底移除重复的内部会话侧栏与笨重顶部栏） -->
     <main class="chat-stage">
-      <!-- 顶部上下文胶囊工具栏（与下方对话流、输入框保持视觉宽度对齐） -->
-      <header class="chat-toolbar">
-        <div class="chat-toolbar-inner">
-          <div class="toolbar-group">
-          <div class="agent-mode-switch" role="tablist" aria-label="对话与 Agent 模式切换">
-            <button
-              type="button"
-              class="agent-mode-btn"
-              :class="{ 'is-active': workspaceMode === 'rag' }"
-              :disabled="streaming"
-              @click="workspaceMode = 'rag'"
-            >
-              <Bot :size="13" />
-              <span>快速问答</span>
-            </button>
-            <button
-              type="button"
-              class="agent-mode-btn"
-              :class="{ 'is-active': workspaceMode === 'agent' }"
-              :disabled="streaming"
-              @click="workspaceMode = 'agent'"
-            >
-              <Sparkles :size="13" />
-              <span>自主 Agent</span>
-            </button>
-          </div>
-
-          <div class="pill-control">
-            <span class="pill-label">关联知识库</span>
-            <el-select
-              v-model="selectedKbId"
-              placeholder="通用学习对话"
-              clearable
-              size="small"
-              class="toolbar-select kb-select"
-              :disabled="streaming"
-              @change="handleKbChange"
-            >
-              <el-option
-                v-for="kb in knowledgeBases"
-                :key="kb.id"
-                :label="`${kb.name} (${kb.fileCount}份文档)`"
-                :value="kb.id"
-              />
-            </el-select>
-          </div>
-
+      <!-- 仅在对话/任务进行中呈现极轻单行任务上下文条（欢迎态完全留白） -->
+      <header v-if="messages.length > 0 || activeRun" class="canvas-slim-head">
+        <div class="csh-left">
+          <span class="csh-title">
+            {{ activeRun?.title || activeSession?.title || '智学任务' }}
+          </span>
+          <span v-if="activeRun" class="csh-status-pill" :class="runStatusDotClass(activeRun.status)">
+            {{ runStatusLabel(activeRun.status) }}
+          </span>
           <div v-if="selectedKbNodeTitle" class="focused-node-pill">
             <BookOpen :size="12" />
-            <span>聚焦：{{ selectedKbNodeTitle }}</span>
+            <span>{{ selectedKbNodeTitle }}</span>
             <button type="button" class="clear-node-btn" title="取消节点聚焦" @click="handleClearFocusedNode">
               <X :size="12" />
             </button>
           </div>
-
-          <div class="pill-control">
-            <span class="pill-label">AI 模型</span>
-            <el-select
-              v-model="selectedProviderId"
-              placeholder="选择模型"
-              size="small"
-              class="toolbar-select model-select"
-              :disabled="streaming || chatProviders.length === 0"
-              @change="handleProviderChange"
-            >
-              <el-option
-                v-for="p in chatProviders"
-                :key="p.id"
-                :label="`${p.name} (${p.modelName})`"
-                :value="p.id"
-              >
-                <div class="provider-opt-row">
-                  <el-tag size="small" :type="p.scope === 'USER' ? 'success' : 'info'" effect="plain">
-                    {{ p.scope === 'USER' ? '个人' : '平台' }}
-                  </el-tag>
-                  <span class="provider-opt-name">{{ p.name }}</span>
-                  <span class="provider-opt-model">{{ p.modelName }}</span>
-                </div>
-              </el-option>
-            </el-select>
-          </div>
-
-          <!-- 仅对支持思考级别的模型展示（REQ-005 参数自适应） -->
-          <button
-            v-if="supportsReasoningEffort"
-            type="button"
-            class="toggle-chip"
-            :class="{ 'is-on': Boolean(selectedReasoningEffort) }"
-            :disabled="streaming"
-            title="点击切换思考级别（默认 / 低 / 中 / 高）"
-            @click="cycleReasoningEffort"
-          >
-            <Brain :size="13" />
-            <span>深度思考 [{{ effortDisplay }}]</span>
-          </button>
-
-          <!-- 关联知识库时提供真实严格模式胶囊切换 -->
-          <el-tooltip
-            v-if="selectedKbId"
-            content="开启后仅依据知识库资料作答，未命中直接拒答；关闭则先检索知识库并在未覆盖时显式区分通用知识补充"
-            placement="bottom"
-          >
-            <button
-              type="button"
-              class="toggle-chip"
-              :class="{ 'is-on': strictKbMode }"
-              :disabled="streaming"
-              @click="toggleStrictMode"
-            >
-              <Lock :size="13" />
-              <span>仅知识库 [{{ strictKbMode ? '开' : '关' }}]</span>
-            </button>
-          </el-tooltip>
         </div>
 
-        <div style="display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0">
-          <button
-            type="button"
-            class="agent-monitor-toggle"
-            :class="{ 'is-open': monitorDrawerOpen }"
-            @click="monitorDrawerOpen = !monitorDrawerOpen"
-          >
-            <Activity :size="13" />
-            <span>运行监控</span>
-          </button>
-          <button
-            type="button"
-            class="config-model-btn"
-            @click="router.push('/settings/providers')"
-          >
-            <Settings :size="13" />
-            <span>配置 AI 模型</span>
-          </button>
-        </div>
-        </div>
+        <button
+          type="button"
+          class="agent-monitor-toggle"
+          :class="{ 'is-open': monitorDrawerOpen }"
+          @click="monitorDrawerOpen = !monitorDrawerOpen"
+        >
+          <Activity :size="13" />
+          <span>{{ monitorDrawerOpen ? '收起监控' : '运行监控' }}</span>
+        </button>
       </header>
 
       <!-- 配额超限友好引导条 -->
@@ -1915,17 +1633,17 @@ onBeforeUnmount(() => {
         </nav>
 
         <div ref="messageListRef" class="message-viewport" v-loading="loadingMessages">
-          <!-- 欢迎态：发光星芒 + 4 张粉彩渐变推荐学习场景卡片 -->
+          <!-- 极简纯净欢迎画布（1:1 对齐融合版预览图） -->
           <div v-if="messages.length === 0" class="chat-welcome">
           <div class="welcome-orb">
-            <Sparkles :size="26" />
+            <Sparkles :size="22" />
           </div>
-          <h2 class="welcome-title">SMLOS AI 学习助手</h2>
+          <h2 class="welcome-title">{{ greetingText }}</h2>
           <p class="welcome-subtitle">
             {{
               selectedKbName
-                ? `已关联《${selectedKbName}》，基于 Qdrant 混合向量检索为您提供带精确页码引用的深度课程辅导`
-                : '基于您的课程知识库与 AI 大模型，为您提供精准 RAG 问答与深度学习辅导'
+                ? `已关联《${selectedKbName}》· 连接知识库与工具，自主规划学习任务并交付成果`
+                : '连接知识库与工具，自主规划学习任务并交付成果'
             }}
           </p>
 
@@ -2257,23 +1975,82 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 底部大圆角悬浮胶囊输入框 -->
+      <!-- 底部圆角悬浮智能任务输入框（所有模式/@知识库/模型控件统一收纳于此，彻底告别顶部堆叠栏） -->
       <footer class="composer-wrap">
         <div class="composer-card">
-          <!-- 输入框内置上下文状态栏 -->
-          <div class="composer-top-pills">
-            <div class="composer-pills-left">
-              <span class="mini-ctx-pill" :class="{ 'is-bound': Boolean(selectedKbName) }">
-                <BookOpen :size="12" />
-                <span>{{ selectedKbName ? `知识库：${selectedKbName}` : '通用学习模式（未绑定知识库）' }}</span>
-              </span>
-              <span v-if="activeProvider" class="mini-ctx-pill">
-                <Bot :size="12" />
-                <span>{{ activeProvider.name }} · {{ activeProvider.modelName }}</span>
-              </span>
-            </div>
+          <textarea
+            v-model="inputText"
+            class="composer-input"
+            rows="2"
+            :disabled="streaming"
+            :placeholder="
+              workspaceMode === 'agent'
+                ? '描述你的学习目标（如：诊断错题并新建复习脑图、按模板组卷）… Enter 发送'
+                : selectedKbName
+                  ? `向《${selectedKbName}》提问，带精确页码引用… Enter 发送`
+                  : '输入课程问题或概念疑问… Enter 发送，Shift+Enter 换行'
+            "
+            @keydown="handleKeydown"
+          />
 
-            <div class="composer-pills-right">
+          <div class="composer-bottom">
+            <div class="composer-controls-inline">
+              <div class="agent-mode-switch" role="tablist" aria-label="对话与 Agent 模式切换">
+                <button
+                  type="button"
+                  class="agent-mode-btn"
+                  :class="{ 'is-active': workspaceMode === 'rag' }"
+                  :disabled="streaming"
+                  @click="workspaceMode = 'rag'"
+                >
+                  <Bot :size="12" />
+                  <span>快速问答</span>
+                </button>
+                <button
+                  type="button"
+                  class="agent-mode-btn"
+                  :class="{ 'is-active': workspaceMode === 'agent' }"
+                  :disabled="streaming"
+                  @click="workspaceMode = 'agent'"
+                >
+                  <Sparkles :size="12" />
+                  <span>自主 Agent</span>
+                </button>
+              </div>
+
+              <el-select
+                v-model="selectedKbId"
+                placeholder="@ 关联知识库"
+                clearable
+                size="small"
+                class="inline-slim-select"
+                :disabled="streaming"
+                @change="handleKbChange"
+              >
+                <el-option
+                  v-for="kb in knowledgeBases"
+                  :key="kb.id"
+                  :label="kb.name"
+                  :value="kb.id"
+                />
+              </el-select>
+
+              <el-select
+                v-model="selectedProviderId"
+                placeholder="选择模型"
+                size="small"
+                class="inline-slim-select is-model"
+                :disabled="streaming || chatProviders.length === 0"
+                @change="handleProviderChange"
+              >
+                <el-option
+                  v-for="p in chatProviders"
+                  :key="p.id"
+                  :label="p.modelName"
+                  :value="p.id"
+                />
+              </el-select>
+
               <button
                 v-if="supportsReasoningEffort"
                 type="button"
@@ -2283,10 +2060,11 @@ onBeforeUnmount(() => {
                 @click="cycleReasoningEffort"
               >
                 <Brain :size="12" />
-                <span>深度思考：{{ effortDisplay }}</span>
+                <span>{{ effortDisplay }}</span>
               </button>
+
               <button
-                v-if="selectedKbId"
+                v-if="selectedKbId && workspaceMode === 'rag'"
                 type="button"
                 class="mini-switch-pill"
                 :class="{ 'is-on': strictKbMode }"
@@ -2294,47 +2072,19 @@ onBeforeUnmount(() => {
                 @click="toggleStrictMode"
               >
                 <Lock :size="12" />
-                <span>{{ strictKbMode ? '严格模式已开' : '允许通用补充' }}</span>
+                <span>{{ strictKbMode ? '仅知识库' : '允许补充' }}</span>
               </button>
             </div>
-          </div>
-
-          <textarea
-            v-model="inputText"
-            class="composer-input"
-            rows="2"
-            :disabled="streaming"
-            :placeholder="
-              selectedKbName
-                ? `向《${selectedKbName}》输入课程问题、概念疑问或公式推导需求 (Enter 发送，Shift+Enter 换行) ...`
-                : '输入课程问题、概念疑问或公式推导需求 (Enter 发送，Shift+Enter 换行) ...'
-            "
-            @keydown="handleKeydown"
-          />
-
-          <div class="composer-bottom">
-            <span class="composer-mode-note">
-              当前模式：{{
-                workspaceMode === 'agent'
-                  ? '自主 Agent 模式 · 多步工具规划、3 档写操作确认与成果自动归档'
-                  : selectedKbName
-                    ? strictKbMode
-                      ? '仅基于知识库严格 RAG 模式 · 未覆盖将直接拒答'
-                      : '知识库优先 + 显式通用知识增强 RAG 模式 · 支持 Markdown 解析与页码溯源'
-                    : '通用学科辅导模式 · 支持 Markdown 结构化解析'
-              }}
-            </span>
 
             <div class="composer-send-group">
-              <kbd class="enter-kbd">Enter</kbd>
               <button v-if="streaming" type="button" class="stop-btn" @click="stopStreaming">
                 <Square :size="13" />
-                <span>停止生成</span>
+                <span>停止</span>
               </button>
               <button
                 v-else
                 type="button"
-                class="send-gradient-btn"
+                class="send-calm-btn"
                 :disabled="!inputText.trim() || chatProviders.length === 0"
                 @click="handleSend()"
               >

@@ -151,22 +151,18 @@ async function handleSubmit() {
 
 .gradient-submit-btn {
   width: 100%;
-  height: 44px;
+  height: 42px;
   border: none;
   border-radius: 10px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  background: linear-gradient(90deg, #5d52f2 0%, #3b6ff5 100%);
-  box-shadow: 0 10px 22px rgba(74, 98, 242, 0.3);
-  transition: transform var(--transition-fast), box-shadow var(--transition-fast),
-    filter var(--transition-fast);
+  letter-spacing: 0.02em;
+  background: var(--color-primary);
+  transition: background-color 0.16s ease, transform 0.14s ease;
 }
 
 .gradient-submit-btn:hover {
-  filter: brightness(1.06);
-  transform: translateY(-1px);
-  box-shadow: 0 12px 26px rgba(74, 98, 242, 0.38);
+  background: var(--color-primary-hover);
 }
 
 .gradient-submit-btn:active {
